@@ -6,6 +6,7 @@ import {
   normalizeFeinVoiceId,
   northernDeviceVoice,
 } from '@/lib/fein-voices';
+import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
 import sampleAudio from '@/lib/sample-audio.json';
 import { useEffect, useRef, useState } from 'react';
 import { startVBeeStream } from './vbee-stream';
@@ -49,16 +50,16 @@ export function pingTtsWarmup() {
 
 function splitIntoStreamingClauses(text: string): string[] {
   const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= 90) return clean ? [clean] : [];
+  if (!clean) return [];
   const raw = clean
     .split(/(?<=[.!?…;])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
   if (raw.length <= 1) return [clean];
-  // Merge tiny <22-char fragments with neighbor so prosody stays natural
+  // Keep even short 5-8 word opening sentences separate so Sentence 1 speaks immediately!
   const merged: string[] = [];
   for (const part of raw) {
-    if (merged.length > 0 && merged[merged.length - 1].length < 24) {
+    if (merged.length > 0 && merged[merged.length - 1].split(/\s+/).length < 3) {
       merged[merged.length - 1] += ' ' + part;
     } else {
       merged.push(part);
@@ -340,10 +341,10 @@ export function useSpeech(
         analyser.getFloatTimeDomainData(samples);
         let energy = 0;
         for (const sample of samples) energy += sample * sample;
-        if (Math.sqrt(energy / samples.length) > 0.024) {
+        if (Math.sqrt(energy / samples.length) > 0.022) {
           speakingSamples++;
           lastSpeech = performance.now();
-        } else if (speakingSamples >= 3 && performance.now() - lastSpeech >= 500) {
+        } else if (speakingSamples >= 6 && performance.now() - lastSpeech >= 950) {
           clearInterval(silenceTimer.current);
           stop();
         }
@@ -454,9 +455,10 @@ export function useSpeech(
           window.clearTimeout(pauseCommitTimer);
           const wordCount = latestText.split(/\s+/).filter(Boolean).length;
           if (wordCount === 1) pingTtsWarmup();
-          const hasFinal = results.some((item) => item.isFinal);
-          // 0.5s instant end-of-speech turnaround!
-          const waitMs = hasFinal ? 360 : wordCount >= 2 ? 480 : 560;
+          // CRITICAL: Check ONLY whether the LAST segment is finalized (never `results.some`!),
+          // plus semantic Vietnamese incomplete-clause protection so mid-sentence pauses never cut off!
+          const lastSegmentIsFinal = results.length > 0 && results[results.length - 1].isFinal;
+          const waitMs = computeSpeechEndWaitMs(latestText, lastSegmentIsFinal);
           pauseCommitTimer = window.setTimeout(commitNow, waitMs);
         };
         recognition.onerror = (event) => {

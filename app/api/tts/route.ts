@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       if (prepared) return new Response(new Uint8Array(prepared), { headers: { 'Content-Type':'audio/mpeg', 'Cache-Control':'private, no-store' } });
       return await vbeeAudio(spokenTarget, req.signal, voice, {
         stream: Boolean(b.stream),
-        nfeStep: 22,
+        nfeStep: 32,
       });
     }
     throw new AppError('Dịch vụ giọng nói Fein chưa sẵn sàng.', 503);

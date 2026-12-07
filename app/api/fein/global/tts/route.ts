@@ -42,11 +42,11 @@ export async function POST(req: Request) {
     if (!vbeeSpeaking()) {
       throw new AppError('Dịch vụ giọng nói Fein chưa sẵn sàng.', 503);
     }
-    // 22 Sway-Sampled BF16 ODE steps on NVIDIA L4 deliver smooth, natural full-sentence prosody in ~0.3s!
+    // Full 32 Sway-Sampled FP32 ODE steps on NVIDIA L4 guarantee studio-stable pitch & timbre with zero warble!
     return await vbeeAudio(spokenTarget, req.signal, voiceId, {
       stream: false,
       skipAiPronunciation: true,
-      nfeStep: b.fast !== false ? 22 : 28,
+      nfeStep: 32,
     });
   } catch (err) {
     return Response.json(

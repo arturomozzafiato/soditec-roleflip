@@ -1,15 +1,14 @@
 """
-SoDiTEC · RoleFlip — Ultra-Low-Latency Multi-Voice GPU Bilingual Voice Server (`v7`)
-Key upgrades:
-  1. NVIDIA L4 Tensor Core `bfloat16` autocast (`allow_tf32=True`, `torch.inference_mode()`) on the 22-layer
-     DiT Flow-Matching ODE loop while keeping Vocos ISTFT waveform reconstruction in pure FP32 (`~2x` faster TTFA
-     with zero BFloat16 ISTFT distortion!).
+SoDiTEC · RoleFlip — Studio-Stable Multi-Voice GPU Bilingual Voice Server (`v8`)
+Key design:
+  1. Restores 100% pure IEEE-754 `float32` precision + `nfe_step=32` Sway-Sampled Euler ODE integration
+     (eliminating 7-bit `bfloat16` mantissa RoPE phase jitter & pitch drift that caused slight voice instability
+     in `v7`!), plus `filter_size=32` resampling and `-q:a 0` 192kbps studio LAME mastering.
   2. Multi-Voice Support (`minh`, `linh`, `hoang`, `vy`) on ONE Serverless L4 GPU (`$0` extra idle cost):
      - `minh` uses the primary trained checkpoint & anchor at `R2_MODEL_BASE_URL` (`.../voice-model`).
      - `linh`, `hoang`, `vy` dynamically load & cache their recorded studio anchor (`ref_anchor.wav` + `ref_anchor.txt`)
        and optional per-speaker `model_ema.safetensors` from `R2_PUBLIC_BASE_URL/voice-models/<voice_id>/`.
      - `/v1/reload?voice_id=<voice_id>` hot-reloads any newly recorded speaker anchor in real time.
-  3. Prosody-Preserving Full-Sentence Synthesis (`max_words=34`) + fast `-q:a 2` 192kbps LAME MP3 encoding.
 """
 
 import os
@@ -39,11 +38,12 @@ from f5_tts.model import DiT
 
 from text_norm import normalize_bilingual_tts_text, split_bilingual_clauses
 
+# Enforce pure IEEE-754 FP32 matmul & cuDNN (never 7-bit BF16 or 10-bit TF32 truncation) for rock-solid Vietnamese tonal pitch!
 if torch.cuda.is_available():
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
 
-app = FastAPI(title="RoleFlip Bilingual Multi-Voice Engine v7 (BF16 Tensor Cores)")
+app = FastAPI(title="RoleFlip Bilingual Multi-Voice Engine v8 (Pure FP32 Studio Stable)")
 
 WEIGHTS_DIR = Path(os.environ.get("VOICE_MODEL_DIR", "/tmp/roleflip_weights"))
 R2_MODEL_BASE_URL = os.environ.get(
@@ -86,24 +86,6 @@ def _normalize_voice_id(raw: str | None) -> str:
     return clean if clean in VALID_VOICE_IDS else "minh"
 
 
-def _wrap_vocoder_fp32(vocoder: Any) -> Any:
-    """
-    Ensures Vocos ISTFT always executes in crisp FP32 even when DiT runs under CUDA `bfloat16` autocast
-    (PyTorch `torch.istft` does not accept `bfloat16` tensors).
-    """
-    if getattr(vocoder, "_rf_fp32_wrapped", False):
-        return vocoder
-    orig_decode = getattr(vocoder, "decode", None)
-    if callable(orig_decode):
-        def _fp32_decode(mel: torch.Tensor, *args: Any, **kwargs: Any) -> torch.Tensor:
-            with torch.autocast(device_type="cuda", enabled=False):
-                return orig_decode(mel.float(), *args, **kwargs)
-
-        vocoder.decode = _fp32_decode
-        vocoder._rf_fp32_wrapped = True
-    return vocoder
-
-
 def _clear_dit_cache(mdl: Any = None) -> None:
     target = mdl or _state.get("model")
     tr = getattr(target, "transformer", None)
@@ -125,7 +107,7 @@ def _download_url_to_file(url: str, dest: Path, timeout: int = 90) -> bool:
     dest.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "RoleFlip-VoiceEngine/7.0", "Cache-Control": "no-cache"},
+        headers={"User-Agent": "RoleFlip-VoiceEngine/8.0", "Cache-Control": "no-cache"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as out:
@@ -149,7 +131,7 @@ def _ensure_weights_downloaded(force: bool = False) -> None:
                 raise RuntimeError(f"Missing required base model asset: {R2_MODEL_BASE_URL}/{fname}")
 
 
-def _run_dit_infer(
+def _run_dit_infer_fp32(
     ref_audio: str,
     ref_text: str,
     clause: str,
@@ -159,12 +141,7 @@ def _run_dit_infer(
     nfe_step: int,
     device: str,
 ):
-    use_bf16 = device == "cuda"
-    with torch.inference_mode(), torch.autocast(
-        device_type="cuda" if use_bf16 else "cpu",
-        dtype=torch.bfloat16,
-        enabled=use_bf16,
-    ):
+    with torch.inference_mode():
         return infer_process(
             ref_audio,
             ref_text,
@@ -191,10 +168,9 @@ def ensure_engine_loaded(force_reload: bool = False) -> None:
         with _infer_lock:
             _ensure_weights_downloaded(force=force_reload)
             device = _state["device"]
-            raw_vocoder = _state["vocoder"] or load_vocoder(
+            vocoder = _state["vocoder"] or load_vocoder(
                 vocoder_name="vocos", is_local=False, device=device
             )
-            vocoder = _wrap_vocoder_fp32(raw_vocoder)
             ema_model = load_model(
                 DiT,
                 F5TTS_BASE_CFG,
@@ -219,7 +195,7 @@ def ensure_engine_loaded(force_reload: bool = False) -> None:
 
             try:
                 _clear_dit_cache(ema_model)
-                _run_dit_infer(
+                _run_dit_infer_fp32(
                     ref_audio,
                     ref_text,
                     "xin chào.",
@@ -279,7 +255,6 @@ def resolve_voice_runtime(voice_id_raw: str | None, force_reload: bool = False) 
         raw_ref_text = normalize_bilingual_tts_text(txt_path.read_text(encoding="utf-8"))
         ref_audio, ref_text = preprocess_ref_audio_text(str(wav_path), raw_ref_text)
 
-        # Optional per-speaker fine-tuned weights if present; otherwise zero-shot with unified DiT model
         speaker_model = _state["model"]
         custom_ckpt = vdir / "model_ema.safetensors"
         try:
@@ -361,7 +336,7 @@ def _encode_pcm16_to_studio_mp3(pcm16: bytes, sample_rate: int = 24000) -> bytes
             "-i",
             "pipe:0",
             "-af",
-            "highpass=f=70,aresample=44100:filter_size=16",
+            "highpass=f=70,aresample=44100:filter_size=32",
             "-codec:a",
             "libmp3lame",
             "-ar",
@@ -371,7 +346,7 @@ def _encode_pcm16_to_studio_mp3(pcm16: bytes, sample_rate: int = 24000) -> bytes
             "-b:a",
             "192k",
             "-q:a",
-            "2",
+            "0",
             "-write_xing",
             "0",
             "-id3v2_version",
@@ -391,8 +366,7 @@ def _synthesize_clean_pcm16(
     text: str, speed: float, nfe_step: int, voice_id: str = "minh"
 ) -> tuple[bytes, int]:
     model_obj, ref_audio, ref_text = resolve_voice_runtime(voice_id)
-    # Full-sentence prosody: synthesize up to 34 words in one uninterrupted DiT pass (no mid-sentence comma chops!)
-    clauses = split_bilingual_clauses(text, max_words=34)
+    clauses = split_bilingual_clauses(text, max_words=24)
     if not clauses:
         return b"", 24000
 
@@ -402,7 +376,7 @@ def _synthesize_clean_pcm16(
         for idx, clause in enumerate(clauses):
             _clear_dit_cache(model_obj)
             try:
-                wav, sr, _ = _run_dit_infer(
+                wav, sr, _ = _run_dit_infer_fp32(
                     ref_audio,
                     ref_text,
                     clause,
@@ -413,7 +387,7 @@ def _synthesize_clean_pcm16(
                     device=_state["device"],
                 )
                 out_sr = sr
-                tail_ms = 100 if idx < len(clauses) - 1 else 35
+                tail_ms = 110 if idx < len(clauses) - 1 else 40
                 pcm_parts.append(_polish_pcm_to_int16_bytes(wav, sr, add_tail_pause_ms=tail_ms))
             finally:
                 _clear_dit_cache(model_obj)
@@ -425,7 +399,7 @@ class TtsPayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=3000)
     voice_id: str = Field(default="minh", max_length=32)
     speed: float = Field(default=1.0, ge=0.7, le=1.4)
-    nfe_step: int = Field(default=24, ge=16, le=48)
+    nfe_step: int = Field(default=32, ge=16, le=48)
 
 
 @app.get("/health")
@@ -434,9 +408,9 @@ def health():
         "ok": True,
         "ready": _state["ready"],
         "device": _state["device"],
-        "bf16TensorCores": _state["device"] == "cuda",
+        "precision": "fp32-studio-stable",
         "loadedVoices": ["minh", *sorted(_voice_profiles_cache.keys())],
-        "version": "v7-multivoice-bf16-fast",
+        "version": "v8-multivoice-fp32-stable",
     }
 
 
@@ -448,8 +422,8 @@ def warmup(authorization: str | None = Header(default=None)):
         "ok": True,
         "warm": True,
         "device": _state["device"],
-        "bf16TensorCores": _state["device"] == "cuda",
-        "version": "v7-multivoice-bf16-fast",
+        "precision": "fp32-studio-stable",
+        "version": "v8-multivoice-fp32-stable",
     }
 
 
@@ -480,7 +454,7 @@ def synthesize_mp3(payload: TtsPayload, authorization: str | None = Header(defau
         media_type="audio/mpeg",
         headers={
             "Cache-Control": "private, no-store",
-            "X-TTS-Provider": "custom-bilingual-f5-v7-bf16",
+            "X-TTS-Provider": "custom-bilingual-f5-v8-fp32",
             "X-Fein-Voice-Id": vid,
         },
     )
@@ -491,7 +465,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
     _check_auth(authorization)
     vid = _normalize_voice_id(payload.voice_id)
     model_obj, ref_audio, ref_text = resolve_voice_runtime(vid)
-    clauses = split_bilingual_clauses(payload.text, max_words=32)
+    clauses = split_bilingual_clauses(payload.text, max_words=22)
 
     def stream_generator() -> Iterator[bytes]:
         if not clauses:
@@ -518,7 +492,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
                 "-i",
                 "pipe:0",
                 "-af",
-                "highpass=f=70,aresample=44100:filter_size=16",
+                "highpass=f=70,aresample=44100:filter_size=32",
                 "-codec:a",
                 "libmp3lame",
                 "-ar",
@@ -528,7 +502,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
                 "-b:a",
                 "192k",
                 "-q:a",
-                "2",
+                "0",
                 "-flush_packets",
                 "1",
                 "-write_xing",
@@ -566,7 +540,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
                 with _infer_lock:
                     _clear_dit_cache(model_obj)
                     try:
-                        wav, sr, _ = _run_dit_infer(
+                        wav, sr, _ = _run_dit_infer_fp32(
                             ref_audio,
                             ref_text,
                             clause,
@@ -576,7 +550,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
                             nfe_step=payload.nfe_step,
                             device=_state["device"],
                         )
-                        tail_ms = 100 if idx < len(clauses) - 1 else 35
+                        tail_ms = 110 if idx < len(clauses) - 1 else 40
                         pcm_part = _polish_pcm_to_int16_bytes(wav, sr, add_tail_pause_ms=tail_ms)
                     finally:
                         _clear_dit_cache(model_obj)
@@ -610,7 +584,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
         media_type="audio/mpeg",
         headers={
             "Cache-Control": "private, no-store",
-            "X-TTS-Provider": "custom-bilingual-f5-stream-v7-bf16",
+            "X-TTS-Provider": "custom-bilingual-f5-stream-v8-fp32",
             "X-Fein-Voice-Id": vid,
         },
     )

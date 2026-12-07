@@ -2,12 +2,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId, type FeinVoiceId } from './fein-voice-profiles';
 import { secret } from './store';
 
-// Short-lived in-memory pre-synthesis cache so Sentence 1 GPU audio starts generating BEFORE browser round-trip!
+// Short-lived in-memory pre-synthesis cache so Sentence 1 & Sentence 2 GPU audio start generating BEFORE browser round-trip!
 const inflightClauseAudio = new Map<string, { exp: number; promise: Promise<Buffer | null> }>();
 
 function cacheKey(clause: string, voiceId?: unknown): string {
   const vid: FeinVoiceId = voiceId ? normalizeFeinVoiceId(voiceId) : DEFAULT_FEIN_VOICE_ID;
-  return `${vid}|${clause.trim()}`;
+  return `${vid}|${clause.replace(/\s+/g, ' ').trim()}`;
 }
 
 export function setPrewarmedClauseAudio(
@@ -36,14 +36,13 @@ export function consumePrewarmedClauseAudio(
 
 /**
  * Prosody-Preserving Sentence Splitter:
- * Splits ONLY at complete sentence boundaries (`.`, `!`, `?`, `…`, `;`) — NEVER mid-sentence at commas `,`!
- * This guarantees 100% smooth, natural Vietnamese & English sentence intonation while still allowing
- * Sentence 1 (a concise 6–10 word opening sentence) to play immediately while Sentence 2 synthesizes in parallel.
+ * Splits at EVERY complete sentence boundary (`.`, `!`, `?`, `…`, `;`) — even when total reply length is short —
+ * so Sentence 1 is ALWAYS synthesized and spoken immediately while Sentence 2 synthesizes in parallel,
+ * without ever chopping mid-sentence at commas `,`!
  */
 export function splitFastSpokenClauses(text: string): string[] {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
-  if (clean.length <= 68) return [clean];
   const sentences = clean
     .split(/(?<=[.!?…;])\s+/)
     .map((s) => s.trim())
@@ -51,7 +50,7 @@ export function splitFastSpokenClauses(text: string): string[] {
   if (sentences.length <= 1) return [clean];
   const merged: string[] = [];
   for (const sent of sentences) {
-    if (merged.length > 0 && merged[merged.length - 1].split(/\s+/).length < 4) {
+    if (merged.length > 0 && merged[merged.length - 1].split(/\s+/).length < 3) {
       merged[merged.length - 1] += ' ' + sent;
     } else {
       merged.push(sent);

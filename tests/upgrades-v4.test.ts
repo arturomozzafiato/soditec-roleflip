@@ -39,6 +39,10 @@ import {
   splitFastSpokenClauses,
 } from '../lib/fein-global-ticket';
 import {
+  computeSpeechEndWaitMs,
+  isIncompleteVietnameseUtterance,
+} from '../lib/speech-turn-detector';
+import {
   deleteCloudVoiceTake,
   getCloudVoiceTakeAudio,
   listAllVoiceProfilesSummary,
@@ -327,6 +331,33 @@ function runSyncUpgradesAssertions() {
   assert.equal(clauses.length, 2, `Must split ONLY into 2 complete sentences, never at commas: ${JSON.stringify(clauses)}`);
   assert.equal(clauses[0], 'Chào bạn, Fein nghe rõ rồi!');
   assert.ok(clauses[1].includes('khi hệ số a khác không, ta tìm được nghiệm duy nhất'), 'Commas inside sentence must remain intact for smooth prosody');
+
+  const shortTwoSentence = 'Nghiệm là âm bê chia a. Ta cần hệ số a khác không.';
+  assert.deepEqual(
+    splitFastSpokenClauses(shortTwoSentence),
+    ['Nghiệm là âm bê chia a.', 'Ta cần hệ số a khác không.'],
+    'Even short <=68-char two-sentence replies must split so Sentence 1 speaks immediately',
+  );
+
+  // Clause-aware Vietnamese speech turn detector never cuts off mid-sentence
+  assert.equal(isIncompleteVietnameseUtterance('Cho tôi hỏi về'), true);
+  assert.equal(isIncompleteVietnameseUtterance('Phương trình bậc nhất và'), true);
+  assert.equal(isIncompleteVietnameseUtterance('Ví dụ như'), true);
+  assert.equal(isIncompleteVietnameseUtterance('Cảm ơn'), false);
+  assert.equal(isIncompleteVietnameseUtterance('Giải thích phương trình bậc nhất một ẩn'), false);
+  assert.ok(
+    computeSpeechEndWaitMs('Giải thích phương trình bậc nhất', false) >= 1600,
+    'Unfinalized interim segment must NEVER cut off early',
+  );
+  assert.ok(
+    computeSpeechEndWaitMs('Cho tôi hỏi một chút về', true) >= 1400,
+    'Dangling Vietnamese preposition/conjunction must extend wait window',
+  );
+  assert.equal(
+    computeSpeechEndWaitMs('Giải thích giúp mình phương trình bậc nhất', true),
+    780,
+    'Complete finalized sentence commits cleanly after 780ms',
+  );
 
   // Pre-warmed Sentence 1 cache isolates audio buffers by voiceId
   const fakeBufMinh = Buffer.from('mp3-minh');

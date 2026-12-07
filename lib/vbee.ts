@@ -199,7 +199,7 @@ export async function vbeeAudio(
           body: JSON.stringify({
             text: cleanText,
             voice_id: targetVoiceId,
-            nfe_step: opts?.nfeStep ?? 28,
+            nfe_step: opts?.nfeStep ?? 32,
           }),
           signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]),
           cache: 'no-store',

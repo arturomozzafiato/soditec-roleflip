@@ -23,6 +23,7 @@ import {
   type FeinVoiceId,
 } from '@/lib/fein-voice-profiles';
 import { feinVoiceKey } from '@/lib/fein-voices';
+import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
 import { pingTtsWarmup } from './learner/useSpeech';
 
 interface FeinMessage {
@@ -289,6 +290,109 @@ export default function FeinGlobalAssistant() {
       setMessages((prev) => [...prev, userMsg]);
       setThinking(true);
 
+      const botMsgId = `a-${Date.now()}`;
+      let botInserted = false;
+      const speakCtrl = new AbortController();
+      const createdAudioUrls: string[] = [];
+
+      // Promise resolved once Line 2 (`done`) delivers any follow-up sentence players
+      let resolveFollowUpPlayers: (players: Array<Promise<HTMLAudioElement | null>>) => void = () => {};
+      const followUpPlayersReady = new Promise<Array<Promise<HTMLAudioElement | null>>>((r) => {
+        resolveFollowUpPlayers = r;
+      });
+
+      const fetchPreloadedPlayer = async (
+        fullTextForTicket: string,
+        clauseText: string,
+        ticket: string,
+      ): Promise<HTMLAudioElement | null> => {
+        try {
+          const r = await fetch('/api/fein/global/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: fullTextForTicket,
+              clause: clauseText,
+              ttsTicket: ticket,
+              voice: voiceIdRef.current,
+              fast: true,
+            }),
+            signal: speakCtrl.signal,
+          });
+          if (!r.ok) return null;
+          const blob = await r.blob();
+          if (!blob.size || speakCtrl.signal.aborted) return null;
+          const u = URL.createObjectURL(blob);
+          createdAudioUrls.push(u);
+          const player = new Audio(u);
+          player.preload = 'auto';
+          try {
+            player.load();
+          } catch {
+            // ignore
+          }
+          return player;
+        } catch {
+          return null;
+        }
+      };
+
+      const playSingleElement = (player: HTMLAudioElement) =>
+        new Promise<void>((resolve) => {
+          if (speakCtrl.signal.aborted) {
+            resolve();
+            return;
+          }
+          audioElRef.current = player;
+          setActiveAudioEl(player);
+          player.onended = () => resolve();
+          player.onerror = () => resolve();
+          void player.play().catch(() => resolve());
+        });
+
+      let audioRunnerStarted = false;
+      const startStreamingAudioRunner = (leadPlayerPromise: Promise<HTMLAudioElement | null>) => {
+        if (audioRunnerStarted || !autoSpeakRef.current) return;
+        audioRunnerStarted = true;
+        abortSpeakRef.current = speakCtrl;
+        setSpeaking(true);
+
+        void (async () => {
+          let completedCleanly = false;
+          try {
+            const leadPlayer = await leadPlayerPromise;
+            if (!speakCtrl.signal.aborted && leadPlayer) {
+              await playSingleElement(leadPlayer);
+            }
+            const restPromises = await followUpPlayersReady;
+            for (const p of restPromises) {
+              if (speakCtrl.signal.aborted) break;
+              const nextPlayer = await p;
+              if (!speakCtrl.signal.aborted && nextPlayer) {
+                await playSingleElement(nextPlayer);
+              }
+            }
+            if (!speakCtrl.signal.aborted) {
+              completedCleanly = true;
+            }
+          } finally {
+            for (const u of createdAudioUrls) URL.revokeObjectURL(u);
+            if (abortSpeakRef.current === speakCtrl) {
+              setSpeaking(false);
+              setActiveAudioEl(null);
+              abortSpeakRef.current = null;
+              if (completedCleanly && fromVoice && openRef.current && handsFreeRef.current) {
+                window.setTimeout(() => {
+                  if (openRef.current && handsFreeRef.current) {
+                    startListeningRef.current();
+                  }
+                }, 180);
+              }
+            }
+          }
+        })();
+      };
+
       try {
         const res = await fetch('/api/fein/global', {
           method: 'POST',
@@ -298,8 +402,124 @@ export default function FeinGlobalAssistant() {
             pathname,
             voice: voiceIdRef.current,
             history: historyPayload,
+            stream: true,
           }),
         });
+
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          resolveFollowUpPlayers([]);
+          throw new Error(errData.error || 'Fein đang bận một chút, bạn nói lại giúp mình nhé.');
+        }
+
+        if (ct.includes('application/x-ndjson') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          let gotDone = false;
+          let streamedLeadText = '';
+
+          const handleNdjsonLine = (line: string) => {
+            const trimmed = line.trim();
+            if (!trimmed) return;
+            const evt = JSON.parse(trimmed) as {
+              type?: 'lead' | 'done' | 'error';
+              lead?: string;
+              leadTicket?: string;
+              reply?: string;
+              clauses?: string[];
+              suggestedLinks?: Array<{ label: string; href: string }>;
+              ttsTicket?: string;
+              error?: string;
+            };
+
+            if (evt.type === 'error') {
+              throw new Error(evt.error || 'Fein đang bận một chút, bạn thử lại nhé.');
+            }
+
+            if (evt.type === 'lead' && evt.lead && !botInserted) {
+              botInserted = true;
+              streamedLeadText = evt.lead;
+              setThinking(false);
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: botMsgId,
+                  role: 'assistant',
+                  text: evt.lead!,
+                  clauses: [evt.lead!],
+                  ttsTicket: evt.leadTicket,
+                },
+              ]);
+              if (autoSpeakRef.current && evt.leadTicket) {
+                // Immediately fetch & play Sentence 1 (`lead`) while Sentence 2 is still generating!
+                const leadP = fetchPreloadedPlayer(evt.lead, evt.lead, evt.leadTicket);
+                startStreamingAudioRunner(leadP);
+              }
+            } else if (evt.type === 'done' && evt.reply) {
+              gotDone = true;
+              setThinking(false);
+              const allClauses =
+                evt.clauses && evt.clauses.length > 0 ? evt.clauses : [evt.reply];
+              const finalBotMsg: FeinMessage = {
+                id: botMsgId,
+                role: 'assistant',
+                text: evt.reply,
+                clauses: allClauses,
+                ttsTicket: evt.ttsTicket,
+                links: evt.suggestedLinks,
+              };
+              if (botInserted) {
+                setMessages((prev) => prev.map((m) => (m.id === botMsgId ? finalBotMsg : m)));
+              } else {
+                botInserted = true;
+                setMessages((prev) => [...prev, finalBotMsg]);
+              }
+
+              if (autoSpeakRef.current && evt.ttsTicket) {
+                if (!audioRunnerStarted) {
+                  const firstP = fetchPreloadedPlayer(evt.reply, allClauses[0], evt.ttsTicket);
+                  const restPs = allClauses
+                    .slice(1)
+                    .map((c) => fetchPreloadedPlayer(evt.reply!, c, evt.ttsTicket!));
+                  resolveFollowUpPlayers(restPs);
+                  startStreamingAudioRunner(firstP);
+                } else {
+                  const tailClauses =
+                    streamedLeadText && allClauses[0] === streamedLeadText
+                      ? allClauses.slice(1)
+                      : allClauses.slice(1);
+                  const restPs = tailClauses.map((c) =>
+                    fetchPreloadedPlayer(evt.reply!, c, evt.ttsTicket!),
+                  );
+                  resolveFollowUpPlayers(restPs);
+                }
+              } else {
+                resolveFollowUpPlayers([]);
+              }
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl = buf.indexOf('\n');
+            while (nl >= 0) {
+              const line = buf.slice(0, nl);
+              buf = buf.slice(nl + 1);
+              handleNdjsonLine(line);
+              nl = buf.indexOf('\n');
+            }
+          }
+          if (buf.trim()) handleNdjsonLine(buf);
+          if (!gotDone) resolveFollowUpPlayers([]);
+          return;
+        }
+
+        // Fallback for non-streaming JSON response
+        resolveFollowUpPlayers([]);
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
           clauses?: string[];
@@ -307,11 +527,11 @@ export default function FeinGlobalAssistant() {
           ttsTicket?: string;
           error?: string;
         };
-        if (!res.ok || !data.reply) {
+        if (!data.reply) {
           throw new Error(data.error || 'Fein đang bận một chút, bạn nói lại giúp mình nhé.');
         }
         const botMsg: FeinMessage = {
-          id: `a-${Date.now()}`,
+          id: botMsgId,
           role: 'assistant',
           text: data.reply,
           clauses: data.clauses,
@@ -324,6 +544,8 @@ export default function FeinGlobalAssistant() {
           void speakMessage(botMsg.text, botMsg.ttsTicket, botMsg.clauses, fromVoice);
         }
       } catch (err) {
+        resolveFollowUpPlayers([]);
+        speakCtrl.abort();
         setThinking(false);
         setMessages((prev) => [
           ...prev,
@@ -392,9 +614,10 @@ export default function FeinGlobalAssistant() {
           if (silenceTimeoutRef.current) window.clearTimeout(silenceTimeoutRef.current);
           const wordCount = latestTranscript.split(/\s+/).filter(Boolean).length;
           if (wordCount === 1) pingTtsWarmup();
-          const hasFinal = arr.some((r) => r.isFinal);
-          // 0.5s instant end-of-speech turnaround: ~360ms after final recognition chunk or ~480ms pause!
-          const waitMs = hasFinal ? 360 : wordCount >= 2 ? 480 : 560;
+          // Check ONLY whether the LAST speech segment is finalized (never `arr.some`, which caused mid-sentence cutoffs!)
+          // and apply Vietnamese clause-completion detection so natural pauses after "và", "nhưng mà", "thì"... never cut off!
+          const lastSegmentIsFinal = arr.length > 0 && arr[arr.length - 1].isFinal;
+          const waitMs = computeSpeechEndWaitMs(latestTranscript, lastSegmentIsFinal);
           silenceTimeoutRef.current = window.setTimeout(finishAndSend, waitMs);
         };
 
@@ -459,7 +682,7 @@ export default function FeinGlobalAssistant() {
               if (Math.sqrt(sq / buf.length) > 0.022) {
                 heardSpeechFrames++;
                 lastVoiceAt = performance.now();
-              } else if (heardSpeechFrames >= 3 && performance.now() - lastVoiceAt >= 500) {
+              } else if (heardSpeechFrames >= 6 && performance.now() - lastVoiceAt >= 950) {
                 window.clearInterval(pollId);
                 void ctx.close().catch(() => {});
                 try {
