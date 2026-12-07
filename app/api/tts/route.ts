@@ -1,4 +1,4 @@
-import { feinVoiceSample, northernFeinVoice } from '@/lib/fein-voices';
+import { acceptedFeinVoiceSelection, feinVoiceSample } from '@/lib/fein-voices';
 import { validHelpAudio } from '@/lib/help-audio';
 import { readQuestionAudio } from '@/lib/vbee-preview';
 import { customVoiceConfigured, vbeeAudio, vbeeSpeaking } from '@/lib/vbee';
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     const allowedCheckpointPrompt = l.checkpoints.some((c) => c.prompt === text);
     const allowedTurnFeedback = s.turns.some((t) => t.evaluation.feedback === text);
     const allowedHelpIntro = text.startsWith('Bạn đang tạm dừng ở ') && text.length <= 220;
-    const voice = northernFeinVoice(b.voice);
+    const voice = acceptedFeinVoiceSelection(b.voice);
     if (
       !(
         text === feinVoiceSample ||
@@ -37,7 +37,10 @@ export async function POST(req: Request) {
           ? await readQuestionAudio(text)
           : null;
       if (prepared) return new Response(new Uint8Array(prepared), { headers: { 'Content-Type':'audio/mpeg', 'Cache-Control':'private, no-store' } });
-      return await vbeeAudio(spokenTarget, req.signal, voice, { stream: Boolean(b.stream) });
+      return await vbeeAudio(spokenTarget, req.signal, voice, {
+        stream: Boolean(b.stream),
+        nfeStep: 22,
+      });
     }
     throw new AppError('Dịch vụ giọng nói Fein chưa sẵn sàng.', 503);
   } catch (e) {

@@ -17,6 +17,8 @@ env:
     value: "1"
   - variable: GEMINI_MODEL
     value: gemini-3.5-flash-lite
+  - variable: GEMINI_STUDENT_THINKING
+    value: MINIMAL
   - variable: GEMINI_AUTHOR_MODEL
     value: gemini-3.5-flash
   - variable: GEMINI_SYLLABUS_MODEL

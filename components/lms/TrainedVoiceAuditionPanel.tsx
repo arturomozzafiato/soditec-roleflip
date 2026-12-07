@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Play, RefreshCw, Sparkles, Volume2 } from 'lucide-react';
+import { DEFAULT_FEIN_VOICE_ID, getFeinVoiceProfile, type FeinVoiceId } from '@/lib/fein-voice-profiles';
 
 interface TrainingStatusDTO {
   state?: string;
@@ -24,13 +25,18 @@ const SAMPLE_LABELS: Record<string, string> = {
   'sample_special_math.mp3': 'Số & ký hiệu toán',
 };
 
-export default function TrainedVoiceAuditionPanel() {
+export default function TrainedVoiceAuditionPanel({
+  voiceId = DEFAULT_FEIN_VOICE_ID,
+}: {
+  voiceId?: FeinVoiceId;
+}) {
+  const profile = getFeinVoiceProfile(voiceId);
   const [status, setStatus] = useState<TrainingStatusDTO | null>(null);
   const [customTtsReady, setCustomTtsReady] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(false);
 
   const [testText, setTestText] = useState(
-    'Chào các bạn, hôm nay chúng ta xét phương trình ax + b = 0 trong học phần MI1144E với hơn 1000 sinh viên.',
+    'Chào các bạn, hôm nay chúng ta xét phương trình ax + b = 0 trong học phần MI1144E với hai nghiệm x1 và x2.',
   );
   const [synthesizing, setSynthesizing] = useState(false);
   const [synthError, setSynthError] = useState('');
@@ -40,21 +46,24 @@ export default function TrainedVoiceAuditionPanel() {
   const refreshStatus = useCallback(async () => {
     setLoadingStatus(true);
     try {
-      const res = await fetch('/api/teacher/voice-studio/test-model', { cache: 'no-store' });
+      const res = await fetch(
+        `/api/teacher/voice-studio/test-model?voiceId=${encodeURIComponent(voiceId)}`,
+        { cache: 'no-store' },
+      );
       if (res.ok) {
         const data = (await res.json()) as {
           customTtsConfigured?: boolean;
           trainingStatus?: TrainingStatusDTO | null;
         };
         setCustomTtsReady(Boolean(data.customTtsConfigured));
-        if (data.trainingStatus) setStatus(data.trainingStatus);
+        setStatus(data.trainingStatus || null);
       }
     } catch {
       // ignore transient error
     } finally {
       setLoadingStatus(false);
     }
-  }, []);
+  }, [voiceId]);
 
   useEffect(() => {
     void refreshStatus();
@@ -76,7 +85,7 @@ export default function TrainedVoiceAuditionPanel() {
       const res = await fetch('/api/teacher/voice-studio/test-model', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: testText.trim(), speed: 1.0 }),
+        body: JSON.stringify({ text: testText.trim(), speed: 1.0, voiceId }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -97,19 +106,12 @@ export default function TrainedVoiceAuditionPanel() {
   if (!status && !customTtsReady) return null;
 
   const isCompleted = status?.state === 'completed';
-  const pct =
-    isCompleted
-      ? 100
-      : status?.estimatedTotalUpdates && status?.latestSavedUpdate
-        ? Math.min(99, Math.round((status.latestSavedUpdate / status.estimatedTotalUpdates) * 100))
-        : 10;
 
   return (
     <section
       className="panel"
       style={{
         padding: 20,
-        marginBottom: 20,
         display: 'grid',
         gap: 14,
         border: '1px solid rgba(11, 59, 102, 0.14)',
@@ -120,35 +122,29 @@ export default function TrainedVoiceAuditionPanel() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span
             className="badge"
-            style={{ background: isCompleted ? '#059669' : '#0b3b66', color: '#ffffff' }}
+            style={{ background: isCompleted ? '#059669' : '#475569', color: '#ffffff' }}
           >
             {isCompleted ? (
               <>
-                <CheckCircle2 size={13} style={{ marginRight: 4 }} /> Giọng AI cá nhân đang hoạt động
+                <CheckCircle2 size={13} style={{ marginRight: 4 }} /> Giọng Fein của {profile.shortName} đang hoạt động
               </>
             ) : (
               <>
-                <Sparkles size={13} style={{ marginRight: 4 }} /> Đang huấn luyện mô hình giọng…
+                <Sparkles size={13} style={{ marginRight: 4 }} /> {profile.shortName}: Thu ít nhất 1 câu (4–12s) để kích hoạt giọng Fein
               </>
             )}
           </span>
-          {status?.cleanClips && (
+          {status?.cleanClips ? (
             <span className="badge">
-              {status.cleanClips} bản thu · {status.cleanMinutes} phút
+              {status.cleanClips} bản thu sạch · {status.cleanMinutes} phút
             </span>
-          )}
+          ) : null}
         </div>
 
         <button type="button" className="btn small" disabled={loadingStatus} onClick={() => void refreshStatus()}>
           <RefreshCw size={14} /> Làm mới
         </button>
       </div>
-
-      {!isCompleted && (
-        <div className="sd-progress-bar" title={`${pct}%`}>
-          <i style={{ width: `${Math.max(6, pct)}%` }} />
-        </div>
-      )}
 
       {status?.samples && Object.keys(status.samples).length > 0 && (
         <div
@@ -178,13 +174,13 @@ export default function TrainedVoiceAuditionPanel() {
         </div>
       )}
 
-      {isCompleted && customTtsReady && (
+      {customTtsReady && (
         <form
           onSubmit={(e) => void synthesizeCustomSentence(e)}
           style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}
         >
           <label className="field" style={{ margin: 0 }}>
-            Nghe thử câu bất kỳ
+            Nghe thử giọng Fein ({profile.fullName}) đọc câu bất kỳ
             <input
               value={testText}
               onChange={(e) => setTestText(e.target.value)}
@@ -193,7 +189,7 @@ export default function TrainedVoiceAuditionPanel() {
           </label>
           <button type="submit" className="btn primary" disabled={synthesizing || testText.trim().length < 2}>
             {synthesizing ? <Loader2 size={15} /> : <Volume2 size={15} />}
-            {synthesizing ? 'Đang tạo…' : 'Nghe thử'}
+            {synthesizing ? 'Đang tạo…' : `Nghe thử (${profile.shortName})`}
           </button>
         </form>
       )}

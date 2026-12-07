@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, ShieldCheck } from 'lucide-react';
+import { KeyRound, Loader2, Mic, ShieldCheck } from 'lucide-react';
+import { FEIN_VOICE_PROFILES } from '@/lib/fein-voice-profiles';
 import { api, json, message } from './api';
 
 export default function AdminGate() {
@@ -31,11 +32,11 @@ export default function AdminGate() {
     <section
       className="panel"
       style={{
-        maxWidth: 460,
+        maxWidth: 540,
         margin: '32px auto',
         padding: 28,
         display: 'grid',
-        gap: 14,
+        gap: 16,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -43,19 +44,50 @@ export default function AdminGate() {
           <KeyRound size={20} />
         </span>
         <div>
-          <h2 style={{ fontSize: '1.18rem', fontWeight: 700, margin: 0 }}>Xác thực Admin</h2>
-          <span className="fine">Chỉ Admin mới có quyền thu âm tại Phòng thu giọng AI</span>
+          <h2 style={{ fontSize: '1.18rem', fontWeight: 700, margin: 0 }}>
+            Xác thực Admin · 4 Phòng thu Giọng Fein
+          </h2>
+          <span className="fine">
+            Nhập mã Admin riêng của bạn (hoặc đăng nhập Gmail thành viên nhóm) để vào thẳng phòng thu cá nhân
+          </span>
         </div>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: 8,
+        }}
+      >
+        {FEIN_VOICE_PROFILES.map((p) => (
+          <div
+            key={p.id}
+            style={{
+              padding: '8px 11px',
+              borderRadius: 10,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              display: 'grid',
+              gap: 2,
+            }}
+          >
+            <strong style={{ fontSize: '0.84rem', color: '#0b3b66', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Mic size={13} /> {p.fullName}
+            </strong>
+            <span style={{ fontSize: '0.73rem', color: '#64748b' }}>{p.primaryEmail}</span>
+          </div>
+        ))}
       </div>
 
       <form className="fields" onSubmit={(e) => void unlock(e)}>
         <label className="field">
-          Mã Admin
+          Mã Admin cá nhân
           <input
             type="password"
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="Nhập mã Admin…"
+            placeholder="Nhập mã Admin của bạn…"
             autoComplete="current-password"
             autoFocus
             required

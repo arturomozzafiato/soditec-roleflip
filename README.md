@@ -68,13 +68,15 @@ To run **SoDiTEC × RoleFlip** in production with scale-to-zero cost efficiency,
 ### 2.1 Global Liquid Glass Sâu Fein Voice Assistant (Every Page)
 - **How users interact**:
   - Click the **96×96px Sâu Fein caterpillar** in the bottom-right corner on any page (or the **Fein** pill in the top header).
-  - An **Apple Liquid Glass chat dock** opens on the right without blurring the main page, **automatically turns on the user's microphone**, and renders a **large 164px live-animated Fein stage** directly above the message input box.
+  - An **Apple Liquid Glass chat dock** opens on the right without blurring the main page, **automatically turns on the user's microphone** with an **ultra-snappy `0.5s` end-of-speech pause detector**, lets learners **pick among 4 distinct Fein voices** (`Nhật Minh`, `Khánh Linh`, `Huy Hoàng`, `Minh Vy`), and renders a **large 164px live-animated Fein stage** directly above the message input box.
+  - Ultra-low-latency voice turnaround: `0.5s` silence endpointing → Gemini `3.5-flash-lite` (`thinkingLevel: "MINIMAL"`) → Prosody-preserving full-sentence streaming (never chopping mid-sentence commas) → Server-side Sentence-1 GPU pre-warming on NVIDIA L4 (`bfloat16` Tensor Cores, `nfe_step=22` Sway Sampling) + pre-decoded Sentence-2 gapless playback.
   - As Fein speaks, a 60fps Web Audio 4-band FFT formant analyzer drives **12 Vietnamese viseme mouth groups × 12 openness levels (`144` sprites)** so Fein visibly lip-syncs (`mấp máy môi`) face-to-face with the learner.
 - **Key files**:
-  - `components/FeinGlobalAssistant.tsx` — Global Liquid Glass dock, auto-mic speech recognition, Zero-RTT Clause-1 audio playback.
+  - `components/FeinGlobalAssistant.tsx`, `components/learner/useSpeech.ts` — Global Liquid Glass dock & classroom `0.5s` auto-mic speech recognition, 4-voice picker, and gapless pre-buffered audio playback.
+  - `lib/fein-voice-profiles.ts`, `lib/fein-voices.ts`, `app/api/fein/voices/route.ts` — Registry of the 4 official SoDiTEC team Fein voice profiles (`minh`, `linh`, `hoang`, `vy`).
   - `components/FeinCaterpillar.tsx` — 60fps Web Audio FFT formant lip-sync engine + `<FeinLiveStage />` centerpiece component.
   - `public/fein-avatar/mouths/` & `public/fein-avatar/layers/` — 144 Vietnamese viseme sprites and layered mascot rig.
-  - `app/api/fein/global/route.ts` & `app/api/fein/global/tts/route.ts` — Fast Gemini response + signed HMAC audio ticket + server-side Clause-1 GPU pre-warming.
+  - `app/api/fein/global/route.ts`, `app/api/fein/global/tts/route.ts`, `lib/fein-global-ticket.ts` — `MINIMAL`-thinking Gemini response + signed HMAC audio ticket + voice-keyed Sentence-1 GPU pre-warming.
 
 ### 2.2 Autonomous & 3-Gate AI Syllabus-to-Whiteboard Course Studio
 - **How teachers interact**:
@@ -116,19 +118,19 @@ To run **SoDiTEC × RoleFlip** in production with scale-to-zero cost efficiency,
   - `components/Editor.tsx` — Full board-by-board visual whiteboard, transcript, and checkpoint editor.
   - `app/teacher/edit/[id]/page.tsx`, `app/api/teacher/lessons/[id]/route.ts`, `app/api/teacher/lessons/[id]/regenerate-video/route.ts`, `lib/store.ts` (`saveTeacherEditedLesson`).
 
-### 2.5 Admin-Only AI Voice Recording Studio & Bilingual Model Training
-- **How admins interact**:
+### 2.5 4 Isolated Admin AI Voice Recording Studios & Multi-Voice GPU Engine
+- **How the 4 admins interact**:
   - Navigate to **`/teacher/voice-studio`**. Regular students and regular lecturers are blocked (`403`) by `<AdminGate />`.
-  - Enter the server-verified **Admin Code** (`ROLEFLIP_ADMIN_CODE`) to unlock the studio.
+  - Sign in via any of the **4 team members' Gmail accounts** or enter their individual server-verified **Admin Code** (stored exclusively as SHA-256 hashes in `lib/auth.ts`) to open their personal Voice Studio (`minh`, `linh`, `hoang`, or `vy`).
+  - Each of the 4 admins gets an **isolated Voice Studio, independent dataset, and separate Cloudflare R2 prefix** (`voice-dataset/` for `minh`; `voice-datasets/{linh,hoang,vy}/` and `voice-models/{linh,hoang,vy}/` for the 3 teammates).
   - Plug in a USB condenser/dynamic mic (e.g., **Maono PD200X** — auto-detected by `classifyMicrophoneLabel`). Record across 5 phonetic & bilingual STEM categories (including the 15-minute **Special Notation** section for numbers `1000`, course codes `MI1144E`, and math formulas).
-  - Press **`Space`** to start/stop recording, **`B`** to instantly reset the timer to `0.0s` and re-record the current prompt, or test live GPU synthesis in the **Test Model** box.
-  - Every take is filtered with a 75Hz studio high-pass filter, trimmed, encoded to `48kHz 16-bit PCM WAV`, and backed up immediately to Cloudflare R2 (`r2://roleflip-media/voice-dataset/`).
-  - Run `voice-engine/train_v3.py` (or open `voice-engine/RoleFlip_Train_Bilingual_Voice_A100.ipynb` on an A100 GPU) to fine-tune the unified bilingual checkpoint and upload `model_ema.safetensors` back to R2.
+  - Press **`Space`** to start/stop recording, **`B`** to instantly reset the timer to `0.0s` and re-record the current prompt, or click **Kích hoạt giọng Fein** on any clean take to publish `ref_anchor.wav` + `ref_anchor.txt` and hot-reload that speaker's voice on the live Cloud Run L4 GPU immediately.
+  - Run `voice-engine/train_v3.py` / `voice-engine/train_v4_multispeaker.py` (or open `voice-engine/RoleFlip_Train_Bilingual_Voice_A100.ipynb` on an A100 GPU) to fine-tune the unified multi-speaker bilingual checkpoint onto R2.
 - **Key files**:
-  - `components/AdminGate.tsx`, `app/api/admin/auth/route.ts`, `lib/auth.ts` (`requireAdmin`) — Server-only constant-time Admin authentication.
-  - `components/lms/VoiceStudioClient.tsx`, `lib/voice-dsp.ts`, `lib/voice-dataset-prompts.ts`, `lib/voice-studio-store.ts` — 48kHz Web Audio DSP recorder & R2 dataset manager.
+  - `components/AdminGate.tsx`, `app/api/admin/auth/route.ts`, `lib/auth.ts` (`requireAdmin`, `matchAdminProfileByCode`), `lib/fein-voice-profiles.ts` — 4-Admin SHA-256 authentication & email-to-studio mapping.
+  - `components/lms/VoiceStudioClient.tsx`, `lib/voice-dsp.ts`, `lib/voice-dataset-prompts.ts`, `lib/voice-studio-store.ts` — 4-profile isolated 48kHz Web Audio DSP recorder, R2 dataset manager, and 1-click live Fein voice anchor publisher.
   - `lib/speech-verbalizer.ts`, `lib/vbee-pronunciation.ts`, `voice-engine/text_norm.py` — Bilingual STEM & Vietnamese math verbalizer (`SoDiTEC × RoleFlip -> sô đi tếch kết hợp cùng role flip`, `ax + b -> a ích cộng bê`, `X1, X2 / x₁, x₂ -> ích một, ích hai`, `a₁₁ -> a một một`, `MI1144E -> em ai một một bốn bốn i`).
-  - `voice-engine/server.py`, `voice-engine/Dockerfile`, `voice-engine/deploy-cloudrun-gpu.ps1`, `voice-engine/train_v3.py` — Studio-clean 192kbps LAME/soxr FastAPI GPU inference server & training pipeline.
+  - `voice-engine/server.py`, `voice-engine/Dockerfile`, `voice-engine/deploy-cloudrun-gpu.ps1`, `voice-engine/train_v3.py`, `voice-engine/train_v4_multispeaker.py` — `v7` `bfloat16` Tensor Core (FP32 Vocos ISTFT) 4-voice FastAPI GPU inference server & multi-speaker training pipeline.
 
 ### 2.6 Roles, SSO Authentication & Mastery Reports
 - **3 Roles**:

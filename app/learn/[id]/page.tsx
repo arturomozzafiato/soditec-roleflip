@@ -14,6 +14,13 @@ import { FeinCoDrawBoard, WhiteboardStage } from '@/components/WhiteboardStage';
 import { StudyReport } from '@/components/learner/StudyReport';
 import { pingTtsWarmup, type AudioServices, type InputMode } from '@/components/learner/useSpeech';
 import {
+  DEFAULT_FEIN_VOICE_ID,
+  FEIN_VOICE_PROFILES,
+  normalizeFeinVoiceId,
+  type FeinVoiceId,
+} from '@/lib/fein-voice-profiles';
+import { feinVoiceKey } from '@/lib/fein-voices';
+import {
   modeNames,
   stamp,
   type Checkpoint,
@@ -136,6 +143,7 @@ function Classroom({
   const [review, setReview] = useState<Checkpoint | null>(null);
   const [newAttempt, setNewAttempt] = useState(false);
   const [mode, setMode] = useState<InputMode>('voice');
+  const [feinVoiceId, setFeinVoiceId] = useState<FeinVoiceId>(DEFAULT_FEIN_VOICE_ID);
   const [autoMic, setAutoMic] = useState(true);
   const [helpAt,setHelpAt] = useState<number|null>(null);
   const [name, setName] = useState('');
@@ -290,6 +298,32 @@ function Classroom({
       disposed = true;
     };
   }, [key, lessonId, requestedId, reload]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(feinVoiceKey);
+      if (saved) setFeinVoiceId(normalizeFeinVoiceId(saved));
+    } catch {
+      // ignore storage errors
+    }
+    const onVoiceSync = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (next) setFeinVoiceId(normalizeFeinVoiceId(next));
+    };
+    window.addEventListener('rf-voice-change', onVoiceSync);
+    return () => window.removeEventListener('rf-voice-change', onVoiceSync);
+  }, []);
+
+  function selectFeinVoice(raw: string) {
+    const next = normalizeFeinVoiceId(raw);
+    setFeinVoiceId(next);
+    try {
+      localStorage.setItem(feinVoiceKey, next);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('rf-voice-change', { detail: next }));
+  }
 
   function updateSession(value: StudentSession) {
     currentSession.current = value;
@@ -604,6 +638,29 @@ function Classroom({
               <UserRound size={15}/> {session.name}
             </span>
           )}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <select
+              aria-label="Chọn giọng nói Fein trong lớp học"
+              value={feinVoiceId}
+              onChange={(e) => selectFeinVoice(e.target.value)}
+              style={{
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                color: '#0b3b66',
+                background: '#f0f9ff',
+                border: '1px solid rgba(2, 132, 199, 0.3)',
+                borderRadius: 999,
+                padding: '3px 10px',
+                cursor: 'pointer',
+              }}
+            >
+              {FEIN_VOICE_PROFILES.map((vp) => (
+                <option key={vp.id} value={vp.id}>
+                  🎙️ {vp.pickerLabel}
+                </option>
+              ))}
+            </select>
+          </span>
         </div>
       </header>
       <div className="rf-study-grid">
@@ -912,6 +969,18 @@ function Classroom({
                   {inputChoices.map((choice) => (
                     <option key={choice.mode} value={choice.mode}>
                       {choice.label}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="rf-fein-voice">Giọng nói của Fein</label>
+                <select
+                  id="rf-fein-voice"
+                  value={feinVoiceId}
+                  onChange={(event) => selectFeinVoice(event.target.value)}
+                >
+                  {FEIN_VOICE_PROFILES.map((vp) => (
+                    <option key={vp.id} value={vp.id}>
+                      {vp.pickerLabel}
                     </option>
                   ))}
                 </select>

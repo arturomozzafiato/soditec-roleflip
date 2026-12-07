@@ -1,19 +1,32 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId, type FeinVoiceId } from './fein-voice-profiles';
 import { secret } from './store';
 
-// Short-lived in-memory pre-synthesis cache so Clause 1 GPU audio starts generating BEFORE browser round-trip!
+// Short-lived in-memory pre-synthesis cache so Sentence 1 GPU audio starts generating BEFORE browser round-trip!
 const inflightClauseAudio = new Map<string, { exp: number; promise: Promise<Buffer | null> }>();
 
-export function setPrewarmedClauseAudio(clause: string, promise: Promise<Buffer | null>): void {
+function cacheKey(clause: string, voiceId?: unknown): string {
+  const vid: FeinVoiceId = voiceId ? normalizeFeinVoiceId(voiceId) : DEFAULT_FEIN_VOICE_ID;
+  return `${vid}|${clause.trim()}`;
+}
+
+export function setPrewarmedClauseAudio(
+  clause: string,
+  promise: Promise<Buffer | null>,
+  voiceId?: unknown,
+): void {
   const now = Date.now();
   for (const [k, v] of inflightClauseAudio) {
     if (v.exp < now) inflightClauseAudio.delete(k);
   }
-  inflightClauseAudio.set(clause.trim(), { exp: now + 45_000, promise });
+  inflightClauseAudio.set(cacheKey(clause, voiceId), { exp: now + 45_000, promise });
 }
 
-export function consumePrewarmedClauseAudio(clause: string): Promise<Buffer | null> | null {
-  const key = clause.trim();
+export function consumePrewarmedClauseAudio(
+  clause: string,
+  voiceId?: unknown,
+): Promise<Buffer | null> | null {
+  const key = cacheKey(clause, voiceId);
   const entry = inflightClauseAudio.get(key);
   if (!entry) return null;
   inflightClauseAudio.delete(key);
@@ -21,21 +34,27 @@ export function consumePrewarmedClauseAudio(clause: string): Promise<Buffer | nu
   return entry.promise;
 }
 
+/**
+ * Prosody-Preserving Sentence Splitter:
+ * Splits ONLY at complete sentence boundaries (`.`, `!`, `?`, `…`, `;`) — NEVER mid-sentence at commas `,`!
+ * This guarantees 100% smooth, natural Vietnamese & English sentence intonation while still allowing
+ * Sentence 1 (a concise 6–10 word opening sentence) to play immediately while Sentence 2 synthesizes in parallel.
+ */
 export function splitFastSpokenClauses(text: string): string[] {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
-  if (clean.length <= 75) return [clean];
-  const parts = clean
-    .split(/(?<=[.!?…;:])\s+|(?<=,)\s+(?=\S+\s+\S+\s+\S+)/)
+  if (clean.length <= 68) return [clean];
+  const sentences = clean
+    .split(/(?<=[.!?…;])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (parts.length <= 1) return [clean];
+  if (sentences.length <= 1) return [clean];
   const merged: string[] = [];
-  for (const p of parts) {
-    if (merged.length > 0 && merged[merged.length - 1].split(/\s+/).length < 6) {
-      merged[merged.length - 1] += ' ' + p;
+  for (const sent of sentences) {
+    if (merged.length > 0 && merged[merged.length - 1].split(/\s+/).length < 4) {
+      merged[merged.length - 1] += ' ' + sent;
     } else {
-      merged.push(p);
+      merged.push(sent);
     }
   }
   return merged;

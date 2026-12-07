@@ -1,14 +1,18 @@
-import { requireAdmin } from '@/lib/auth';
+import { currentAdminProfileId, requireAdmin } from '@/lib/auth';
 import { isCloudStorageConfigured } from '@/lib/cloud-storage';
 import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
+import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
 import { body, route } from '@/lib/http';
 import { AppError } from '@/lib/store';
 import type { VoicePromptCategory, VoicePromptItem } from '@/lib/voice-dataset-prompts';
 import {
   deleteCloudVoiceTake,
   getCloudVoiceTakeAudio,
+  getVoiceProfileAnchorRecord,
+  listAllVoiceProfilesSummary,
   listCloudVoiceTakes,
   listCustomVoicePrompts,
+  publishVoiceProfileAnchor,
   pushDatasetManifestToR2,
   saveCloudVoiceTake,
   saveCustomVoicePrompts,
@@ -28,11 +32,15 @@ const VALID_CATEGORIES: VoicePromptCategory[] = [
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const promptId = url.searchParams.get('promptId');
+  const rawVoiceParam = url.searchParams.get('voiceId');
+
   if (promptId) {
     try {
       await restoreDatabaseFromR2IfNeeded();
       await requireAdmin();
-      const wav = await getCloudVoiceTakeAudio(promptId);
+      const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
+      const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam) : sessionProfile;
+      const wav = await getCloudVoiceTakeAudio(promptId, voiceId);
       if (!wav) {
         return Response.json({ error: 'Không tìm thấy bản thu âm trên đám mây.' }, { status: 404 });
       }
@@ -52,9 +60,15 @@ export async function GET(req: Request) {
 
   return route(async () => {
     await requireAdmin();
+    const adminProfileId = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
+    const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam) : adminProfileId;
     return {
       cloudEnabled: isCloudStorageConfigured(),
-      takes: listCloudVoiceTakes(),
+      adminProfileId,
+      voiceId,
+      anchor: getVoiceProfileAnchorRecord(voiceId),
+      profilesSummary: listAllVoiceProfilesSummary(),
+      takes: listCloudVoiceTakes(voiceId),
       customPrompts: listCustomVoicePrompts(),
     };
   });
@@ -63,10 +77,13 @@ export async function GET(req: Request) {
 export function POST(req: Request) {
   return route(async () => {
     await requireAdmin();
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
     const contentType = req.headers.get('content-type') || '';
 
     if (contentType.includes('application/json')) {
       const data = await body(req);
+      const voiceId = data.voiceId ? normalizeFeinVoiceId(data.voiceId) : sessionProfile;
+
       if (data.action === 'save_prompts' && Array.isArray(data.items)) {
         const rawItems = data.items as unknown[];
         const items: VoicePromptItem[] = rawItems
@@ -84,8 +101,17 @@ export function POST(req: Request) {
         return { ok: true, saved: items.length };
       }
       if (data.action === 'flush_manifest') {
-        await pushDatasetManifestToR2();
-        return { ok: true, cloudEnabled: isCloudStorageConfigured() };
+        await pushDatasetManifestToR2(voiceId);
+        return { ok: true, voiceId, cloudEnabled: isCloudStorageConfigured() };
+      }
+      if (data.action === 'publish_anchor') {
+        const preferred = typeof data.promptId === 'string' ? data.promptId : undefined;
+        const published = await publishVoiceProfileAnchor(voiceId, preferred);
+        return {
+          ok: true,
+          ...published,
+          profilesSummary: listAllVoiceProfilesSummary(),
+        };
       }
       throw new AppError('Hành động JSON không hợp lệ.', 400);
     }
@@ -104,6 +130,7 @@ export function POST(req: Request) {
       throw new AppError('Dữ liệu meta không đúng định dạng JSON.', 400);
     }
 
+    const voiceId = parsed.voiceId ? normalizeFeinVoiceId(parsed.voiceId) : sessionProfile;
     const category = VALID_CATEGORIES.includes(parsed.category as VoicePromptCategory)
       ? (parsed.category as VoicePromptCategory)
       : 'bilingual_stem';
@@ -116,6 +143,7 @@ export function POST(req: Request) {
     }
 
     const take = await saveCloudVoiceTake({
+      voiceId,
       promptId: String(parsed.promptId || ''),
       category,
       text,
@@ -131,6 +159,8 @@ export function POST(req: Request) {
 
     return {
       take,
+      voiceId,
+      profilesSummary: listAllVoiceProfilesSummary(),
       cloudEnabled: isCloudStorageConfigured(),
     };
   });
@@ -139,9 +169,12 @@ export function POST(req: Request) {
 export function DELETE(req: Request) {
   return route(async () => {
     await requireAdmin();
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
     const url = new URL(req.url);
     const promptId = url.searchParams.get('promptId') || '';
-    await deleteCloudVoiceTake(promptId);
-    return { ok: true };
+    const rawVoice = url.searchParams.get('voiceId');
+    const voiceId = rawVoice ? normalizeFeinVoiceId(rawVoice) : sessionProfile;
+    await deleteCloudVoiceTake(promptId, voiceId);
+    return { ok: true, voiceId, profilesSummary: listAllVoiceProfilesSummary() };
   });
 }

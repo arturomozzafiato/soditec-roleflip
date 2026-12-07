@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { findAdminVoiceProfileByEmail } from './fein-voice-profiles';
 import { AppError, db } from './store';
 
 export type AuthProvider = 'email' | 'gmail' | 'hust_sso' | 'sis_sso';
@@ -99,6 +100,51 @@ function usersDb() {
     seedSalt,
     now,
   );
+  // Seed the 4 official SoDiTEC × RoleFlip Admin Voice Profile accounts so email/Gmail sign-in maps automatically
+  ins.run(
+    'user-admin-minh',
+    'minhtn.edu@gmail.com',
+    'Trịnh Nhật Minh',
+    'admin',
+    'gmail',
+    null,
+    null,
+    null,
+    now,
+  );
+  ins.run(
+    'user-admin-linh',
+    'buil65690@gmail.com',
+    'Bùi Khánh Linh',
+    'admin',
+    'gmail',
+    null,
+    null,
+    null,
+    now,
+  );
+  ins.run(
+    'user-admin-hoang',
+    'duonghuyhoang810@gmail.com',
+    'Dương Huy Hoàng',
+    'admin',
+    'gmail',
+    null,
+    null,
+    null,
+    now,
+  );
+  ins.run(
+    'user-admin-vy',
+    'ngminhvy08@gmail.com',
+    'Nguyễn Minh Vy',
+    'admin',
+    'gmail',
+    null,
+    null,
+    null,
+    now,
+  );
 
   usersInitialized = true;
   return d;
@@ -181,10 +227,13 @@ export function registerUser(input: {
   if (name.length < 2 || name.length > 80) {
     throw new AppError('Vui lòng nhập họ và tên (từ 2 đến 80 ký tự).', 400);
   }
-  const role: UserRole = input.role === 'teacher' ? 'teacher' : 'student';
+  const matchedAdmin = findAdminVoiceProfileByEmail(email);
+  const role: UserRole = matchedAdmin ? 'admin' : input.role === 'teacher' ? 'teacher' : 'student';
   const d = usersDb();
-  const existing = d.prepare('SELECT id FROM users WHERE email = ?').get(email);
-  if (existing) {
+  const existing = d.prepare('SELECT id, password_hash FROM users WHERE email = ?').get(email) as
+    | { id: string; password_hash: string | null }
+    | undefined;
+  if (existing && existing.password_hash) {
     throw new AppError('Email này đã được đăng ký. Vui lòng đăng nhập.', 409);
   }
 
@@ -203,12 +252,18 @@ export function registerUser(input: {
 
   const salt = randomBytes(16).toString('base64url');
   const passwordHash = hashPassword(password, salt);
-  const id = randomUUID();
+  const id = existing?.id || randomUUID();
   const createdAt = new Date().toISOString();
 
-  d.prepare(
-    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, email, name, role, provider, mssv || null, passwordHash, salt, createdAt);
+  if (existing) {
+    d.prepare(
+      'UPDATE users SET name = ?, role = ?, provider = ?, mssv = ?, password_hash = ?, salt = ? WHERE id = ?',
+    ).run(name, role, provider, mssv || null, passwordHash, salt, id);
+  } else {
+    d.prepare(
+      'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, email, name, role, provider, mssv || null, passwordHash, salt, createdAt);
+  }
 
   return { id, email, name, role, provider, mssv: mssv || null, createdAt };
 }
@@ -270,10 +325,14 @@ export async function loginWithGmail(input: {
     }
   }
 
+  const matchedAdmin = findAdminVoiceProfileByEmail(email);
   const d = usersDb();
   const existing = d.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
   if (existing) {
-    if (input.role === 'teacher' && existing.role === 'student') {
+    if (matchedAdmin && existing.role !== 'admin') {
+      d.prepare('UPDATE users SET role = ? WHERE id = ?').run('admin', existing.id);
+      existing.role = 'admin';
+    } else if (input.role === 'teacher' && existing.role === 'student') {
       d.prepare('UPDATE users SET role = ? WHERE id = ?').run('teacher', existing.id);
       existing.role = 'teacher';
     }
@@ -281,8 +340,8 @@ export async function loginWithGmail(input: {
   }
 
   const id = randomUUID();
-  const name = inferDisplayName(email, verifiedName || input.name);
-  const role: UserRole = input.role === 'teacher' ? 'teacher' : 'student';
+  const name = inferDisplayName(email, verifiedName || input.name || matchedAdmin?.fullName);
+  const role: UserRole = matchedAdmin ? 'admin' : input.role === 'teacher' ? 'teacher' : 'student';
   const createdAt = new Date().toISOString();
   d.prepare(
     'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)',

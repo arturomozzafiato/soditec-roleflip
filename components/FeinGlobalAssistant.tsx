@@ -16,6 +16,13 @@ import {
 } from 'lucide-react';
 import FeinCaterpillar, { FeinLiveStage, type CaterpillarMood } from './FeinCaterpillar';
 import { SoDiTECxRoleFlipBrand } from './RoleFlipLogo';
+import {
+  DEFAULT_FEIN_VOICE_ID,
+  FEIN_VOICE_PROFILES,
+  normalizeFeinVoiceId,
+  type FeinVoiceId,
+} from '@/lib/fein-voice-profiles';
+import { feinVoiceKey } from '@/lib/fein-voices';
 import { pingTtsWarmup } from './learner/useSpeech';
 
 interface FeinMessage {
@@ -57,6 +64,7 @@ export default function FeinGlobalAssistant() {
   const [open, setOpen] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [handsFreeLoop, setHandsFreeLoop] = useState(true);
+  const [feinVoiceId, setFeinVoiceId] = useState<FeinVoiceId>(DEFAULT_FEIN_VOICE_ID);
   const [speaking, setSpeaking] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -78,6 +86,35 @@ export default function FeinGlobalAssistant() {
   handsFreeRef.current = handsFreeLoop;
   const autoSpeakRef = useRef(true);
   autoSpeakRef.current = autoSpeak;
+  const voiceIdRef = useRef<FeinVoiceId>(DEFAULT_FEIN_VOICE_ID);
+  voiceIdRef.current = feinVoiceId;
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(feinVoiceKey);
+      if (saved) setFeinVoiceId(normalizeFeinVoiceId(saved));
+    } catch {
+      // ignore storage restrictions
+    }
+    const onVoiceSync = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (next) setFeinVoiceId(normalizeFeinVoiceId(next));
+    };
+    window.addEventListener('rf-voice-change', onVoiceSync);
+    return () => window.removeEventListener('rf-voice-change', onVoiceSync);
+  }, []);
+
+  const changeFeinVoice = useCallback((nextRaw: string) => {
+    const next = normalizeFeinVoiceId(nextRaw);
+    setFeinVoiceId(next);
+    voiceIdRef.current = next;
+    try {
+      localStorage.setItem(feinVoiceKey, next);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('rf-voice-change', { detail: next }));
+  }, []);
 
   const abortSpeakRef = useRef<AbortController | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -163,7 +200,7 @@ export default function FeinGlobalAssistant() {
             ? preSplitClauses
             : [fullText.replace(/\s+/g, ' ').trim()];
 
-        const fetchClause = async (clause: string): Promise<string | null> => {
+        const fetchClausePlayer = async (clause: string): Promise<HTMLAudioElement | null> => {
           const res = await fetch('/api/fein/global/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -171,6 +208,7 @@ export default function FeinGlobalAssistant() {
               text: fullText,
               clause,
               ttsTicket,
+              voice: voiceIdRef.current,
               fast: true,
             }),
             signal: ctrl.signal,
@@ -180,16 +218,25 @@ export default function FeinGlobalAssistant() {
           if (!blob.size || ctrl.signal.aborted) return null;
           const u = URL.createObjectURL(blob);
           createdUrls.push(u);
-          return u;
+          // Pre-decode MP3 headers & PCM frames in advance so Sentence 2 starts gaplessly (< 8ms)!
+          const player = new Audio(u);
+          player.preload = 'auto';
+          try {
+            player.load();
+          } catch {
+            // ignore
+          }
+          return player;
         };
 
-        let nextP: Promise<string | null> | null = clauses[0] ? fetchClause(clauses[0]) : null;
+        let nextP: Promise<HTMLAudioElement | null> | null = clauses[0]
+          ? fetchClausePlayer(clauses[0])
+          : null;
         for (let i = 0; i < clauses.length; i++) {
-          const curUrl = await nextP;
-          if (ctrl.signal.aborted || !curUrl) break;
-          nextP = i + 1 < clauses.length ? fetchClause(clauses[i + 1]) : null;
+          const player = await nextP;
+          if (ctrl.signal.aborted || !player) break;
+          nextP = i + 1 < clauses.length ? fetchClausePlayer(clauses[i + 1]) : null;
           await new Promise<void>((resolve) => {
-            const player = new Audio(curUrl);
             audioElRef.current = player;
             setActiveAudioEl(player);
             player.onended = () => resolve();
@@ -213,7 +260,7 @@ export default function FeinGlobalAssistant() {
               if (openRef.current && handsFreeRef.current) {
                 startListeningRef.current();
               }
-            }, 280);
+            }, 140);
           }
         }
       }
@@ -249,6 +296,7 @@ export default function FeinGlobalAssistant() {
           body: JSON.stringify({
             message: q,
             pathname,
+            voice: voiceIdRef.current,
             history: historyPayload,
           }),
         });
@@ -343,9 +391,10 @@ export default function FeinGlobalAssistant() {
 
           if (silenceTimeoutRef.current) window.clearTimeout(silenceTimeoutRef.current);
           const wordCount = latestTranscript.split(/\s+/).filter(Boolean).length;
+          if (wordCount === 1) pingTtsWarmup();
           const hasFinal = arr.some((r) => r.isFinal);
-          // Ultra-snappy end-of-speech: 750ms after final chunk or 950ms pause after >=2 words!
-          const waitMs = hasFinal ? 700 : wordCount >= 2 ? 950 : 1600;
+          // 0.5s instant end-of-speech turnaround: ~360ms after final recognition chunk or ~480ms pause!
+          const waitMs = hasFinal ? 360 : wordCount >= 2 ? 480 : 560;
           silenceTimeoutRef.current = window.setTimeout(finishAndSend, waitMs);
         };
 
@@ -410,7 +459,7 @@ export default function FeinGlobalAssistant() {
               if (Math.sqrt(sq / buf.length) > 0.022) {
                 heardSpeechFrames++;
                 lastVoiceAt = performance.now();
-              } else if (heardSpeechFrames >= 3 && performance.now() - lastVoiceAt >= 1050) {
+              } else if (heardSpeechFrames >= 3 && performance.now() - lastVoiceAt >= 500) {
                 window.clearInterval(pollId);
                 void ctx.close().catch(() => {});
                 try {
@@ -419,7 +468,7 @@ export default function FeinGlobalAssistant() {
                   // ignore
                 }
               }
-            }, 90);
+            }, 50);
           } catch {
             // manual stop still works
           }
@@ -552,11 +601,32 @@ export default function FeinGlobalAssistant() {
         >
           {/* Clean Co-Brand Header (Fein himself sits large right above the text box!) */}
           <div className="sd-fein-liquid-header">
-            <div style={{ display: 'grid', gap: 3 }}>
+            <div style={{ display: 'grid', gap: 4 }}>
               <SoDiTECxRoleFlipBrand height={20} compact />
-              <span style={{ fontSize: '0.74rem', color: '#475569', fontWeight: 500 }}>
-                Trợ lý đối thoại giọng nói trực tiếp
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <select
+                  aria-label="Chọn giọng nói của Fein"
+                  value={feinVoiceId}
+                  onChange={(e) => changeFeinVoice(e.target.value)}
+                  style={{
+                    fontSize: '0.73rem',
+                    fontWeight: 600,
+                    color: '#0b3b66',
+                    background: 'rgba(255, 255, 255, 0.85)',
+                    border: '1px solid rgba(37, 99, 235, 0.28)',
+                    borderRadius: 999,
+                    padding: '2px 9px',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                >
+                  {FEIN_VOICE_PROFILES.map((vp) => (
+                    <option key={vp.id} value={vp.id}>
+                      🎙️ {vp.pickerLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

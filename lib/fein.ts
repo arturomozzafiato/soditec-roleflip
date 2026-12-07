@@ -383,7 +383,8 @@ async function generateStructured(
           : rawConfigured;
     if (!/^[a-zA-Z0-9_.-]+$/.test(model)) return;
 
-    const thinkingLevel = purpose === 'authoring' ? 'HIGH' : 'LOW';
+    const studentThinkingPref =
+      process.env.GEMINI_STUDENT_THINKING === 'MINIMAL' ? 'MINIMAL' : 'LOW';
 
     const buildConfig = (targetModel: string) => {
       const cfg: Record<string, unknown> = {
@@ -391,7 +392,13 @@ async function generateStructured(
         responseJsonSchema: schema,
       };
       if (/^gemini-(?:3|4)/.test(targetModel)) {
-        cfg.thinkingConfig = { thinkingLevel };
+        const level =
+          purpose === 'authoring'
+            ? 'HIGH'
+            : studentThinkingPref === 'MINIMAL' && targetModel.includes('lite')
+              ? 'MINIMAL'
+              : 'LOW';
+        cfg.thinkingConfig = { thinkingLevel: level };
       } else if (/^gemini-2\.5/.test(targetModel)) {
         cfg.thinkingConfig = { thinkingBudget: purpose === 'authoring' ? 4096 : 0 };
       }
@@ -420,8 +427,8 @@ async function generateStructured(
     if (response.status === 429 || response.status === 503 || response.status === 404) {
       const fallbacks =
         purpose === 'authoring'
-          ? ['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview']
-          : ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'];
+          ? ['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+          : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash'];
       for (const fallbackModel of fallbacks) {
         if (fallbackModel === model) continue;
         await response.body?.cancel().catch(() => {});

@@ -1,6 +1,11 @@
 'use client';
 
-import { feinVoiceKey, northernDeviceVoice, northernFeinVoice } from '@/lib/fein-voices';
+import {
+  acceptedFeinVoiceSelection,
+  feinVoiceKey,
+  normalizeFeinVoiceId,
+  northernDeviceVoice,
+} from '@/lib/fein-voices';
 import sampleAudio from '@/lib/sample-audio.json';
 import { useEffect, useRef, useState } from 'react';
 import { startVBeeStream } from './vbee-stream';
@@ -196,37 +201,46 @@ export function useSpeech(
     setSpeaking(true);
     try {
       if (sample || services.tts) {
-        const preferredVoice = northernFeinVoice(localStorage.getItem(feinVoiceKey));
+        const rawStoredVoice = localStorage.getItem(feinVoiceKey);
+        const preferredVoice = rawStoredVoice
+          ? acceptedFeinVoiceSelection(rawStoredVoice) || normalizeFeinVoiceId(rawStoredVoice)
+          : undefined;
         const directSample =
           services.ttsEngine !== 'custom' && !(services.ttsEngine === 'vbee' && preferredVoice)
             ? sample
             : undefined;
 
-          const playOneBlobOrUrl = async (urlToPlay: string, revokeAfter: boolean) => {
-            if (controller.signal.aborted) {
-              if (revokeAfter) URL.revokeObjectURL(urlToPlay);
-              return;
-            }
-            if (audioURL.current) URL.revokeObjectURL(audioURL.current);
-            audioURL.current = revokeAfter ? urlToPlay : '';
-            const player = new Audio(urlToPlay);
-            audio.current = player;
-            setActiveAudio(player);
-            setLevel(8);
-            await new Promise<void>((resolve, reject) => {
-              doneSpeaking.current = resolve;
-              player.onended = () => resolve();
-              player.onerror = () => reject(new Error());
-              void player.play().catch(reject);
-            });
-          };
+        const playPreloadedOrUrl = async (
+          source: string | { player: HTMLAudioElement; blobUrl: string },
+          revokeAfter: boolean,
+        ) => {
+          const urlStr = typeof source === 'string' ? source : source.blobUrl;
+          if (controller.signal.aborted) {
+            if (revokeAfter && urlStr) URL.revokeObjectURL(urlStr);
+            return;
+          }
+          if (audioURL.current) URL.revokeObjectURL(audioURL.current);
+          audioURL.current = revokeAfter ? urlStr : '';
+          const player = typeof source === 'string' ? new Audio(source) : source.player;
+          audio.current = player;
+          setActiveAudio(player);
+          setLevel(8);
+          await new Promise<void>((resolve, reject) => {
+            doneSpeaking.current = resolve;
+            player.onended = () => resolve();
+            player.onerror = () => reject(new Error());
+            void player.play().catch(reject);
+          });
+        };
 
         if (directSample) {
-          await playOneBlobOrUrl(directSample, false);
+          await playPreloadedOrUrl(directSample, false);
         } else {
-          // Pipelined Clause-by-Clause Streaming: synthesize Clause 1 (~250ms TTFA) and prefetch Clause 2+ in parallel while Clause 1 plays!
+          // Pipelined Full-Sentence Streaming: synthesize Sentence 1 and pre-decode Sentence 2+ in parallel!
           const clauses = splitIntoStreamingClauses(text);
-          const fetchClauseUrl = async (clause: string): Promise<string | null> => {
+          const fetchClausePlayer = async (
+            clause: string,
+          ): Promise<{ player: HTMLAudioElement; blobUrl: string } | null> => {
             const response = await fetch('/api/tts', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -243,30 +257,37 @@ export function useSpeech(
             if (!response.ok) return null;
             const blob = await response.blob();
             if (!blob.size || controller.signal.aborted) return null;
-            return URL.createObjectURL(blob);
+            const blobUrl = URL.createObjectURL(blob);
+            const player = new Audio(blobUrl);
+            player.preload = 'auto';
+            try {
+              player.load();
+            } catch {
+              // ignore
+            }
+            return { player, blobUrl };
           };
 
-          let nextPromise: Promise<string | null> | null = clauses[0]
-            ? fetchClauseUrl(clauses[0])
+          let nextPromise: Promise<{ player: HTMLAudioElement; blobUrl: string } | null> | null = clauses[0]
+            ? fetchClausePlayer(clauses[0])
             : null;
 
           for (let idx = 0; idx < clauses.length; idx++) {
-            const currentUrl = await nextPromise;
+            const currentItem = await nextPromise;
             if (controller.signal.aborted) {
-              if (currentUrl) URL.revokeObjectURL(currentUrl);
+              if (currentItem) URL.revokeObjectURL(currentItem.blobUrl);
               return;
             }
-            // Immediately start synthesizing the next clause on the server while this clause plays!
-            nextPromise = idx + 1 < clauses.length ? fetchClauseUrl(clauses[idx + 1]) : null;
+            nextPromise = idx + 1 < clauses.length ? fetchClausePlayer(clauses[idx + 1]) : null;
 
-            if (!currentUrl) {
+            if (!currentItem) {
               if (idx === 0 && sample && services.ttsEngine !== 'custom') {
-                await playOneBlobOrUrl(sample, false);
+                await playPreloadedOrUrl(sample, false);
                 break;
               }
               throw new Error();
             }
-            await playOneBlobOrUrl(currentUrl, true);
+            await playPreloadedOrUrl(currentItem, true);
           }
         }
       } else if (voice) {
@@ -319,14 +340,14 @@ export function useSpeech(
         analyser.getFloatTimeDomainData(samples);
         let energy = 0;
         for (const sample of samples) energy += sample * sample;
-        if (Math.sqrt(energy / samples.length) > 0.026) {
+        if (Math.sqrt(energy / samples.length) > 0.024) {
           speakingSamples++;
           lastSpeech = performance.now();
-        } else if (speakingSamples >= 3 && performance.now() - lastSpeech >= 2100) {
+        } else if (speakingSamples >= 3 && performance.now() - lastSpeech >= 500) {
           clearInterval(silenceTimer.current);
           stop();
         }
-      }, 100);
+      }, 50);
     } catch {
       /* The recording can still be submitted using the stop button. */
     }
@@ -397,26 +418,50 @@ export function useSpeech(
       const Factory = host.SpeechRecognition || host.webkitSpeechRecognition;
       if (Factory && (!services.stt || preferBrowser.current) && !preferRecording.current) {
         const recognition = new Factory();
-        let finalText = '';
+        let latestText = '';
+        let pauseCommitTimer = 0;
+        let committed = false;
         let failed = false;
         active.current = recognition;
         recognition.lang = 'vi-VN';
-        recognition.continuous = false;
+        recognition.continuous = true;
         recognition.interimResults = true;
+        const commitNow = () => {
+          if (committed || failed || !current()) return;
+          window.clearTimeout(pauseCommitTimer);
+          const clean = latestText.replace(/\s+/g, ' ').trim();
+          if (!clean) return;
+          committed = true;
+          try {
+            recognition.stop();
+          } catch {
+            // ignore
+          }
+          deliver(clean);
+        };
         recognition.onstart = () => {
           if (current()) setPhase('listening');
         };
         recognition.onresult = (event) => {
           if (!current()) return;
           const results = Array.from(event.results);
-          finalText = results
-            .filter((item) => item.isFinal)
+          latestText = results
             .map((item) => item[0].transcript)
-            .join(' ');
-          setHeard(results.map((item) => item[0].transcript).join(' '));
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          setHeard(latestText);
+          window.clearTimeout(pauseCommitTimer);
+          const wordCount = latestText.split(/\s+/).filter(Boolean).length;
+          if (wordCount === 1) pingTtsWarmup();
+          const hasFinal = results.some((item) => item.isFinal);
+          // 0.5s instant end-of-speech turnaround!
+          const waitMs = hasFinal ? 360 : wordCount >= 2 ? 480 : 560;
+          pauseCommitTimer = window.setTimeout(commitNow, waitMs);
         };
         recognition.onerror = (event) => {
           if (!current()) return;
+          window.clearTimeout(pauseCommitTimer);
           failed = true;
           if (
             event.error === 'network' ||
@@ -437,7 +482,11 @@ export function useSpeech(
           done();
         };
         recognition.onend = () => {
-          if (!failed) deliver(finalText);
+          window.clearTimeout(pauseCommitTimer);
+          if (!failed && !committed) {
+            committed = true;
+            deliver(latestText);
+          }
         };
         recognition.start();
         timer.current = window.setTimeout(stop, 60000);

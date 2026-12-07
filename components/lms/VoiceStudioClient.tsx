@@ -16,8 +16,16 @@ import {
   Sparkles,
   Square,
   Trash2,
+  UserRound,
   Volume2,
 } from 'lucide-react';
+import {
+  DEFAULT_FEIN_VOICE_ID,
+  FEIN_VOICE_PROFILES,
+  getFeinVoiceProfile,
+  type FeinVoiceId,
+} from '@/lib/fein-voice-profiles';
+import TrainedVoiceAuditionPanel from './TrainedVoiceAuditionPanel';
 import {
   INITIAL_VOICE_PROMPTS,
   VOICE_CATEGORY_META,
@@ -78,7 +86,9 @@ interface CalibrationReport {
   advice: string;
 }
 
-const DB_NAME = 'roleflip_voice_studio_v1';
+function dbNameForVoice(voiceId: FeinVoiceId): string {
+  return voiceId === 'minh' ? 'roleflip_voice_studio_v1' : `roleflip_voice_studio_v2_${voiceId}`;
+}
 const STORE_TAKES = 'takes';
 const STORE_PROMPTS = 'custom_prompts';
 
@@ -97,9 +107,9 @@ class StudioPcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor('studio-pcm-capture', StudioPcmCaptureProcessor);
 `;
 
-function openVoiceDb(): Promise<IDBDatabase> {
+function openVoiceDb(voiceId: FeinVoiceId = DEFAULT_FEIN_VOICE_ID): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(dbNameForVoice(voiceId), 1);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_TAKES)) {
@@ -114,8 +124,8 @@ function openVoiceDb(): Promise<IDBDatabase> {
   });
 }
 
-async function idbGetAllTakes(): Promise<StoredTake[]> {
-  const db = await openVoiceDb();
+async function idbGetAllTakes(voiceId: FeinVoiceId): Promise<StoredTake[]> {
+  const db = await openVoiceDb(voiceId);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_TAKES, 'readonly');
     const req = tx.objectStore(STORE_TAKES).getAll();
@@ -124,8 +134,8 @@ async function idbGetAllTakes(): Promise<StoredTake[]> {
   });
 }
 
-async function idbSaveTake(take: StoredTake): Promise<void> {
-  const db = await openVoiceDb();
+async function idbSaveTake(take: StoredTake, voiceId: FeinVoiceId): Promise<void> {
+  const db = await openVoiceDb(voiceId);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_TAKES, 'readwrite');
     tx.objectStore(STORE_TAKES).put(take);
@@ -134,8 +144,8 @@ async function idbSaveTake(take: StoredTake): Promise<void> {
   });
 }
 
-async function idbDeleteTake(promptId: string): Promise<void> {
-  const db = await openVoiceDb();
+async function idbDeleteTake(promptId: string, voiceId: FeinVoiceId): Promise<void> {
+  const db = await openVoiceDb(voiceId);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_TAKES, 'readwrite');
     tx.objectStore(STORE_TAKES).delete(promptId);
@@ -144,8 +154,8 @@ async function idbDeleteTake(promptId: string): Promise<void> {
   });
 }
 
-async function idbGetCustomPrompts(): Promise<VoicePromptItem[]> {
-  const db = await openVoiceDb();
+async function idbGetCustomPrompts(voiceId: FeinVoiceId): Promise<VoicePromptItem[]> {
+  const db = await openVoiceDb(voiceId);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROMPTS, 'readonly');
     const req = tx.objectStore(STORE_PROMPTS).getAll();
@@ -154,8 +164,8 @@ async function idbGetCustomPrompts(): Promise<VoicePromptItem[]> {
   });
 }
 
-async function idbSaveCustomPrompts(items: VoicePromptItem[]): Promise<void> {
-  const db = await openVoiceDb();
+async function idbSaveCustomPrompts(items: VoicePromptItem[], voiceId: FeinVoiceId): Promise<void> {
+  const db = await openVoiceDb(voiceId);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROMPTS, 'readwrite');
     const store = tx.objectStore(STORE_PROMPTS);
@@ -273,7 +283,26 @@ function createBrowserAudioContext(sampleRate: number): AudioContext {
   }
 }
 
-export default function VoiceStudioClient() {
+interface ProfileSummaryDTO {
+  id: FeinVoiceId;
+  shortName: string;
+  fullName: string;
+  primaryEmail: string;
+  clipCount: number;
+  totalDurationSec: number;
+  anchorPromptId: string | null;
+  hasCustomVoiceReady: boolean;
+}
+
+export default function VoiceStudioClient({
+  initialVoiceId = DEFAULT_FEIN_VOICE_ID,
+}: {
+  initialVoiceId?: FeinVoiceId;
+}) {
+  const [voiceId, setVoiceId] = useState<FeinVoiceId>(initialVoiceId);
+  const [profilesSummary, setProfilesSummary] = useState<ProfileSummaryDTO[]>([]);
+  const [publishingAnchor, setPublishingAnchor] = useState(false);
+  const activeProfile = getFeinVoiceProfile(voiceId);
   const [prompts, setPrompts] = useState<VoicePromptItem[]>(INITIAL_VOICE_PROMPTS);
   const [takesByPrompt, setTakesByPrompt] = useState<Record<string, StoredTake>>({});
   const [filterCat, setFilterCat] = useState<VoicePromptCategory | 'all'>('all');
@@ -394,16 +423,18 @@ export default function VoiceStudioClient() {
     };
   }, []);
 
-  // Hydrate takes & custom prompts from BOTH IndexedDB and Cloudflare R2
+  // Hydrate takes & custom prompts from BOTH IndexedDB and Cloudflare R2 for the selected `voiceId`
   useEffect(() => {
+    let cancelled = false;
+    setTakesByPrompt({});
     void (async () => {
       const mergedTakes: Record<string, StoredTake> = {};
       let localPrompts: VoicePromptItem[] = [];
 
       try {
         const [savedTakes, savedPrompts] = await Promise.all([
-          idbGetAllTakes(),
-          idbGetCustomPrompts(),
+          idbGetAllTakes(voiceId),
+          idbGetCustomPrompts(voiceId),
         ]);
         for (const t of savedTakes) mergedTakes[t.promptId] = t;
         localPrompts = savedPrompts;
@@ -412,14 +443,21 @@ export default function VoiceStudioClient() {
       }
 
       try {
-        const res = await fetch('/api/teacher/voice-studio/takes', { cache: 'no-store' });
+        const res = await fetch(
+          `/api/teacher/voice-studio/takes?voiceId=${encodeURIComponent(voiceId)}`,
+          { cache: 'no-store' },
+        );
         if (res.ok) {
           const data = (await res.json()) as {
             cloudEnabled?: boolean;
+            profilesSummary?: ProfileSummaryDTO[];
             takes?: CloudTakeDTO[];
             customPrompts?: VoicePromptItem[];
           };
-          setCloudEnabled(Boolean(data.cloudEnabled));
+          if (!cancelled) {
+            setCloudEnabled(Boolean(data.cloudEnabled));
+            if (Array.isArray(data.profilesSummary)) setProfilesSummary(data.profilesSummary);
+          }
           for (const ct of data.takes || []) {
             const existing = mergedTakes[ct.promptId];
             mergedTakes[ct.promptId] = {
@@ -447,6 +485,7 @@ export default function VoiceStudioClient() {
         // Offline mode: use IndexedDB
       }
 
+      if (cancelled) return;
       setTakesByPrompt(mergedTakes);
       if (localPrompts.length > 0) {
         setPrompts((prev) => {
@@ -462,9 +501,12 @@ export default function VoiceStudioClient() {
         });
       }
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [voiceId]);
 
-  const uploadTakeToCloud = useCallback(async (take: StoredTake): Promise<boolean> => {
+  const uploadTakeToCloud = useCallback(async (take: StoredTake, targetVoiceId: FeinVoiceId): Promise<boolean> => {
     if (!take.wavBlob) return false;
     setSyncingCount((c) => c + 1);
     try {
@@ -473,6 +515,7 @@ export default function VoiceStudioClient() {
       form.append(
         'meta',
         JSON.stringify({
+          voiceId: targetVoiceId,
           promptId: take.promptId,
           category: take.category,
           text: take.text,
@@ -490,14 +533,19 @@ export default function VoiceStudioClient() {
         body: form,
       });
       if (!res.ok) return false;
-      const json = (await res.json()) as { take?: CloudTakeDTO; cloudEnabled?: boolean };
+      const json = (await res.json()) as {
+        take?: CloudTakeDTO;
+        cloudEnabled?: boolean;
+        profilesSummary?: ProfileSummaryDTO[];
+      };
       if (typeof json.cloudEnabled === 'boolean') setCloudEnabled(json.cloudEnabled);
+      if (Array.isArray(json.profilesSummary)) setProfilesSummary(json.profilesSummary);
       const updated: StoredTake = {
         ...take,
         cloudSynced: true,
         cloudAudioUrl: json.take?.audioUrl || take.cloudAudioUrl,
       };
-      await idbSaveTake(updated).catch(() => {});
+      await idbSaveTake(updated, targetVoiceId).catch(() => {});
       setTakesByPrompt((prev) => (prev[take.promptId] ? { ...prev, [take.promptId]: updated } : prev));
       return true;
     } catch {
@@ -515,15 +563,50 @@ export default function VoiceStudioClient() {
     }
     let ok = 0;
     for (const t of unsynced) {
-      if (await uploadTakeToCloud(t)) ok++;
+      if (await uploadTakeToCloud(t, voiceId)) ok++;
     }
     await fetch('/api/teacher/voice-studio/takes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'flush_manifest' }),
+      body: JSON.stringify({ action: 'flush_manifest', voiceId }),
     }).catch(() => {});
-    setStatusMsg(`Đã đồng bộ ${ok}/${unsynced.length} bản thu.`);
-  }, [takesByPrompt, uploadTakeToCloud]);
+    setStatusMsg(`Đã đồng bộ ${ok}/${unsynced.length} bản thu của ${activeProfile.shortName}.`);
+  }, [activeProfile.shortName, takesByPrompt, uploadTakeToCloud, voiceId]);
+
+  const publishAnchorForCurrentProfile = useCallback(
+    async (preferredPromptId?: string) => {
+      if (publishingAnchor) return;
+      setPublishingAnchor(true);
+      setErrorMsg('');
+      try {
+        const res = await fetch('/api/teacher/voice-studio/takes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'publish_anchor',
+            voiceId,
+            ...(preferredPromptId ? { promptId: preferredPromptId } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          anchorPromptId?: string;
+          reloadedGpu?: boolean;
+          profilesSummary?: ProfileSummaryDTO[];
+        };
+        if (!res.ok) throw new Error(data.error || 'Chưa thể kích hoạt mẫu giọng.');
+        if (Array.isArray(data.profilesSummary)) setProfilesSummary(data.profilesSummary);
+        setStatusMsg(
+          `★ Đã kích hoạt bản thu «${data.anchorPromptId}» làm giọng Fein chính thức cho ${activeProfile.fullName}!`,
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Không thể kích hoạt giọng Fein.');
+      } finally {
+        setPublishingAnchor(false);
+      }
+    },
+    [activeProfile.fullName, publishingAnchor, voiceId],
+  );
 
   const selectedDeviceObj = useMemo(
     () => micDevices.find((d) => d.deviceId === selectedDeviceId) || micDevices[0],
@@ -892,9 +975,9 @@ export default function VoiceStudioClient() {
         createdAt: new Date().toISOString(),
       };
 
-      await idbSaveTake(take).catch(() => {});
+      await idbSaveTake(take, voiceId).catch(() => {});
       setTakesByPrompt((prev) => ({ ...prev, [activePrompt.id]: take }));
-      void uploadTakeToCloud(take);
+      void uploadTakeToCloud(take, voiceId);
 
       if (encoded.clipped) {
         setErrorMsg(
@@ -917,6 +1000,7 @@ export default function VoiceStudioClient() {
       recording,
       selectedDeviceObj,
       uploadTakeToCloud,
+      voiceId,
     ],
   );
 
@@ -959,10 +1043,13 @@ export default function VoiceStudioClient() {
 
     if (activeTake) {
       const pid = activePrompt.id;
-      void idbDeleteTake(pid);
-      void fetch(`/api/teacher/voice-studio/takes?promptId=${encodeURIComponent(pid)}`, {
-        method: 'DELETE',
-      }).catch(() => {});
+      void idbDeleteTake(pid, voiceId);
+      void fetch(
+        `/api/teacher/voice-studio/takes?voiceId=${encodeURIComponent(voiceId)}&promptId=${encodeURIComponent(pid)}`,
+        {
+          method: 'DELETE',
+        },
+      ).catch(() => {});
       setTakesByPrompt((prev) => {
         const next = { ...prev };
         delete next[pid];
@@ -974,7 +1061,7 @@ export default function VoiceStudioClient() {
     setLivePeakDb(-60);
     setStatusMsg('↺ Đã reset về 0.0s — bắt đầu thu lại câu này ngay!');
     void startRecording();
-  }, [activePrompt, activeTake, calibrating, recording, startRecording]);
+  }, [activePrompt, activeTake, calibrating, recording, startRecording, voiceId]);
 
   // Keyboard shortcuts for rapid 3-6h studio sessions: Space = Start/Stop+Next, B = Reset 0s & Re-record, P = Play, R = Re-record
   useEffect(() => {
@@ -1015,7 +1102,7 @@ export default function VoiceStudioClient() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Không thể sinh thêm câu đọc.');
       const newItems = (data.items || []) as VoicePromptItem[];
-      await idbSaveCustomPrompts(newItems).catch(() => {});
+      await idbSaveCustomPrompts(newItems, voiceId).catch(() => {});
       setPrompts((prev) => [...prev, ...newItems]);
       setFilterCat(cat);
       setStatusMsg(`Đã bổ sung thêm ${newItems.length} câu thu âm mới cho mục «${VOICE_CATEGORY_META[cat].label}»!`);
@@ -1036,11 +1123,11 @@ export default function VoiceStudioClient() {
       category: cat,
       text,
     };
-    await idbSaveCustomPrompts([item]).catch(() => {});
+    await idbSaveCustomPrompts([item], voiceId).catch(() => {});
     void fetch('/api/teacher/voice-studio/takes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'save_prompts', items: [item] }),
+      body: JSON.stringify({ action: 'save_prompts', voiceId, items: [item] }),
     }).catch(() => {});
     setPrompts((prev) => [item, ...prev]);
     setCustomScriptLine('');
@@ -1075,7 +1162,9 @@ export default function VoiceStudioClient() {
         const take = allTakes[i];
         let blob = take.wavBlob;
         if (!blob && take.cloudAudioUrl) {
-          const r = await fetch(`/api/teacher/voice-studio/takes?promptId=${encodeURIComponent(take.promptId)}`);
+          const r = await fetch(
+            `/api/teacher/voice-studio/takes?voiceId=${encodeURIComponent(voiceId)}&promptId=${encodeURIComponent(take.promptId)}`,
+          );
           if (r.ok) blob = await r.blob();
         }
         if (!blob) continue;
@@ -1121,7 +1210,7 @@ export default function VoiceStudioClient() {
       const dlUrl = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = dlUrl;
-      a.download = `roleflip-bilingual-voice-dataset-${metadataLines.length}clips.zip`;
+      a.download = `roleflip-voice-dataset-${voiceId}-${metadataLines.length}clips.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1139,6 +1228,100 @@ export default function VoiceStudioClient() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+      {/* 4 Isolated Admin Voice Studios Switcher */}
+      <section
+        className="panel"
+        aria-label="Chọn một trong 4 Phòng thu giọng Fein độc lập"
+        style={{ padding: 18, display: 'grid', gap: 12 }}
+      >
+        <div className="split" style={{ alignItems: 'center' }}>
+          <div style={{ display: 'grid', gap: 2 }}>
+            <strong style={{ fontSize: '1.02rem', color: '#0b3b66' }}>
+              4 Phòng thu Giọng Fein Độc lập (Mỗi thành viên 1 Bộ dữ liệu &amp; 1 Giọng Fein riêng)
+            </strong>
+            <span className="fine">
+              Đang thu tại: <strong>{activeProfile.studioLabel}</strong> ({activeProfile.primaryEmail}) · R2:{' '}
+              <code>{activeProfile.r2DatasetPrefix}/</code>
+            </span>
+          </div>
+          {stats.count > 0 && (
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={publishingAnchor || recording}
+              onClick={() => void publishAnchorForCurrentProfile(activeTake?.promptId)}
+            >
+              {publishingAnchor ? <Loader2 size={14} /> : <Sparkles size={14} />}
+              Kích hoạt giọng Fein ({activeProfile.shortName})
+            </button>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {FEIN_VOICE_PROFILES.map((p) => {
+            const sum = profilesSummary.find((s) => s.id === p.id);
+            const active = p.id === voiceId;
+            const clipCount = active ? stats.count : (sum?.clipCount ?? 0);
+            const durSec = active ? stats.totalSec : (sum?.totalDurationSec ?? 0);
+            const ready = p.id === 'minh' || Boolean(sum?.hasCustomVoiceReady) || clipCount > 0;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                disabled={recording || calibrating}
+                onClick={() => {
+                  if (p.id !== voiceId) {
+                    previewAudioRef.current?.pause();
+                    setStatusMsg('');
+                    setErrorMsg('');
+                    setCurrentIdx(0);
+                    setVoiceId(p.id);
+                  }
+                }}
+                style={{
+                  textAlign: 'left',
+                  padding: '12px 14px',
+                  borderRadius: 14,
+                  border: active ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                  background: active ? '#f0f9ff' : '#ffffff',
+                  cursor: recording || calibrating ? 'not-allowed' : 'pointer',
+                  display: 'grid',
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <strong style={{ fontSize: '0.92rem', color: '#0f172a', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <UserRound size={14} color={active ? '#0284c7' : '#475569'} /> {p.fullName}
+                  </strong>
+                  <span
+                    className="badge"
+                    style={{
+                      fontSize: '0.7rem',
+                      background: ready ? '#dcfce7' : '#f1f5f9',
+                      color: ready ? '#166534' : '#475569',
+                    }}
+                  >
+                    {ready ? 'Giọng AI sẵn sàng' : 'Chờ thu mẫu'}
+                  </span>
+                </div>
+                <span style={{ fontSize: '0.75rem', color: '#475569' }}>{p.primaryEmail}</span>
+                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#0b3b66' }}>
+                  {clipCount} câu · {formatHoursMinutes(durSec)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <TrainedVoiceAuditionPanel voiceId={voiceId} />
+
       {/* Maono PD200X Hardware Lock, Gain Calibration & Studio Checklist */}
       <section
         className="panel"
@@ -1633,13 +1816,24 @@ export default function VoiceStudioClient() {
                 </button>
                 <button
                   type="button"
+                  className="btn"
+                  disabled={publishingAnchor}
+                  onClick={() => void publishAnchorForCurrentProfile(activeTake.promptId)}
+                >
+                  <Sparkles size={14} /> Dùng câu này làm mẫu giọng Fein ({activeProfile.shortName})
+                </button>
+                <button
+                  type="button"
                   className="btn danger"
                   onClick={() => {
                     const pid = activePrompt.id;
-                    void idbDeleteTake(pid);
-                    void fetch(`/api/teacher/voice-studio/takes?promptId=${encodeURIComponent(pid)}`, {
-                      method: 'DELETE',
-                    }).catch(() => {});
+                    void idbDeleteTake(pid, voiceId);
+                    void fetch(
+                      `/api/teacher/voice-studio/takes?voiceId=${encodeURIComponent(voiceId)}&promptId=${encodeURIComponent(pid)}`,
+                      {
+                        method: 'DELETE',
+                      },
+                    ).catch(() => {});
                     setTakesByPrompt((prev) => {
                       const next = { ...prev };
                       delete next[pid];

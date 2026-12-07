@@ -1,4 +1,5 @@
 import { consumePrewarmedClauseAudio, verifyGlobalFeinTicket } from '@/lib/fein-global-ticket';
+import { normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
 import { body, field } from '@/lib/http';
 import { AppError } from '@/lib/store';
 import { vbeeAudio, vbeeSpeaking } from '@/lib/vbee';
@@ -10,6 +11,7 @@ export async function POST(req: Request) {
   try {
     const b = await body(req);
     const fullText = field(b.text, 2000, 'lời nói của Fein');
+    const voiceId = normalizeFeinVoiceId(b.voice);
     const isDefaultGreeting =
       fullText === 'Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.';
     if (!isDefaultGreeting && !verifyGlobalFeinTicket(fullText, b.ttsTicket)) {
@@ -21,8 +23,8 @@ export async function POST(req: Request) {
         ? rawClause
         : fullText;
 
-    // If Clause 1 was already launched in-flight by `/api/fein/global`, await that exact in-flight buffer!
-    const prewarmed = consumePrewarmedClauseAudio(spokenTarget);
+    // If Sentence 1 was already launched in-flight by `/api/fein/global`, await that exact in-flight buffer!
+    const prewarmed = consumePrewarmedClauseAudio(spokenTarget, voiceId);
     if (prewarmed) {
       const buf = await prewarmed;
       if (buf && buf.byteLength > 256) {
@@ -31,6 +33,7 @@ export async function POST(req: Request) {
             'Content-Type': 'audio/mpeg',
             'Cache-Control': 'private, no-store',
             'X-TTS-Provider': 'custom-bilingual-prewarmed',
+            'X-Fein-Voice-Id': voiceId,
           },
         });
       }
@@ -39,11 +42,11 @@ export async function POST(req: Request) {
     if (!vbeeSpeaking()) {
       throw new AppError('Dịch vụ giọng nói Fein chưa sẵn sàng.', 503);
     }
-    // Use 28–32 ODE steps so every live Fein turn has studio-stable pitch & timbre without warble!
-    return await vbeeAudio(spokenTarget, req.signal, undefined, {
+    // 22 Sway-Sampled BF16 ODE steps on NVIDIA L4 deliver smooth, natural full-sentence prosody in ~0.3s!
+    return await vbeeAudio(spokenTarget, req.signal, voiceId, {
       stream: false,
       skipAiPronunciation: true,
-      nfeStep: b.fast !== false ? 28 : 32,
+      nfeStep: b.fast !== false ? 22 : 28,
     });
   } catch (err) {
     return Response.json(

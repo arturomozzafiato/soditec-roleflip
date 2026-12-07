@@ -1,6 +1,12 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { restoreDatabaseFromR2IfNeeded } from './db-cloud-sync';
+import {
+  DEFAULT_FEIN_VOICE_ID,
+  findAdminVoiceProfileByEmail,
+  isFeinVoiceId,
+  type FeinVoiceId,
+} from './fein-voice-profiles';
 import { AppError, secret } from './store';
 import { getUserById, type PublicUser } from './users';
 
@@ -40,8 +46,10 @@ async function grant(name: string, id: string, days: number) {
 
 export async function grantUserSession(user: PublicUser) {
   await grant('rf_user', user.id, 30);
-  if (user.role === 'admin') {
+  const adminProfile = findAdminVoiceProfileByEmail(user.email);
+  if (user.role === 'admin' || adminProfile) {
     await grant('rf_admin', 'admin', 30);
+    await grant('rf_admin_profile', adminProfile?.id || DEFAULT_FEIN_VOICE_ID, 30);
     await grant('rf_teacher', 'teacher', 30);
   } else if (user.role === 'teacher') {
     await grant('rf_teacher', 'teacher', 30);
@@ -56,6 +64,7 @@ export async function clearUserSession() {
   store.delete('rf_user');
   store.delete('rf_teacher');
   store.delete('rf_admin');
+  store.delete('rf_admin_profile');
 }
 
 export async function currentUser(): Promise<PublicUser | null> {
@@ -82,37 +91,81 @@ export async function ensureLmsStudentIdentity(): Promise<string> {
   return `guest:${learner.slice(0, 12)}`;
 }
 
-const DEFAULT_ADMIN_CODE_SHA256 =
-  '98873a0823c4354fbcbe052666d3dfd9bc07e1fc24b511e59d1d73bcfeaac2ac';
+// SHA-256 digests of the 4 individual Admin Studio codes (minh, linh, hoang, vy)
+const ADMIN_PROFILE_CODE_SHA256: ReadonlyArray<{ profileId: FeinVoiceId; sha256: string }> = [
+  {
+    profileId: 'minh',
+    sha256: '98873a0823c4354fbcbe052666d3dfd9bc07e1fc24b511e59d1d73bcfeaac2ac',
+  },
+  {
+    profileId: 'linh',
+    sha256: '43b5c970dd8c1f66df15055af8ff87ccb22eedb895c2c8e9a6dc988a0996b160',
+  },
+  {
+    profileId: 'hoang',
+    sha256: '145ba6bc7d25dabc7ad3c295b6fdb744b38aeec5ea2d3f374d6c5d956145a219',
+  },
+  {
+    profileId: 'vy',
+    sha256: '7f76872f2b77628183905f6bd50a1e5eff3dbd8bf67191b6c566c9955ab0a861',
+  },
+];
 
-function matchesAdminCode(rawCode: string): boolean {
+export function matchAdminProfileByCode(rawCode: string): FeinVoiceId | null {
   const trimmed = rawCode.trim();
-  if (!trimmed) return false;
+  if (!trimmed) return null;
   const envCode = process.env.ROLEFLIP_ADMIN_CODE?.trim();
-  if (envCode) {
-    return equal(trimmed, envCode);
+  if (envCode && equal(trimmed, envCode)) {
+    return 'minh';
   }
   const digest = createHash('sha256').update(trimmed).digest('hex');
-  return equal(digest, DEFAULT_ADMIN_CODE_SHA256);
+  for (const entry of ADMIN_PROFILE_CODE_SHA256) {
+    if (equal(digest, entry.sha256)) {
+      return entry.profileId;
+    }
+  }
+  return null;
 }
 
-export async function adminLogin(code: string) {
-  if (!matchesAdminCode(code)) {
+export async function adminLogin(code: string): Promise<FeinVoiceId> {
+  const profileId = matchAdminProfileByCode(code);
+  if (!profileId) {
     throw new AppError('Mã Admin chưa chính xác.', 403);
   }
   await grant('rf_admin', 'admin', 30);
+  await grant('rf_admin_profile', profileId, 30);
   await grant('rf_teacher', 'teacher', 30);
+  return profileId;
 }
 
 export async function adminLogout() {
   const store = await cookies();
   store.delete('rf_admin');
+  store.delete('rf_admin_profile');
+}
+
+export async function currentAdminProfileId(): Promise<FeinVoiceId | null> {
+  const cookieProfile = await read('rf_admin_profile');
+  if (cookieProfile && isFeinVoiceId(cookieProfile)) {
+    return cookieProfile;
+  }
+  const user = await currentUser();
+  if (user) {
+    const byEmail = findAdminVoiceProfileByEmail(user.email);
+    if (byEmail) return byEmail.id;
+    if (user.role === 'admin') return DEFAULT_FEIN_VOICE_ID;
+  }
+  if ((await read('rf_admin')) === 'admin') {
+    return DEFAULT_FEIN_VOICE_ID;
+  }
+  return null;
 }
 
 export async function isAdmin() {
   if ((await read('rf_admin')) === 'admin') return true;
   const user = await currentUser();
-  return user?.role === 'admin';
+  if (!user) return false;
+  return user.role === 'admin' || Boolean(findAdminVoiceProfileByEmail(user.email));
 }
 
 export async function requireAdmin() {
@@ -123,8 +176,10 @@ export async function requireAdmin() {
 
 export async function teacherLogin(code: string) {
   const trimmed = code.trim();
-  if (matchesAdminCode(trimmed)) {
+  const adminProfile = matchAdminProfileByCode(trimmed);
+  if (adminProfile) {
     await grant('rf_admin', 'admin', 30);
+    await grant('rf_admin_profile', adminProfile, 30);
     await grant('rf_teacher', 'teacher', 30);
     return;
   }
@@ -136,6 +191,7 @@ export async function teacherLogout() {
   const store = await cookies();
   store.delete('rf_teacher');
   store.delete('rf_admin');
+  store.delete('rf_admin_profile');
 }
 export async function isTeacher() {
   if (await isAdmin()) return true;

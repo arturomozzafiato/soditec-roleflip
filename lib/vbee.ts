@@ -1,6 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { pronunciationForVBee } from './fein';
-import { feinVoices, northernFeinVoice } from './fein-voices';
+import {
+  DEFAULT_FEIN_VOICE_ID,
+  getFeinVoiceProfile,
+  isFeinVoiceId,
+  normalizeFeinVoiceId,
+} from './fein-voice-profiles';
+import { extraVbeeVoices, feinVoices, northernFeinVoice } from './fein-voices';
 import { inspectAndCleanMp3 } from './mp3-utils';
 import {
   applyPronunciation,
@@ -78,7 +84,15 @@ export function vbeeSpeaking() {
   return Boolean(customVoiceConfigured() || vbeeCredentials());
 }
 
-export function vbeeVoiceCode() {
+export function vbeeVoiceCode(preferred?: unknown) {
+  if (typeof preferred === 'string') {
+    const northern = northernFeinVoice(preferred);
+    if (northern) return northern;
+    if ((extraVbeeVoices as readonly string[]).includes(preferred)) return preferred;
+  }
+  if (isFeinVoiceId(preferred)) {
+    return getFeinVoiceProfile(preferred).fallbackVbeeVoice;
+  }
   return northernFeinVoice(process.env.VBEE_REALTIME_VOICE_CODE) ?? feinVoices[0][0];
 }
 
@@ -164,6 +178,7 @@ export async function vbeeAudio(
   opts?: { skipAiPronunciation?: boolean; disableFreeFallback?: boolean; stream?: boolean; nfeStep?: number },
 ) {
   const customBase = customVoiceUrl();
+  const targetVoiceId = preferredVoice ? normalizeFeinVoiceId(preferredVoice) : DEFAULT_FEIN_VOICE_ID;
   if (customBase && process.env.ROLEFLIP_FORCE_LOCAL_TTS !== '1') {
     const cleanText = customVoiceBilingual()
       ? normalizeBilingualCustomSpeech(text)
@@ -174,7 +189,7 @@ export async function vbeeAudio(
     const endpoint = opts?.stream ? `${customBase}/v1/tts/stream` : `${customBase}/v1/tts`;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        if (attempt > 0) await delay(1500, undefined, { signal });
+        if (attempt > 0) await delay(800, undefined, { signal });
         const customRes = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -183,7 +198,8 @@ export async function vbeeAudio(
           },
           body: JSON.stringify({
             text: cleanText,
-            nfe_step: opts?.nfeStep ?? 32,
+            voice_id: targetVoiceId,
+            nfe_step: opts?.nfeStep ?? 28,
           }),
           signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]),
           cache: 'no-store',
@@ -194,11 +210,13 @@ export async function vbeeAudio(
               'Content-Type': customRes.headers.get('content-type') || 'audio/mpeg',
               'Cache-Control': 'private, no-store',
               'X-TTS-Provider': opts?.stream ? 'custom-bilingual-stream' : 'custom-bilingual',
+              'X-Fein-Voice-Id': targetVoiceId,
             },
           });
         }
         await customRes.body?.cancel().catch(() => {});
-        if (![429, 500, 502, 503, 504].includes(customRes.status)) break;
+        // 404 means this teammate's voice anchor has not been recorded yet -> fall through immediately to fallback voice
+        if (customRes.status === 404 || ![429, 500, 502, 503, 504].includes(customRes.status)) break;
       } catch {
         if (signal.aborted) break;
       }
@@ -227,7 +245,7 @@ export async function vbeeAudio(
       : new Error('VBee chưa được cấu hình.');
   }
 
-  const voiceCode = northernFeinVoice(preferredVoice) ?? vbeeVoiceCode();
+  const voiceCode = vbeeVoiceCode(preferredVoice);
   const parts = speechChunks(spokenText);
 
   try {

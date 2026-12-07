@@ -27,7 +27,24 @@ import {
 } from '../lib/course-generator';
 import { getLMSCourse, listPublishedLMSCourses } from '../lib/lms-store';
 import { AppError, getLesson, saveTeacherEditedLesson } from '../lib/store';
-import { loginWithHustSso } from '../lib/users';
+import { loginWithGmail, loginWithHustSso } from '../lib/users';
+import {
+  FEIN_VOICE_PROFILES,
+  findAdminVoiceProfileByEmail,
+  normalizeFeinVoiceId,
+} from '../lib/fein-voice-profiles';
+import {
+  consumePrewarmedClauseAudio,
+  setPrewarmedClauseAudio,
+  splitFastSpokenClauses,
+} from '../lib/fein-global-ticket';
+import {
+  deleteCloudVoiceTake,
+  getCloudVoiceTakeAudio,
+  listAllVoiceProfilesSummary,
+  listCloudVoiceTakes,
+  saveCloudVoiceTake,
+} from '../lib/voice-studio-store';
 
 function makeHelper(): OpHelper {
   let seq = 0;
@@ -278,7 +295,7 @@ function runSyncUpgradesAssertions() {
     const isUseClient = /^\s*['"]use client['"]/m.test(src);
     if (isUseClient) {
       assert.ok(
-        !src.includes('DEFAULT_ADMIN_CODE_SHA256'),
+        !src.includes('DEFAULT_ADMIN_CODE_SHA256') && !src.includes('ADMIN_PROFILE_CODE_SHA256'),
         `Admin credential verifier must NEVER appear in client file: ${file}`,
       );
     }
@@ -294,6 +311,31 @@ function runSyncUpgradesAssertions() {
     assert.ok(routeSrc.includes('requireAdmin'), `${routeRel} must enforce requireAdmin()`);
     assert.ok(!routeSrc.includes('requireTeacher'), `${routeRel} must not allow non-admin teachers via requireTeacher()`);
   }
+
+  // 5. 4 Fein Voice Profiles & Team Emails + Prosody-Preserving Sentence Splitter (never chops mid-sentence commas!)
+  assert.equal(FEIN_VOICE_PROFILES.length, 4);
+  assert.equal(findAdminVoiceProfileByEmail('minhtn.edu@gmail.com')?.id, 'minh');
+  assert.equal(findAdminVoiceProfileByEmail('buil65690@gmail.com')?.id, 'linh');
+  assert.equal(findAdminVoiceProfileByEmail('duonghuyhoang810@gmail.com')?.id, 'hoang');
+  assert.equal(findAdminVoiceProfileByEmail('ngminhvy08@gmail.com')?.id, 'vy');
+  assert.equal(normalizeFeinVoiceId('LINH'), 'linh');
+  assert.equal(normalizeFeinVoiceId('unknown-voice'), 'minh');
+
+  const multiSentence =
+    'Chào bạn, Fein nghe rõ rồi! Với phương trình a ích cộng bê bằng không, khi hệ số a khác không, ta tìm được nghiệm duy nhất bằng trừ bê chia a.';
+  const clauses = splitFastSpokenClauses(multiSentence);
+  assert.equal(clauses.length, 2, `Must split ONLY into 2 complete sentences, never at commas: ${JSON.stringify(clauses)}`);
+  assert.equal(clauses[0], 'Chào bạn, Fein nghe rõ rồi!');
+  assert.ok(clauses[1].includes('khi hệ số a khác không, ta tìm được nghiệm duy nhất'), 'Commas inside sentence must remain intact for smooth prosody');
+
+  // Pre-warmed Sentence 1 cache isolates audio buffers by voiceId
+  const fakeBufMinh = Buffer.from('mp3-minh');
+  const fakeBufLinh = Buffer.from('mp3-linh');
+  setPrewarmedClauseAudio('Chào bạn!', Promise.resolve(fakeBufMinh), 'minh');
+  setPrewarmedClauseAudio('Chào bạn!', Promise.resolve(fakeBufLinh), 'linh');
+  assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'hoang') === null, 'Different voiceId must not consume wrong voice buffer');
+  assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'minh') !== null);
+  assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'linh') !== null);
 }
 
 async function runIsolatedAutonomousAndEditSuite() {
@@ -388,11 +430,67 @@ async function runIsolatedAutonomousAndEditSuite() {
   assert.ok(regenerated.duration > 1);
 
   // Verify adminLogin server-side validation via Next headers mock or direct AppError check on wrong code
-  const { adminLogin } = await import('../lib/auth');
+  const { adminLogin, matchAdminProfileByCode } = await import('../lib/auth');
   await assert.rejects(
     () => adminLogin('WRONG_CODE_123'),
     (err: unknown) => err instanceof AppError && err.status === 403,
   );
+  assert.equal(matchAdminProfileByCode('WRONG_CODE_123'), null);
+
+  // Verify Gmail login automatically promotes all 4 team emails to 'admin' role
+  for (const [email, expectedName] of [
+    ['buil65690@gmail.com', 'Bùi Khánh Linh'],
+    ['duonghuyhoang810@gmail.com', 'Dương Huy Hoàng'],
+    ['ngminhvy08@gmail.com', 'Nguyễn Minh Vy'],
+    ['minhtn.edu@gmail.com', 'Trịnh Nhật Minh'],
+  ] as const) {
+    const u = await loginWithGmail({ email });
+    assert.equal(u.role, 'admin', `${email} must be promoted to admin`);
+    assert.equal(u.name, expectedName);
+  }
+
+  // Verify 4 isolated Voice Studios (minh, linh, hoang, vy) store independent datasets & R2 prefixes without collision
+  const dummyWav = Buffer.alloc(64);
+  dummyWav.write('RIFF', 0, 'ascii');
+  dummyWav.writeUInt32LE(56, 4);
+  dummyWav.write('WAVEfmt ', 8, 'ascii');
+
+  for (const vid of ['minh', 'linh', 'hoang', 'vy'] as const) {
+    await saveCloudVoiceTake({
+      voiceId: vid,
+      promptId: 'p-shared-001',
+      category: 'bilingual_stem',
+      text: `Câu thu mẫu riêng của ${vid}`,
+      durationSec: 6.2,
+      peakDb: -9.5,
+      rmsDb: -18.2,
+      clipped: false,
+      sampleRate: 48000,
+      wavBytes: dummyWav,
+    });
+  }
+
+  for (const vid of ['minh', 'linh', 'hoang', 'vy'] as const) {
+    const takes = listCloudVoiceTakes(vid);
+    assert.equal(takes.length, 1, `Studio ${vid} must see only its own isolated take`);
+    assert.equal(takes[0].text, `Câu thu mẫu riêng của ${vid}`);
+    assert.equal(
+      takes[0].r2Key,
+      vid === 'minh' ? 'voice-dataset/wavs/p-shared-001.wav' : `voice-datasets/${vid}/wavs/p-shared-001.wav`,
+    );
+    const wavOut = await getCloudVoiceTakeAudio('p-shared-001', vid);
+    assert.equal(wavOut?.byteLength, 64);
+  }
+
+  const summaries = listAllVoiceProfilesSummary();
+  assert.equal(summaries.length, 4);
+  assert.ok(summaries.every((s) => s.clipCount === 1 && s.hasCustomVoiceReady));
+
+  await deleteCloudVoiceTake('p-shared-001', 'linh');
+  assert.equal(listCloudVoiceTakes('linh').length, 0);
+  assert.equal(listCloudVoiceTakes('minh').length, 1, 'Deleting linh take must never affect minh dataset');
+  assert.equal(listCloudVoiceTakes('hoang').length, 1);
+  assert.equal(listCloudVoiceTakes('vy').length, 1);
 }
 
 if (process.argv.includes('--run-autonomous-isolated')) {
