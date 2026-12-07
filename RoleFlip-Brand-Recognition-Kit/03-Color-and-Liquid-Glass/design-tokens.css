@@ -1,0 +1,10 @@
+:root {
+  --sd-navy-deep: #003366;
+  --sd-navy: #0b3b66;
+  --rf-sapphire: #0284c7;
+  --rf-sky: #38bdf8;
+  --rf-surface: #f8fafc;
+  --rf-ink: #0f172a;
+  --rf-liquid-glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(240, 249, 255, 0.56) 100%);
+  --rf-liquid-glass-blur: blur(42px) saturate(210%);
+}

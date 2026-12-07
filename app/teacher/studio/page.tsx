@@ -1,0 +1,34 @@
+import { isTeacher } from '@/lib/auth';
+import { isolatedDemo } from '@/lib/demo-access';
+import { listLMSCourses } from '@/lib/lms-store';
+import Login from '@/components/Login';
+import TeacherNav from '@/components/lms/TeacherNav';
+import StudioClient from '@/components/lms/StudioClient';
+
+export const dynamic = 'force-dynamic';
+
+export default async function TeacherStudioPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ courseId?: string }>;
+}) {
+  if (!(await isTeacher())) return <Login demoEnabled={isolatedDemo()} />;
+  const courses = listLMSCourses();
+  const params = searchParams ? await searchParams : {};
+  const initialCourseId =
+    params.courseId && courses.some((c) => c.id === params.courseId)
+      ? params.courseId
+      : courses[0]?.id || '';
+
+  return (
+    <main className="shell studio-page">
+      <TeacherNav courseId={initialCourseId} />
+      <div className="page-intro">
+        <div style={{ minWidth: 0 }}>
+          <h1>Quản trị học phần</h1>
+        </div>
+      </div>
+      <StudioClient initialCourses={courses} initialCourseId={initialCourseId} />
+    </main>
+  );
+}

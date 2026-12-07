@@ -1,0 +1,130 @@
+{
+  "name": "Fein — SoDiTEC",
+  "width": 512,
+  "height": 512,
+  "placement": {
+    "left": 127,
+    "top": 179,
+    "width": 162,
+    "height": 105
+  },
+  "levels": 12,
+  "visemes": [
+    {
+      "key": "rest",
+      "label": "Nghỉ và mỉm cười",
+      "examples": [],
+      "hint": "Dùng khi im lặng. Đường cười đóng, cong hơn khi tăng cường độ."
+    },
+    {
+      "key": "mbp",
+      "label": "Khép môi m, b, p",
+      "examples": [
+        "má",
+        "bà",
+        "bếp"
+      ],
+      "hint": "Khép môi hoàn toàn. Giữ khoảnh khắc khép ngắn trước khi mở sang nguyên âm."
+    },
+    {
+      "key": "fv",
+      "label": "Răng trên chạm môi dưới",
+      "examples": [
+        "phở",
+        "vở"
+      ],
+      "hint": "Dành cho ph và âm v khi được phát âm bằng môi–răng. Cách phát âm v tùy vùng."
+    },
+    {
+      "key": "tdnl",
+      "label": "Đầu lưỡi nâng",
+      "examples": [
+        "ta",
+        "đi",
+        "na",
+        "lá"
+      ],
+      "hint": "Gợi ý đầu lưỡi nâng sau răng. Đây là một dáng miệng dùng chung."
+    },
+    {
+      "key": "sz",
+      "label": "Khe răng hẹp",
+      "examples": [
+        "xa",
+        "sáu",
+        "giỏ"
+      ],
+      "hint": "Âm xát. Dùng giỏ cho cách đọc gi có âm xát. Miệng hé hẹp, thấy dải răng trên."
+    },
+    {
+      "key": "chtr",
+      "label": "Âm ch, tr",
+      "examples": [
+        "cha",
+        "tre"
+      ],
+      "hint": "Môi hướng về trước, mở một khe tròn ngắn. Độ tròn có thể giảm theo giọng và nguyên âm kế tiếp."
+    },
+    {
+      "key": "a",
+      "label": "Mở rộng theo chiều dọc",
+      "examples": [
+        "ba",
+        "mắt"
+      ],
+      "hint": "Hạ hàm cho a, ă; chọn mức theo độ mở thực tế."
+    },
+    {
+      "key": "e",
+      "label": "Mở ngang vừa",
+      "examples": [
+        "bé",
+        "kê"
+      ],
+      "hint": "E, ê có độ mở khác nhau. Giảm cường độ ở nguyên âm khép hơn."
+    },
+    {
+      "key": "i",
+      "label": "Môi kéo ngang",
+      "examples": [
+        "mi",
+        "ly"
+      ],
+      "hint": "Bề ngang lớn, khe miệng hẹp, hai khóe miệng nâng."
+    },
+    {
+      "key": "o",
+      "label": "Tròn vừa",
+      "examples": [
+        "bò",
+        "cô"
+      ],
+      "hint": "Môi tròn cho o, ô; mở lớn hơn với o."
+    },
+    {
+      "key": "u",
+      "label": "Tròn hẹp",
+      "examples": [
+        "tu",
+        "thu"
+      ],
+      "hint": "Thu hẹp cửa môi thành lỗ tròn nhỏ. Giảm độ mở khi âm u trượt sang âm sau."
+    },
+    {
+      "key": "uo",
+      "label": "Môi thả lỏng, không tròn",
+      "examples": [
+        "mơ",
+        "tư",
+        "cân"
+      ],
+      "hint": "Dáng chung cho ơ, ư, â; tên tệp uo là mã kỹ thuật. Giảm mức cho ư và âm ngắn."
+    }
+  ],
+  "idle": "idle.png",
+  "base": "layers/base.png",
+  "frames": "frames/{key}-{level:02}.png",
+  "mouths": "mouths/{key}-{level:02}.png",
+  "level0": "idle.png",
+  "sourceLogo": "https://drive.google.com/file/d/1BKtSeicx2JiqhAZkRHsWLWQ1GCY0VDih/view"
+}

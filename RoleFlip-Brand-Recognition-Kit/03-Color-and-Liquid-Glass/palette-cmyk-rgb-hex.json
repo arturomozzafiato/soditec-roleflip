@@ -1,0 +1,95 @@
+{
+  "brand": "SoDiTEC x RoleFlip",
+  "colors": [
+    {
+      "name": "SoDiTEC Deep Navy",
+      "hex": "#003366",
+      "rgb": [
+        0,
+        51,
+        102
+      ],
+      "cmyk": [
+        100,
+        72,
+        18,
+        45
+      ]
+    },
+    {
+      "name": "Academic Navy",
+      "hex": "#0B3B66",
+      "rgb": [
+        11,
+        59,
+        102
+      ],
+      "cmyk": [
+        95,
+        66,
+        20,
+        40
+      ]
+    },
+    {
+      "name": "Fein Ocean Sapphire",
+      "hex": "#0284C7",
+      "rgb": [
+        2,
+        132,
+        199
+      ],
+      "cmyk": [
+        86,
+        32,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Sky Highlight",
+      "hex": "#38BDF8",
+      "rgb": [
+        56,
+        189,
+        248
+      ],
+      "cmyk": [
+        66,
+        9,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Pure Studio Surface",
+      "hex": "#F8FAFC",
+      "rgb": [
+        248,
+        250,
+        252
+      ],
+      "cmyk": [
+        2,
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Slate Ink",
+      "hex": "#0F172A",
+      "rgb": [
+        15,
+        23,
+        42
+      ],
+      "cmyk": [
+        84,
+        73,
+        52,
+        74
+      ]
+    }
+  ]
+}

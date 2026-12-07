@@ -1,0 +1,31 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:08.000
+Năm bạn lần lượt đọc 2, 4, 6, 8 và 10 trang sách. Làm sao để mô tả cả nhóm bằng một con số?
+
+00:00:08.000 --> 00:00:16.000
+Số trung bình bằng tổng các giá trị chia cho số giá trị. Tổng số trang là 30. Chia cho 5 bạn, ta được 6 trang.
+
+00:00:16.000 --> 00:00:24.000
+Hãy tưởng tượng chia đều số trang cho cả nhóm. Mỗi người nhận 6 trang, dù ban đầu mỗi người đọc một số trang khác nhau.
+
+00:00:24.000 --> 00:00:32.000
+Cũng năm bạn ấy, nhưng danh sách được ghi theo thứ tự 10, 2, 8, 4, 6. Ta muốn tìm trung vị.
+
+00:00:32.000 --> 00:00:40.000
+Trước tiên, hãy sắp xếp các số từ bé đến lớn: 2, 4, 6, 8, 10.
+
+00:00:40.000 --> 00:00:48.000
+Trung vị là số đứng giữa dãy đã sắp xếp. Có năm số nên ta lấy số thứ ba, tức là 6 trang.
+
+00:00:48.000 --> 00:00:56.000
+Nếu một bạn đọc 40 trang thay vì 10, dãy mới là 2, 4, 6, 8 và 40.
+
+00:00:56.000 --> 00:01:04.000
+Tổng tăng lên 60. Số trung bình tăng lên 12 trang, còn số ở giữa vẫn là 6 trang.
+
+00:01:04.000 --> 00:01:12.000
+Một giá trị rất lớn có thể kéo trung bình lên cao. Trung vị ít bị ảnh hưởng và mô tả phù hợp hơn một bạn điển hình trong nhóm này.
+
+00:01:12.000 --> 00:01:20.000
+Khi mô tả dữ liệu, hãy xem các giá trị phân bố thế nào, rồi chọn con số phù hợp với câu hỏi.

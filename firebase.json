@@ -1,0 +1,23 @@
+{
+  "apphosting": {
+    "backendId": "roleflip",
+    "rootDir": "/",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".agents",
+      ".next",
+      ".next-roleflip-demo",
+      ".roleflip-data",
+      ".roleflip-demo-data",
+      ".env.local",
+      "*.zip",
+      "docs",
+      "tests",
+      "voice-engine",
+      "RoleFlip-Brand-Recognition-Kit",
+      "firebase-debug.log",
+      "firebase-debug.*.log"
+    ]
+  }
+}

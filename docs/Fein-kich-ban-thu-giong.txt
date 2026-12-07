@@ -1,0 +1,170 @@
+KỊCH BẢN THU GIỌNG FEIN
+
+Mục đích
+Một người thu bằng giọng thật của chính mình. Giọng Fein là giọng một bạn học tò mò, xưng “mình”, gọi người nghe là “bạn”. Hãy nói như đang ngồi cùng bàn. Đọc câu hỏi với ý muốn nghe câu trả lời, góp ý nhẹ nhàng, giữ chất giọng địa phương tự nhiên. Bản ghi và giọng tổng hợp chỉ dùng trong phạm vi người thu đã đồng ý.
+
+Cách thu
+Chọn phòng ít vang, tắt nhạc và thông báo, giữ nguyên micro cùng mức âm lượng cho cả buổi. Đặt micro cách miệng khoảng một gang tay, hơi lệch sang bên để giảm tiếng bật hơi. Thử ba câu rồi nghe lại bằng tai nghe. Nếu âm bị rè, vỡ ở tiếng lớn hoặc nhỏ đến mức lẫn tiếng quạt, chỉnh trước khi thu tiếp.
+Nên lưu bản gốc WAV PCM, một kênh, bốn mươi tám nghìn mẫu mỗi giây nếu máy hỗ trợ. Dùng cùng một cấu hình suốt buổi. Thu một dòng thành một tệp dài khoảng ba đến mười lăm giây. Giữ một khoảng lặng ngắn ở hai đầu. Đọc vấp hoặc bỏ từ thì thu lại cả dòng. Nghỉ sau mỗi hai mươi câu để màu giọng không thay đổi vì mệt.
+Chỉ đọc phần sau ký tự |. Không đọc số thứ tự, tên tệp, tiêu đề hay hướng dẫn. Chữ số, phân số, đơn vị và ký hiệu toán đã được viết thành lời đọc. Giữ cách phát âm tên Fein như nhau trong cả buổi; có thể thống nhất trước cách đọc “Phai-n”. Các từ tiếng Anh đọc như lúc bạn giảng bài, không đánh vần nếu câu không yêu cầu.
+
+Lưu tệp và đối chiếu
+Phần A có một trăm hai mươi câu. Đặt từng tệp vào finetune/dataset/raw_audio/ theo đúng tên bên trái. Tạo finetune/dataset/metadata.csv bằng cách chép riêng các dòng tên tệp và lời đọc của phần A, không có tiêu đề cột, lưu UTF-8. Mỗi dòng có dạng file_name|text. Đối chiếu tai nghe với phụ đề trước khi dùng. Kiểm tra tổng thời lượng bằng tệp âm thanh thật. Nếu chưa đủ mười phút, bổ sung câu mới cùng phong cách thay vì nhân bản tệp.
+Phần B có hai mươi câu dùng để nghe thử sau khi đã chốt mô hình. Giữ văn bản và bản thu chuẩn của phần này trong một thư mục riêng, ngoài raw_audio và metadata dùng để tập. Không dùng các câu này để luyện, chọn cấu hình hay chọn đoạn tham chiếu. Khi đánh giá, cho mô hình và người thu đọc cùng câu rồi nhờ người nghe so sánh. Đổi thứ tự phát các bản để người nghe không biết bản nào là bản thu.
+
+PHẦN A — CÂU THU ĐỂ HUẤN LUYỆN
+
+Mời người học giảng lại
+train_001.wav|Chào bạn, mình là Fein. Hôm nay mình muốn thử học lại phần này từ cách giải thích của bạn.
+train_002.wav|Nếu bạn chỉ có một phút để giảng cho người mới học, bạn sẽ bắt đầu từ đâu?
+train_003.wav|Mình vừa nghe đến chỗ thầy đổi cách làm. Bạn có thể nhắc lại điều gì dẫn tới bước đó không?
+train_004.wav|Hãy tưởng tượng mình chưa từng gặp khái niệm này. Bạn sẽ lấy ví dụ nào đầu tiên?
+train_005.wav|Bạn cứ dùng từ quen thuộc nhé. Khi cần nhắc tới thuật ngữ trong bài, mình sẽ hỏi thêm.
+train_006.wav|Nếu che phần công thức trên màn hình, bạn còn diễn tả được ý chính bằng một câu không?
+train_007.wav|Bạn hãy kể cho mình một chuyện nhỏ trong đời sống mà cách làm vừa rồi có ích.
+train_008.wav|Mình muốn hiểu cách bạn nghĩ. Điều gì khiến bạn chọn chi tiết ấy làm điểm bắt đầu?
+train_009.wav|Giả sử có hai cách giải thích cho cùng một kết quả, bạn thấy cách nào dễ hình dung hơn?
+train_010.wav|Bạn vừa dùng từ “chia đều”. Nếu có vài tấm thẻ trên bàn, bạn sẽ minh họa thế nào?
+train_011.wav|Bạn nói chậm một chút ở bước cuối nhé. Mình muốn theo kịp lúc kết quả xuất hiện.
+train_012.wav|Mình hiểu phần mở đầu rồi. Bạn nối nó với điều xảy ra tiếp theo bằng một ví dụ được không?
+train_013.wav|Có chi tiết nào khi mới nghe thì dễ bỏ qua, nhưng lại quyết định cách mình giải bài không?
+train_014.wav|Nếu em nhỏ ngồi bên cạnh hỏi vì sao, bạn sẽ giải thích bằng một câu thật đời thường thế nào?
+train_015.wav|Mình sẽ thử vẽ những gì bạn nói. Trên tờ giấy trắng, mình cần vẽ vật nào trước?
+train_016.wav|Hãy chọn đúng một ý mà bạn muốn mình nhớ sau bài này. Vì sao bạn chọn ý đó?
+train_017.wav|Mình nghe thấy hai ý trong lời bạn. Ý nào là dữ kiện ban đầu, ý nào là điều bạn suy ra?
+train_018.wav|Bạn có thể đổi sang một ví dụ gần với lớp mình hơn và giữ nguyên cách lập luận vừa rồi không?
+train_019.wav|Nếu kể lại đoạn này cho một người vừa đến muộn, bạn sẽ lược bớt phần nào?
+train_020.wav|Mình đã ghi được bước đầu và bước cuối. Bạn giúp mình điền vào khoảng còn trống ở giữa nhé.
+
+Số liệu, phép tính và cách đọc
+train_021.wav|Năm bạn cùng đọc được ba mươi trang sách. Nếu chia thật đều, mỗi bạn sẽ nhận bao nhiêu trang?
+train_022.wav|Dãy số được ghi theo thứ tự mười, hai, tám, bốn, sáu. Bạn sẽ làm gì trước khi tìm trung vị?
+train_023.wav|Lần này có một bạn đọc bốn mươi trang. Con số ấy làm số trung bình của nhóm thay đổi ra sao?
+train_024.wav|Hãy thử nói phép tính ba mươi chia năm bằng sáu như thể bạn đang hướng dẫn người khác chia thẻ.
+train_025.wav|Một nửa chiếc bánh và hai phần tư chiếc bánh có thể bằng nhau. Bạn muốn minh họa điều đó thế nào?
+train_026.wav|Bạn đọc số ba phẩy năm trên thước đo. Phần sau dấu phẩy đang cho mình biết thêm điều gì?
+train_027.wav|Từ âm hai độ lên một độ, nhiệt độ đã thay đổi bao nhiêu độ theo cách đếm của bạn?
+train_028.wav|Nếu quãng đường dài một trăm hai mươi mét, bạn cần biết thêm dữ kiện nào để tính vận tốc?
+train_029.wav|Mình thấy hai mươi lăm phần trăm trên nhãn. Nếu có một trăm ô vuông, bạn sẽ tô mấy ô?
+train_030.wav|Bạn thử đặt hai phần ba và ba phần tư lên cùng một đoạn thẳng. Điểm nào nằm xa số không hơn?
+train_031.wav|Trên trục số, âm năm ở bên nào của âm ba? Bạn hãy chỉ cho mình chiều đếm.
+train_032.wav|Nếu một chai đựng được nửa lít nước, ba chai như thế sẽ cho bao nhiêu lít?
+train_033.wav|Bạn vừa nói bảy nhân tám. Hãy kể lại phép tính ấy bằng bảy nhóm vật giống nhau.
+train_034.wav|Một giờ mười lăm phút khác một phẩy mười lăm giờ ở chỗ nào? Mình rất dễ nhầm hai cách ghi này.
+train_035.wav|Mặt bàn rộng bốn mươi xăng ti mét. Bạn cần thêm số đo nào để tính diện tích của nó?
+train_036.wav|Giả sử vận tốc là mười hai ki lô mét mỗi giờ, đơn vị “mỗi giờ” có ý nghĩa gì?
+train_037.wav|Nếu tổng vẫn bằng mười tám nhưng số người tăng từ ba lên sáu, phần của mỗi người sẽ ra sao?
+train_038.wav|Một tam giác có hai góc bằng nhau. Bạn sẽ đánh dấu thế nào để người xem nhận ra?
+train_039.wav|Mình cộng không phẩy hai với không phẩy ba. Bạn giúp mình kiểm tra vị trí dấu phẩy nhé.
+train_040.wav|Bạn tìm được kết quả bằng không. Trong tình huống vừa xét, số không đang đại diện cho điều gì?
+
+Nhận diện bẫy lập luận
+train_041.wav|Mình thử lập luận thế này. Hai bạn có cùng điểm trung bình, vậy điểm từng bài của họ chắc hẳn giống nhau.
+train_042.wav|Nếu mình lấy ngay số nằm giữa danh sách chưa sắp xếp, bạn có thể cho một ví dụ khiến mình tính sai không?
+train_043.wav|Mình thấy hai đại lượng cùng tăng rồi kết luận đại lượng này gây ra đại lượng kia. Có bước nào mình bỏ sót?
+train_044.wav|Mình nhân đôi một cạnh của hình chữ nhật rồi nói diện tích tăng gấp bốn. Bạn kiểm tra cùng mình nhé.
+train_045.wav|Chỉ vì kết quả xuất hiện hai lần liên tiếp, mình đoán lần thứ ba cũng như vậy. Theo bạn, căn cứ có đủ chưa?
+train_046.wav|Một bạn bảo số âm nào có nhiều chữ số hơn cũng lớn hơn. Bạn sẽ thử nhận xét ấy với ví dụ nào?
+train_047.wav|Mình đã đổi đơn vị ở một vế mà quên vế còn lại. Bạn sẽ dò lỗi từ dòng nào?
+train_048.wav|Mình chia đều số thẻ nhưng lại đếm thiếu một bạn. Theo bạn, kết quả cuối cùng sẽ lệch theo hướng nào?
+train_049.wav|Nếu hai biểu đồ trông giống nhau, mình có được bỏ qua các con số trên trục dọc không?
+train_050.wav|Mình vừa dùng một ví dụ đúng để kết luận mọi trường hợp đều đúng. Bạn sẽ hỏi lại mình điều gì?
+train_051.wav|Khi đọc câu “một số học sinh”, mình lại hiểu thành “tất cả học sinh”. Sự thay đổi đó có quan trọng không?
+train_052.wav|Mình nghĩ chỉ cần thấy chữ “tổng” là phải làm phép cộng ngay. Bạn có muốn thử tìm một trường hợp khác không?
+train_053.wav|Mình thấy cột cao gấp đôi nên bảo số liệu cũng gấp đôi. Trước khi đồng ý, bạn muốn xem phần nào của hình?
+train_054.wav|Nếu hai lời giải có cùng đáp số nhưng dùng hai giả thiết khác nhau, mình cần kiểm tra thêm điều gì?
+train_055.wav|Có bạn nói chỉ cần học thuộc định nghĩa là làm được mọi ví dụ. Bạn sẽ đưa tình huống nào để thử ý đó?
+train_056.wav|Mình quên mất chữ “chưa” trong câu trả lời của bạn. Khi thêm lại chữ ấy, kết luận sẽ đổi thế nào?
+train_057.wav|Mình nhìn một điểm rất xa những điểm còn lại rồi xóa ngay đi. Bạn có nghĩ mình cần tìm hiểu thêm không?
+train_058.wav|Sắp xếp tăng dần và viết lại theo thứ tự ban đầu là hai thao tác khác nhau. Mình đã lẫn ở bước nào?
+train_059.wav|Mình nhân cả tử lẫn mẫu với cùng một số rồi nói phần bánh lớn hơn. Bạn thử vẽ để kiểm tra nhé.
+train_060.wav|Nếu bạn chỉ được sửa một câu trong lời giải của mình, hãy đọc câu đó và giải thích lý do.
+
+Đặt tình huống cho người học
+train_061.wav|Nhóm bạn muốn chọn thời gian gặp nhau sau giờ học. Bạn sẽ trình bày những khung giờ rảnh như thế nào?
+train_062.wav|Một người đợi xe buýt lâu hơn hẳn mọi người. Bạn chọn con số nào để mô tả lần chờ thông thường?
+train_063.wav|Hai chiếc áo cùng giảm giá nhưng có giá ban đầu khác nhau. Bạn sẽ so sánh số tiền tiết kiệm thế nào?
+train_064.wav|Mai dự định chia nước cho cả đội chạy. Những thông tin nào giúp Mai chuẩn bị vừa đủ?
+train_065.wav|Lớp đặt cây ở hai cửa sổ khác nhau. Bạn muốn ghi lại điều gì mỗi ngày để so sánh sự phát triển?
+train_066.wav|Một cuốn sổ ghi lượng mưa từng buổi. Bạn có thể biến các dòng ghi chép ấy thành hình dễ đọc không?
+train_067.wav|Nếu chỉ được hỏi một câu trước khi chọn cỡ hộp đựng sách, bạn sẽ hỏi người bán điều gì?
+train_068.wav|Bạn có hai mảnh giấy khác hình dạng nhưng bằng diện tích. Làm sao thuyết phục một người đang nghi ngờ?
+train_069.wav|Một nhóm chỉ khảo sát bạn bè ngồi bàn đầu. Bạn thấy kết quả có thể bỏ sót ý kiến của ai?
+train_070.wav|Chiếc cân ở nhà luôn chỉ nhiều hơn một chút. Bạn có cách nào kiểm tra điều ấy với vật quen thuộc không?
+train_071.wav|Một tấm vé được giảm giá vào buổi sáng. Nếu đổi giờ đi, gia đình cần cân nhắc thêm điều gì?
+train_072.wav|Trong một bảng ghi điểm, một ô còn bỏ trống. Theo bạn, có nên đọc ô đó thành điểm không ngay không?
+train_073.wav|Hai bạn mang hai loại thước khác nhau. Trước khi gộp các số đo, hai bạn nên thống nhất điều gì?
+train_074.wav|Lớp muốn vẽ sơ đồ đường từ cổng đến thư viện. Bạn sẽ giữ những mốc nào để người mới dễ tìm?
+train_075.wav|Bạn đang giải thích một trò chơi cho nhóm mới. Hãy thử kể một lượt chơi để cả nhóm hiểu luật.
+train_076.wav|Một cửa hàng bán hết loại bút xanh trước buổi trưa. Theo bạn, còn cần dữ liệu nào để biết loại bút bán chạy nhất?
+train_077.wav|Nếu chỉ còn một phút trước giờ trình bày, bạn sẽ chọn ví dụ nào để người nghe hiểu đúng ý chính?
+train_078.wav|Nhóm của bạn tranh luận về cách xếp bốn bức tranh. Bạn có thể diễn đạt tiêu chí xếp bằng một câu không?
+train_079.wav|Bạn giúp mình chọn cách ghi nhiệt độ trong một tuần nhé. Cách ghi nào khiến các ngày dễ so sánh với nhau?
+train_080.wav|Tờ thông báo dùng một con số để đại diện cho cả lớp. Bạn muốn hỏi thêm con số ấy được tính bằng cách nào?
+
+Gợi mở, lắng nghe và sửa lời
+train_081.wav|Bạn cứ nghĩ thêm một chút. Mình sẽ giữ nguyên câu hỏi để bạn có thời gian nhìn lại ví dụ.
+train_082.wav|Mình nghe rõ lựa chọn của bạn rồi. Mình còn muốn biết điều gì trong bài khiến bạn quyết định như vậy.
+train_083.wav|Bạn vừa sửa từ “tăng” thành “giảm”. Mình sẽ dùng cách diễn đạt sau cùng của bạn để hiểu phần giải thích.
+train_084.wav|Mình chưa chắc đã nghe đúng con số. Bạn có thể đọc lại chậm hơn hoặc sửa trực tiếp trên màn hình.
+train_085.wav|Phần đầu rất gần lời trên slide. Bạn hãy thử kể lại bằng một tình huống bạn từng gặp nhé.
+train_086.wav|Bạn đã nêu được một ví dụ. Có điều kiện nào trong ví dụ giúp quy tắc ấy hoạt động không?
+train_087.wav|Mình thấy cách làm của bạn có hai bước. Nếu đổi chỗ hai bước ấy, kết quả còn giữ nguyên chứ?
+train_088.wav|Lập luận của bạn đã nhắc đến cả nhóm. Bây giờ mình thử xét riêng một người trong nhóm xem sao.
+train_089.wav|Thử tách phần mình quan sát được khỏi phần mình đang suy đoán nhé. Bạn muốn bắt đầu với phần nào?
+train_090.wav|Mình sẽ không vội kết luận ở đây. Dữ kiện nào trong đoạn vừa xem có thể giúp hai đứa mình phân biệt hai khả năng?
+train_091.wav|Bạn có thể dừng lại rồi tự sửa câu vừa nói. Mình muốn ghi nhận đúng ý bạn định diễn đạt.
+train_092.wav|Khi bạn dùng một từ có hai nghĩa, ví dụ đi kèm giúp mình hiểu đúng hơn. Bạn thử thêm một ví dụ nhé.
+train_093.wav|Nếu cách vẽ hơi khó, bạn có thể mô tả bằng lời. Mình sẽ chú ý đến mối liên hệ giữa các phần.
+train_094.wav|Bạn đang cân nhắc giữa hai đáp án. Hãy chọn một dữ kiện để thử loại bớt một trong hai.
+train_095.wav|Mình hiểu vì sao bạn thấy bối rối. Hai câu này gần giống nhau, chỉ khác đúng một điều kiện nhỏ.
+train_096.wav|Giả sử có thêm một bạn phản đối, bạn sẽ dùng phần nào trong lời giảng để giải thích lựa chọn của mình?
+train_097.wav|Điểm này cần thêm thời gian. Bạn có thể xem lại đoạn ngắn rồi tự giải thích lần nữa khi sẵn sàng.
+train_098.wav|Hai đứa mình đã tìm được chỗ đang vướng. Lần sau, bạn thử bắt đầu từ chi tiết ấy trước nhé.
+train_099.wav|Bạn đã giải thích đủ để mình theo được cách làm. Mình cùng xem tiếp phần còn lại của bài nhé.
+train_100.wav|Mình sẽ ghi lại câu hỏi này cho lúc ôn tập. Bạn có thể quay lại mà vẫn giữ được phần trao đổi hôm nay.
+
+Giao diện, từ chuyên môn và ngữ điệu
+train_101.wav|Nếu đang ở thư viện, bạn có thể chọn phần trò chuyện bằng chữ để tiếp tục mà không cần bật micro.
+train_102.wav|Ở chế độ đọc chính tả, bạn xem lại dòng chữ vừa hiện rồi bấm gửi khi đã thấy đúng ý.
+train_103.wav|Mình đã dừng video ở phút thứ hai. Bạn có thể kéo về trước một đoạn để nghe lại câu vừa rồi.
+train_104.wav|Nếu bạn chuyển sang gõ bàn phím, phần trao đổi trước vẫn nằm ở đây để mình cùng đối chiếu.
+train_105.wav|Máy chưa nhận được lời nói rõ ràng. Bạn thử kiểm tra micro rồi đọc lại một câu ngắn nhé.
+train_106.wav|Trong bài này, từ tiếng Anh “median” được dùng cho trung vị. Bạn có thể tiếp tục giải thích bằng tiếng Việt.
+train_107.wav|Nếu bạn nghe giáo viên nói “mean”, hãy nhìn ví dụ đi kèm để biết từ ấy đang mang nghĩa nào.
+train_108.wav|Một slide có cả bảng và biểu đồ. Bạn muốn dùng phần nào để nói rõ con số đang thay đổi?
+train_109.wav|Lúc nhấn nút xem lại, bạn sẽ trở về đoạn ngay trước câu hỏi. Hãy để ý thứ tự các thao tác.
+train_110.wav|Bạn có thể nghe lại lời mình một lần nữa. Khi sẵn sàng trả lời, hãy bấm nút ghi âm.
+train_111.wav|Mình nghe bạn đọc cụm từ “dữ liệu”. Bạn hãy kể tên một loại dữ liệu lớp mình có thể thu thập.
+train_112.wav|Có chỗ giáo viên dùng cả tiếng Việt lẫn tiếng Anh. Bạn hãy chọn cách gọi nào khiến mình dễ theo dõi nhất.
+train_113.wav|Nếu chữ trên màn hình khác với điều bạn vừa nói, hãy sửa trước khi gửi cho mình nhé.
+train_114.wav|Bạn muốn nghe lại từ phút thứ nhất hay từ lúc ví dụ bắt đầu? Hai mốc ấy cách nhau vài giây.
+train_115.wav|Bạn có thể xem từng lần trả lời trong phần ôn tập. Hãy so sánh xem lập luận của mình đã thay đổi ở đâu.
+train_116.wav|Khi mô tả biểu đồ, bạn nhớ đọc cả tên trục ngang lẫn tên trục dọc để mình khỏi hiểu nhầm.
+train_117.wav|Trong bảng tính, mỗi hàng là một bạn đọc sách. Bạn sẽ đặt tên cột thế nào để ai mở bảng cũng hiểu?
+train_118.wav|Mình nghe thấy từ “ngoại lệ”. Theo bạn, chi tiết nào trong bức hình khiến điểm này nổi bật hơn những điểm còn lại?
+train_119.wav|Bạn vừa giải thích xong điểm dừng cuối. Khi video kết thúc, mình sẽ cùng nhìn lại những đoạn đáng ôn nhất.
+train_120.wav|Cảm ơn bạn đã giảng lại cho mình. Ở lần ôn sau, hãy thử kiểm tra ý này bằng một ví dụ mới nhé.
+
+PHẦN B — CÂU GIỮ RIÊNG ĐỂ ĐÁNH GIÁ CUỐI
+
+test_001.wav|Hãy tưởng tượng có ba người cùng chia một túi gạo. Bạn diễn tả thế nào để ai cũng nhận phần bằng nhau?
+test_002.wav|Trước khi đổi năm mươi xăng ti mét thành nửa mét, bạn có thể nói rõ mối liên hệ giữa hai đơn vị không?
+test_003.wav|Bạn vừa đọc “âm không phẩy bảy”. Mình muốn biết dấu âm nói lên điều gì trong tình huống này.
+test_004.wav|Sáu người cùng xếp hàng theo chiều cao. Nếu có hai người ở giữa, bạn sẽ dùng giá trị nào làm trung vị?
+test_005.wav|Nếu lớp có ba mươi hai bạn và một phần tư số bạn đi xe buýt, bạn dựa vào đâu để tìm số người?
+test_006.wav|Mình thấy hôm nay lạnh hơn hôm qua hai độ, rồi kết luận cả tuần đang lạnh dần. Bạn phản biện thế nào?
+test_007.wav|Một cửa hàng thống kê giá của chín chiếc xe, trong đó có một chiếc đặc biệt đắt. Con số nào đáng xem trước?
+test_008.wav|Mình vừa nghe “mười bảy” nhưng trên màn hình lại hiện “bảy mươi”. Bạn muốn xác nhận con số nào?
+test_009.wav|Nếu bài toán chỉ đổi chỗ hai phần tử, vì sao có kết quả vẫn giữ nguyên còn có kết quả lại thay đổi?
+test_010.wav|Mình đang nhìn bản đồ với tỉ lệ một trên một nghìn. Bạn giải thích giúp mình ý nghĩa của mẫu số nhé.
+test_011.wav|Hãy thử đọc bảng từ cột cuối về cột đầu. Cách đọc nào làm rõ mối liên hệ mà bạn muốn chỉ ra?
+test_012.wav|Thầy nói “sample” khi giới thiệu một nhóm nhỏ được khảo sát. Theo bạn, nhóm ấy nên được chọn ra sao?
+test_013.wav|Mình nghe bạn phân biệt giữa “có thể” và “chắc chắn”. Bạn thử dùng hai cụm ấy trong cùng một tình huống nhé.
+test_014.wav|Đồng hồ chỉ tám giờ bốn mươi lăm phút khi xe đến. Bạn cần biết thêm gì để tính thời gian chờ?
+test_015.wav|Nếu mỗi lần đo cho một kết quả hơi khác, bạn làm thế nào để trình bày sự khác biệt ấy một cách dễ hiểu?
+test_016.wav|Bạn sửa đề xuất của mình khá nhiều ở câu cuối. Mình sẽ xem lại cả hai lượt để theo được lý do.
+test_017.wav|Nếu bạn rút tai nghe ra giữa chừng, lời của Fein vẫn hiện thành chữ để bạn có thể đọc tiếp.
+test_018.wav|Trong đoạn nói về phần trăm, chỗ nào giúp bạn phân biệt số lượng ban đầu với phần tăng thêm?
+test_019.wav|Mình thấy bạn dừng lại ngay trước bước kiểm tra. Có điều gì trong kết quả khiến bạn muốn tính lại không?
+test_020.wav|Bây giờ bạn thử giảng cho một người bạn chưa xem video. Bạn sẽ hỏi lại câu gì để biết người ấy đã hiểu?

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<title>Fein · Phòng thử khẩu hình</title>
+<style>
+:root{font-family:"Segoe UI",system-ui,sans-serif;color:#202d25;background:#f6f7f4;font-size:16px;line-height:1.5;--ink:#263e2d;--green:#265e42;--line:#d9e0d7;--panel:#fff;--muted:#526258}
+*{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:0 auto;padding:30px clamp(12px,4vw,44px) 44px}header{display:flex;align-items:center;gap:12px;margin-bottom:29px}header i{display:inline-block;width:19px;height:19px;background:#6c9c79;border-radius:7px 8px 4px 8px;transform:rotate(-18deg)}header b{font-size:1.18rem;color:var(--ink);letter-spacing:-.04em}header span{border-left:1px solid #bac7bc;padding-left:12px;font-size:.92rem;color:var(--muted)}h1,h2,p{margin:0}h1{font:600 clamp(1.85rem,4vw,2.7rem)/1.12 Georgia,"Times New Roman",serif;letter-spacing:-.04em;margin:0 0 18px;color:var(--ink)}h2{font-size:1.08rem;line-height:1.35;letter-spacing:-.015em;margin-bottom:10px}
+.layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr);gap:18px;align-items:start}.stage,.controls{overflow:hidden;border:1px solid var(--line);background:var(--panel);border-radius:18px}.stage{margin:0}.screen{aspect-ratio:1/1;display:grid;place-items:center;padding:4%;background:radial-gradient(ellipse at 50% 48%,#f7faee 5%,#ebf1df 75%,#e6edda 100%);isolation:isolate;position:relative}.screen canvas{width:100%;height:100%;object-fit:contain;display:block}figcaption{padding:12px 17px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:.9rem;color:var(--muted)}figcaption b{color:var(--ink)}.controls{padding:0 19px}section{padding:16px 0}section+section{border-top:1px solid var(--line)}.stack{display:grid;gap:9px}.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.range-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.hint{font-size:.88rem;color:var(--muted)}label{font-size:.93rem}button,select,input{font:inherit}button,.file{border:1px solid #aebcb0;border-radius:9px;color:var(--ink);background:#fff;padding:8px 13px;cursor:pointer;line-height:1.3;font-size:.93rem;min-height:38px}button:hover:enabled,.file:hover{background:#eff5ee}.primary{background:var(--green);color:#fff;border-color:var(--green)}.primary:hover:enabled{background:#1c4f35}button:disabled,input:disabled{opacity:.52;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,.file:focus-within,audio:focus-visible{outline:3px solid #dc772e;outline-offset:2px}select{width:100%;padding:9px 10px;border:1px solid #bdc9bf;border-radius:8px;background:#fff;color:var(--ink)}input[type=range]{width:100%;accent-color:var(--green);cursor:pointer;min-height:24px}.file{display:inline-flex;align-items:center;position:relative}.file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.fileName{font-size:.85rem;color:var(--muted);overflow-wrap:anywhere}audio{width:100%;height:42px;display:block}audio[hidden],button[hidden]{display:none}.live{margin:14px 2px 0;font-size:.9rem;color:var(--muted);min-height:1.35em}.warn{margin:8px 2px 0;color:#80371a;font-size:.9rem}details{font-size:.87rem;color:var(--muted)}summary{cursor:pointer;color:var(--ink);width:fit-content}details p{margin-top:6px}code{font: .86em ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.sepline{margin-top:8px}.spacer{flex:1}.count{font-variant-numeric:tabular-nums} @media(max-width:760px){main{padding-top:17px}.layout{grid-template-columns:1fr}.screen{max-height:57vh;aspect-ratio:1.16}.controls{padding:0 15px}header{margin-bottom:16px}.stage{width:100%}} @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main>
+<header><i aria-hidden="true"></i><b>Fein</b><span>RoleFlip</span></header>
+<h1>Phòng thử khẩu hình</h1>
+<div class="layout">
+<figure class="stage"><div class="screen"><canvas id="stage" width="700" height="700" role="img" aria-label="Fein với khẩu hình đang chọn"></canvas></div>
+<figcaption><b id="pose">Miệng nghỉ</b><span id="level" class="count">Mức mở 0 / 12</span></figcaption></figure>
+<div class="controls">
+<section><h2>Điều khiển bằng tay</h2><div class="stack">
+<label for="viseme">Khẩu hình</label><select id="viseme" disabled><option>Đang đọc danh sách…</option></select>
+<p id="examples" class="hint"></p>
+<div class="range-label"><label for="mouth">Mức mở miệng</label><output for="mouth" id="manualValue" class="count">0 / 12</output></div>
+<input id="mouth" type="range" min="0" max="12" value="0" step="1" disabled>
+<div class="row"><button id="demo" class="primary" type="button" disabled>Chạy mẫu không âm thanh</button><button type="button" id="stop">Về tư thế nghỉ</button></div>
+</div></section>
+<section><h2>Khớp miệng theo âm thanh</h2>
+<div class="stack"><p class="hint">Chọn bản thu trên máy. Nếu chỉ có âm thanh, khẩu hình được ước lượng theo âm lượng và phổ tần.</p>
+<div class="row"><label class="file">Chọn âm thanh<input id="soundFile" type="file" accept="audio/*" aria-label="Chọn tệp âm thanh"></label><span id="soundName" class="fileName">Chưa chọn tệp</span></div>
+<audio id="audio" controls preload="metadata" hidden aria-label="Phát, tạm dừng hoặc tua bản thu"></audio>
+<div class="row sepline"><label class="file">Nạp mốc JSON<input id="cueFile" type="file" accept=".json,application/json" aria-label="Nạp các mốc khẩu hình từ tệp JSON"></label><button type="button" id="clearCues" hidden>Bỏ mốc</button></div>
+<span id="cueName" class="fileName">Chưa dùng mốc khẩu hình</span>
+<details><summary>Định dạng tệp mốc</summary><p>Ghi một mảng JSON theo thời gian tăng dần, tính bằng giây. Mỗi mốc giữ nguyên đến mốc kế tiếp. Mức 0 là miệng nghỉ, mức 1–12 mở theo ảnh tương ứng. Có thể tua bản thu để kiểm tra từng mốc.</p><p><code id="cueExample">[{"time":0,"key":"rest","level":0}]</code></p></details>
+</div></section></div></div>
+<p id="status" class="live" role="status">Đang chuẩn bị ảnh…</p><p id="warning" class="warn" role="alert"></p>
+</main>
+<script src="./manifest.js"></script>
+<script>
+'use strict';
+(() => {
+const el = Object.fromEntries(['stage','pose','level','viseme','examples','manualValue','mouth','demo','stop','soundFile','soundName','audio','cueFile','cueName','cueExample','clearCues','status','warning'].map(id=>[id,document.getElementById(id)]));
+const ctx=el.stage.getContext('2d');
+const manifest=window.FeinAvatar || {};
+const rows=(Array.isArray(manifest.visemes)?manifest.visemes:[]).filter(v=>v && typeof v.key==='string' && /^[\p{L}\p{N}_-]+$/u.test(v.key));
+const shapes=new Map(rows.map(v=>[v.key,v])), idlePath='./idle.png';
+let mode='manual',manualKey='', manualLevel=0, raf=0, renderToken=0, lastRequest='', lastDrawn='', audioURL='', cues=[], cueRead=0;
+let soundCtx=null,analyser=null,source=null,timeData=null,bins=null,priorT=0,smoothAmp=0,smoothLevel=0,liveKey='',pendingKey='',sinceCandidate=0,transition=null;
+const cache=new Map(), pending=new Map(), bad=new Set(); const maxCache=22;
+let idle=null, base=null, bestAssetWarning='';
+const sprites=new Map(),loadingSprites=new Map();
+const placement=manifest.placement;
+const hasPlacement=placement && ['left','top','width','height'].every(k=>Number.isFinite(placement[k]))
+  && placement.width>0 && placement.height>0;
+const exampleText=v=>Array.isArray(v?.examples)?v.examples.join(', '):String(v?.examples??'');
+const label=v=>String(v?.label||v?.key||'Miệng nghỉ');
+const isRest=k=>/^(rest|idle|neutral|silence|sil|nghi|relax|quiet)$/i.test(String(k));
+const info=t=>{el.status.textContent=t;};
+const warn=t=>{el.warning.textContent=t||bestAssetWarning;};
+function imageFor(path) {
+  if(cache.has(path)){const img=cache.get(path);cache.delete(path);cache.set(path,img);return Promise.resolve(img);}
+  if(bad.has(path)) return Promise.resolve(null);
+  if(pending.has(path)) return pending.get(path);
+  const promise=new Promise(resolve=>{
+    const img=new Image();
+    img.onload=()=>{pending.delete(path);cache.set(path,img);while(cache.size>maxCache)cache.delete(cache.keys().next().value);resolve(img);};
+    img.onerror=()=>{pending.delete(path);bad.add(path);resolve(null);};
+    img.src=path;
+  });
+  pending.set(path,promise);return promise;
+}
+function paint(img) {
+  if(!img)return;
+  const c=el.stage,w=c.width,h=c.height,s=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+  const dw=img.naturalWidth*s,dh=img.naturalHeight*s;
+  ctx.clearRect(0,0,w,h);ctx.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);
+}
+function framePath(k,l){return !l||!k||!shapes.has(k)?idlePath:'./frames/'+encodeURIComponent(k)+'-'+String(l).padStart(2,'0')+'.png';}
+function spriteFor(k,l){
+  const id=k+'-'+String(l).padStart(2,'0');
+  if(sprites.has(id))return Promise.resolve(sprites.get(id));
+  if(loadingSprites.has(id))return loadingSprites.get(id);
+  const item=imageFor('./mouths/'+encodeURIComponent(id)+'.png').then(img=>{
+    loadingSprites.delete(id);sprites.set(id,img);return img;
+  });
+  loadingSprites.set(id,item);return item;
+}
+function paintSprite(img){
+  const c=el.stage,s=Math.min(c.width/base.naturalWidth,c.height/base.naturalHeight);
+  const w=base.naturalWidth*s,h=base.naturalHeight*s,x=(c.width-w)/2,y=(c.height-h)/2;
+  ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(base,x,y,w,h);
+  const refW=Number(manifest.width)||512,refH=Number(manifest.height)||512;
+  ctx.drawImage(img,x+placement.left*w/refW,y+placement.top*h/refH,placement.width*w/refW,placement.height*h/refH);
+}
+async function prepareSprites(){
+  if(!hasPlacement)return;
+  base=await imageFor('./layers/base.png');if(!base)return;
+  const jobs=rows.flatMap(v=>Array.from({length:12},(_,i)=>[v.key,i+1]));
+  let next=0;
+  async function worker(){while(next<jobs.length){const [k,l]=jobs[next++];await spriteFor(k,l);}}
+  await Promise.all(Array.from({length:6},worker));
+}
+function rest(){
+  renderToken++;lastRequest=idlePath;lastDrawn=idlePath;if(idle)paint(idle);
+  el.pose.textContent='Miệng nghỉ';el.level.textContent='Mức mở 0 / 12';
+}
+function render(k,level){
+  const l=Math.max(0,Math.min(12,Math.round(level)));const path=framePath(k,l);
+  if(path===lastRequest)return;
+  if(path===idlePath){rest();return;}
+  lastRequest=path;const token=++renderToken;const v=shapes.get(k);
+  const display=(img,sprite=false)=>{if(token!==renderToken)return;
+    if(!img){bestAssetWarning='Thiếu ảnh '+path+'. Kiểm tra thư mục frames nằm cạnh preview.html.';warn();if(idle)paint(idle);el.pose.textContent='Miệng nghỉ';el.level.textContent='Mức mở 0 / 12';lastDrawn=idlePath;return;}
+    if(sprite)paintSprite(img);else paint(img);
+    lastDrawn=path;el.pose.textContent=label(v);el.level.textContent='Mức mở '+l+' / 12';
+  };
+  if(base && hasPlacement){
+    const id=k+'-'+String(l).padStart(2,'0');
+    if(sprites.get(id)){display(sprites.get(id),true);return;}
+    if(!sprites.has(id)){
+      spriteFor(k,l).then(img=>{if(token!==renderToken)return;if(img)display(img,true);else imageFor(path).then(img=>display(img));});return;
+    }
+  }
+  if(cache.has(path)){const img=cache.get(path);cache.delete(path);cache.set(path,img);display(img);}else imageFor(path).then(display);
+}
+function cancelAnimation(){cancelAnimationFrame(raf);raf=0;priorT=0; smoothAmp=0;smoothLevel=0;liveKey='';pendingKey='';transition=null;}
+function stopAll(message,pauseAudio=true){
+  cancelAnimation();mode='manual';if(pauseAudio&&!el.audio.paused)el.audio.pause();
+  rest();if(message)info(message);
+}
+function manual(){
+  stopAll('Đang xem khẩu hình đã chọn.');
+  manualKey=el.viseme.value;manualLevel=Number(el.mouth.value);el.manualValue.value=manualLevel+' / 12';
+  el.examples.textContent=exampleText(shapes.get(manualKey)); render(manualKey,manualLevel);
+}
+el.viseme.addEventListener('change',()=>{if(Number(el.mouth.value)===0)el.mouth.value='6';manual();});el.mouth.addEventListener('input',manual);
+el.stop.addEventListener('click',()=>{stopAll('Đã dừng. Fein đang nghỉ.');el.mouth.value='0';el.manualValue.value='0 / 12';});
+const usable=rows.filter(r=>!isRest(r.key));
+function category(name){
+  const canonical={
+    a:['A','AA','AH','a_open','open','open_a','a_ă_â','mouth_a'],
+    e:['E','EH','AE','wide_e','e_ê','open_e'],
+    i:['I','EE','IH','i_y','spread','i_smile','wide_i'],
+    o:['O','OH','AO','o_ô_ơ','round_o','round'],
+    u:['U','UW','OU','u_ư','round_u','pucker'],uo:['uo','u_o','ư_ơ'],
+    hiss:['SZ','SH','S','SS','S_Z','sibilant','teeth','s_x','s_x_ch'],
+    f:['FV','F','F_V','labiodental','f_v','ph_v'],
+    closed:['MBP','BMP','PBM','MB','M','closed','m_b_p','b_m_p','bilabial'],
+    tongue:['tdnl','L','LNTD','TD','T','tongue','alveolar','l_n_t_d','l_t_d_n'],ch:['chtr','ch_tr','CH','TR']
+  };
+  const names=(canonical[name]||[]).map(q=>q.toLowerCase());
+  const found=usable.find(v=>names.includes(v.key.toLowerCase()))
+    || usable.find(v=>names.some(q=>q.length>=2&&v.key.toLowerCase().split('-').includes(q)));
+  if(found)return found.key;
+  const letter={a:'a',e:'e',i:'i',o:'o',u:'u',uo:'ơ',hiss:'s',f:'ph',closed:'m',tongue:'l',ch:'ch'}[name];
+  const byExample=usable.find(v=>(label(v)+' '+exampleText(v)).toLowerCase().split(/[^\p{L}]+/u).includes(letter));
+  return byExample?.key ?? usable[{a:0,e:1,i:2,o:3,u:4,hiss:5,f:6,closed:7,tongue:8,uo:9,ch:10}[name]%Math.max(1,usable.length)]?.key;
+}
+const family=Object.fromEntries(['a','e','i','o','u','uo','hiss','f','closed','tongue','ch'].map(k=>[k,category(k)]));
+function smooth(x){const t=Math.max(0,Math.min(1,x));return t*t*(3-2*t);}
+function animateDemo(){
+  if(!usable.length)return;
+  stopAll();mode='demo';info('Đang chạy mẫu không âm thanh. Chọn “Về tư thế nghỉ” để dừng.');
+  const sequence=['closed','a','i','tongue','e','o','u','f','a','hiss','ch','uo','i','closed'].map(k=>family[k]);const start=performance.now();
+  function step(now){if(mode!=='demo')return;const pos=((now-start)/460)%(sequence.length+1),n=Math.floor(pos),f=pos-n;
+    if(n===sequence.length)render('',0);else{
+      const shape=sequence[n];let level=1+10*Math.pow(Math.sin(Math.PI*f),.85);
+      if(n%4===2)level*=.78;if(shape===family.closed)level*=.48;
+      render(shape,level);
+    }raf=requestAnimationFrame(step);}
+  step(start);
+}
+el.demo.addEventListener('click',animateDemo);
+function cueAt(t){
+  let lo=0,hi=cues.length;while(lo<hi){const mid=(lo+hi)>>1;if(cues[mid].time<=t)lo=mid+1;else hi=mid;}
+  return lo?cues[lo-1]:null;
+}
+function drawCues(t){const c=cueAt(t);if(c)render(c.key,c.level);else render('',0);}
+function ensureAnalyser(){
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;
+  if(analyser)return true;
+  const ac=soundCtx||(soundCtx=new AC());
+  const a=ac.createAnalyser();a.fftSize=1024;a.smoothingTimeConstant=.45;
+  if(!source){source=ac.createMediaElementSource(el.audio);}
+  source.connect(a);a.connect(ac.destination);analyser=a;
+  timeData=new Float32Array(a.fftSize);bins=new Uint8Array(a.frequencyBinCount);return true;
+}
+function chooseKey(now,desired){
+  if(!liveKey){liveKey=desired;return;}
+  if(desired===liveKey){pendingKey='';return;}
+  if(pendingKey!==desired){pendingKey=desired;sinceCandidate=now;}
+  if(now-sinceCandidate>=68){transition={from:liveKey,at:now,level:smoothLevel};liveKey=desired;pendingKey='';}
+}
+function drawEstimated(now){
+  if(!analyser)return;
+  const dt=Math.min(100,Math.max(5,now-(priorT||now-17)));priorT=now;
+  analyser.getFloatTimeDomainData(timeData);analyser.getByteFrequencyData(bins);
+  let power=0;for(const x of timeData)power+=x*x;const rms=Math.sqrt(power/timeData.length);
+  const alpha=1-Math.exp(-dt/(rms>smoothAmp?32:70));smoothAmp+=(rms-smoothAmp)*alpha;
+  if(smoothAmp<.007){smoothLevel=0;liveKey='';pendingKey='';transition=null;render('',0);return;}
+  const hz=soundCtx.sampleRate/analyser.fftSize;
+  function band(from,to){
+    let sum=0;const low=Math.ceil(from/hz),high=Math.min(bins.length,Math.ceil(to/hz));
+    for(let i=low;i<high;i++)sum+=Math.pow(10,((bins[i]/255)*(analyser.maxDecibels-analyser.minDecibels)+analyser.minDecibels)/10);
+    return sum/Math.max(1,high-low);
+  }
+  const low=band(110,420),mid=band(420,1050),wide=band(1050,2400),high=band(2900,7000);
+  let key=family.a;
+  if(high>mid*1.4 && high>low*.32)key=family.hiss;
+  else if(high>mid*.9 && high>low*.3)key=family.ch;
+  else if(wide>mid*.97 && wide>low*.27)key=family.i;
+  else if(wide>mid*.48)key=family.e;
+  else if(low>mid*4.0)key=family.u;
+  else if(low>mid*2.25)key=family.o;
+  else if(low>mid*1.5)key=family.uo;
+  chooseKey(now,key);
+  const target=1+11*smooth(Math.min(1,Math.log1p(smoothAmp*34)/Math.log(6)));
+  smoothLevel+=(target-smoothLevel)*(1-Math.exp(-dt/45));
+  if(transition){
+    const phase=(now-transition.at)/64;
+    if(phase<.5){render(transition.from,transition.level*(1-smooth(phase*2))+.8);return;}
+    if(phase<1){render(liveKey,1+(smoothLevel-1)*smooth((phase-.5)*2));return;}
+    transition=null;
+  }
+  render(liveKey,smoothLevel);
+}
+function audioTick(now){
+  if(mode!=='audio'||el.audio.paused)return;
+  if(cues.length)drawCues(el.audio.currentTime);else drawEstimated(now);
+  raf=requestAnimationFrame(audioTick);
+}
+el.audio.addEventListener('play',async()=>{
+  cancelAnimation();mode='audio';warn();if(!cues.length||soundCtx){
+    try{if(!ensureAnalyser())throw Error();if(soundCtx.state==='suspended')await soundCtx.resume();}
+    catch{if(mode==='audio'){info('Thiết bị vẫn có thể phát bản thu. Hãy nạp mốc JSON để điều khiển miệng.');render('',0);}
+      if(!cues.length)return;}
+  }
+  if(mode!=='audio'||el.audio.paused)return;
+  info(cues.length?'Đang phát theo mốc khẩu hình.':'Đang phát với khẩu hình ước lượng từ âm thanh.');
+  raf=requestAnimationFrame(audioTick);
+});
+el.audio.addEventListener('pause',()=>{if(mode==='audio'&&el.audio.paused){stopAll('Đã tạm dừng bản thu.',false);}});
+el.audio.addEventListener('ended',()=>{stopAll('Đã phát hết bản thu.',false);});
+el.audio.addEventListener('error',()=>{if(el.audio.getAttribute('src')){stopAll('Không phát được tệp này. Hãy chọn một tệp âm thanh khác.',false);}});
+el.audio.addEventListener('seeked',()=>{if(mode==='audio'&&cues.length)drawCues(el.audio.currentTime);});
+el.soundFile.addEventListener('change',()=>{
+  const file=el.soundFile.files?.[0];if(!file)return;
+  stopAll();const old=audioURL;audioURL=URL.createObjectURL(file);
+  el.audio.src=audioURL;el.audio.hidden=false;el.audio.load();if(old)URL.revokeObjectURL(old);
+  el.soundName.textContent=file.name;info('Đã chọn âm thanh. Bấm phát ở thanh điều khiển.');warn();
+});
+function readCues(value){
+  if(!Array.isArray(value)||value.length<1||value.length>30000)throw Error('Cần mảng gồm từ 1 đến 30.000 mốc.');
+  let last=-1;
+  return value.map((c,i)=>{
+    if(!c||typeof c.time!=='number'||!Number.isFinite(c.time)||c.time<0||c.time<=last||
+      typeof c.key!=='string'||(!shapes.has(c.key)&&!isRest(c.key))||
+      !Number.isInteger(c.level)||c.level<0||c.level>12)throw Error('Mốc thứ '+(i+1)+' chưa hợp lệ. Kiểm tra giây, khóa khẩu hình và mức mở.');
+    last=c.time;return {time:c.time,key:c.key,level:c.level};
+  });
+}
+el.cueFile.addEventListener('change',async()=>{
+  const file=el.cueFile.files?.[0];if(!file)return;
+  const attempt=++cueRead;
+  try{if(file.size>3*1024*1024)throw Error('Tệp mốc lớn hơn 3 MB.');
+    const parsed=readCues(JSON.parse((await file.text()).replace(/^\uFEFF/,'')));if(attempt!==cueRead)return;
+    stopAll();cues=parsed;el.clearCues.hidden=false;el.cueName.textContent=file.name+' · '+cues.length+' mốc';
+    warn();info('Đã nạp mốc. Bấm phát bản thu để xem khẩu hình theo thời gian.');
+  }catch(err){if(attempt===cueRead){warn(err instanceof SyntaxError?'Tệp chưa đúng cú pháp JSON.':String(err.message||err));}}
+  el.cueFile.value='';
+});
+el.clearCues.addEventListener('click',()=>{
+  ++cueRead;stopAll();cues=[];el.clearCues.hidden=true;el.cueName.textContent='Chưa dùng mốc khẩu hình';warn();info('Đã bỏ mốc. Lần phát tiếp theo sẽ dùng phổ tần của âm thanh.');
+});
+window.addEventListener('pagehide',()=>{stopAll();if(audioURL)URL.revokeObjectURL(audioURL);});
+if(rows.length){
+  el.viseme.replaceChildren(...rows.map(v=>{const opt=document.createElement('option');opt.value=v.key;opt.textContent=label(v)+' · '+v.key;return opt;}));
+  const first=family.a||rows[0].key;el.viseme.value=first;manualKey=first;el.examples.textContent=exampleText(shapes.get(first));
+  el.cueExample.textContent=JSON.stringify([{time:0,key:'rest',level:0},{time:0.18,key:first,level:7},{time:0.54,key:'rest',level:0}]);
+  el.viseme.disabled=el.mouth.disabled=el.demo.disabled=false;
+}else{bestAssetWarning='Không đọc được manifest.js hoặc danh sách khẩu hình. Hãy giữ nguyên cấu trúc thư mục của bộ ảnh.';warn();}
+imageFor(idlePath).then(img=>{idle=img;if(!img){bestAssetWarning='Không mở được idle.png. Hãy đặt tệp cùng thư mục với preview.html.';warn();}
+  else if(!lastDrawn||lastDrawn===idlePath)paint(idle);
+  if(mode==='manual'&&(!lastRequest||lastRequest===idlePath))info('Fein đang nghỉ. Chọn khẩu hình, chạy mẫu hoặc mở một bản thu.');
+});
+prepareSprites();
+})();
+</script>
+</body>
+</html>

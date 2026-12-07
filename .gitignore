@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.roleflip-data/
+.env*
+!.env.example
+*.tsbuildinfo
+__pycache__/
+.roleflip-demo-data/
+.next-roleflip-demo/
+
+*.zip
+*.pyc
+firebase-debug*.log
+

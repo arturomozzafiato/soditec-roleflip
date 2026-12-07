@@ -1,0 +1,197 @@
+WEBVTT
+
+00:00:00.500 --> 00:00:07.500
+Chào mừng tất cả các bạn đã đến với hệ thống video học liệu về latex của câu lạc bộ học hiệu số đây là hệ thống video
+
+00:00:07.500 --> 00:00:13.200
+Chia sẻ giới thiệu các phương pháp nhĩ học liệu về latex để nhằm giúp các bạn sinh viên có thể làm quen với cả latex
+
+00:00:13.200 --> 00:00:19.380
+cơ bản cũng như là biết cách tra cứu tài liệu trên internet thì trước tiên mình xin giới thiệu về hệ thống bài giảng của
+
+00:00:19.380 --> 00:00:25.800
+câu lạc bộ sẽ gồm có 13 chủ đề trên đây và chúng ta sẽ đến với bài đầu tiên đấy là bài giới thiệu về trình soạn thảo
+
+00:00:25.800 --> 00:00:31.800
+latex sẽ Gồm có 3 phần đấy chính là phần thứ nhất giới thiệu về latex phần thứ hai là trình Sáng tạo latex phần thứ ba
+
+00:00:31.800 --> 00:00:37.500
+là cấu trúc của một file latex cơ bản trước tiên chúng ta cần hiểu latex là gì
+
+00:00:37.500 --> 00:00:44.520
+thì latex là một ngôn ngữ định dạng cũng giống như word hay là PowerPoint để ở chỗ là cho ra những định dạng văn bản
+
+00:00:44.520 --> 00:00:50.520
+theo mong muốn của người sử dụng Tuy nhiên lại có sự khác biệt lớn về cách sử dụng với Word và PowerPoint thì các bạn
+
+00:00:50.520 --> 00:00:57.240
+sẽ gõ văn bản và sử dụng công cụ đồ họa để thực hiện định dạng văn bản còn với latex thì các bạn có thể hiểu đơn giản
+
+00:00:57.240 --> 00:01:02.040
+là lập trình văn bản như các bạn có thể thấy thấy có hình ảnh bên trái là code
+
+00:01:02.040 --> 00:01:09.900
+còn bên phải chính là đầu ra của văn bản vậy thì latex có những tính năng gì nổi bật mà khiến nó trở nên ưu việt và Rực
+
+00:01:09.900 --> 00:01:15.000
+Lửa trọn dùng cho các bài báo cáo khoa học hay là đồ án thứ nhất là về văn bản
+
+00:01:15.000 --> 00:01:22.080
+thống nhất về khoảng cách dòng kích cỡ màu sắc các trình bày Có nghĩa là ta có thể thay đổi hàng loạt bố cục và cách
+
+00:01:22.080 --> 00:01:28.800
+sắp xếp để tăng tính chuyên nghiệp cũng như là thống nhất của toàn bộ văn bản thứ hai là về tự động hóa các thao tác
+
+00:01:28.800 --> 00:01:36.480
+đánh số chương tiêu đề mẹ tiêu đời con và số phương trình thứ ba là về Trích Dẫn tài liệu tham khảo chuyên nghiệp và phù hợp với những
+
+00:01:36.480 --> 00:01:42.420
+người viết tiểu luận đồ án và báo cáo khoa học thứ tư là có thể dễ dàng làm việc với
+
+00:01:42.420 --> 00:01:47.760
+một dự án lớn vì dung lượng đầu ra nhỏ thứ 5 là có thể dễ dàng quản lý và điều
+
+00:01:47.760 --> 00:01:54.420
+khiển tài liệu quản lý trích dẫn và cuối cùng là các bạn có thể dễ dàng Trình bày các công thức Toán học từ đơn giản Cho
+
+00:01:54.420 --> 00:02:02.100
+đến phức tạp một cách vô cùng dễ dàng hình vẽ biểu đồ với cái độ sắc nét cực cao cũng giống như những trình soạn thảo văn
+
+00:02:02.100 --> 00:02:08.640
+bản khác thì chúng ta đều cần những trình chỉnh sửa phù hợp và chúng ta có hai cách cơ bản để soạn thảo một văn bản
+
+00:02:08.640 --> 00:02:15.660
+latex là sử dụng sử dụng trình chỉnh sửa offline và sử dụng trình chỉnh sửa Online mỗi cách thì sẽ đều có ưu và
+
+00:02:15.660 --> 00:02:22.320
+nhược điểm riêng với chương trình sửa offline thì ưu điểm là có thể sử dụng khi không có kết nối Internet và một số
+
+00:02:22.320 --> 00:02:28.200
+tính năng có một số tính năng hỗ trợ trong việc soạn thảo nhược điểm là các bạn sẽ phải cần kỹ năng quản lý thư mục
+
+00:02:28.200 --> 00:02:34.200
+quản lý file và mỗi khi cần sử dụng picnic thì sẽ cần phải tải xuống máy thì PES Ở đây các bạn có thể hiểu đơn giản
+
+00:02:34.200 --> 00:02:41.040
+là những gói lệnh Còn với trình xứ sở online thì ưu điểm là miễn phí và thao tác hoàn toàn trên web dữ liệu sẽ được
+
+00:02:41.040 --> 00:02:48.540
+lưu trữ đám mây Tuy nhiên cái nhược điểm đấy chính là các bạn cần phải có kết nối internet liên tục để có thể soạn thảo văn bản với mình thì mình đề xuất các
+
+00:02:48.540 --> 00:02:54.900
+bạn có thể sử dụng trình online cho nó dễ và ngoài ra thì trong trường hợp các bạn muốn sử dụng các trình soạn thảo văn
+
+00:02:54.900 --> 00:03:01.500
+bản offline thì ngay Dưới đây sẽ là link hướng dẫn tải thì giao diện của một trình soạn thảo
+
+00:03:01.500 --> 00:03:07.980
+văn bản latex bao gồm những gì như các bạn có thể thấy cả hai Trình chỉnh sửa offline và online đều có hai khung như
+
+00:03:07.980 --> 00:03:13.700
+này một bên là khung soạn thảo văn bản để gõ lệnh văn bản và một bên là kết quả đầu ra
+
+00:03:13.700 --> 00:03:20.640
+về đơn giản chúng ta có thể hiểu rằng một bài latex sẽ có hai phần phần đầu gọi là pemple phần thứ hai gọi là
+
+00:03:20.640 --> 00:03:27.360
+document and vilement pemple có nghĩa là phần để ta set up những thông số cơ bản của văn bản Tức là
+
+00:03:27.360 --> 00:03:34.700
+ta sẽ xác định định dạng cho văn bản khai báo các back Kid sử dụng thiết lập các tham số cơ bản cho document và phần
+
+00:03:34.700 --> 00:03:41.460
+documentsement nghĩa là phần chúng ta sẽ trực tiếp soạn thảo ra văn bản đề xuất ở khung đầu ra bên này nó sẽ bắt đầu từ
+
+00:03:41.460 --> 00:03:48.360
+phần bey in doctorman cho đến phần endoccument thì tất cả những văn bản ở phía dưới end Woman sẽ không ảnh hưởng gì đến văn
+
+00:03:48.360 --> 00:03:56.580
+bản chính và đây chúng ta sẽ đến với phần bimble Và đây là sẽ phần để setup những cái thông số cơ bản của văn bản đầu tiên các
+
+00:03:56.580 --> 00:04:03.000
+bạn sẽ phải làm quen với cả câu lệnh dockerman class đất của mình class này là thiết lập giống ngoặc vuông thứ nhất
+
+00:04:03.000 --> 00:04:10.740
+là Thiết lập thứ hai sẽ là loại tài liệu về phần thiết lập thì sẽ có một số những cái các bạn có thể thiết lập những cái
+
+00:04:10.740 --> 00:04:17.340
+thuộc tính ban đầu của văn bản chẳng hạn như là ở cỡ chữ Chung hay là khổ giấy hay là cột về phần loại tài liệu thì sẽ
+
+00:04:17.340 --> 00:04:21.480
+có sự khác nhau giữa các loại tài liệu này và nó sẽ phù hợp tùy cái mục đích sử
+
+00:04:21.480 --> 00:04:27.720
+dụng của các bạn ở như bên này thì các bạn có thể Đây là loại bảng đối với loại
+
+00:04:27.720 --> 00:04:33.660
+tài liệu thì chúng ta sẽ có phổ biến là report book hay là slideer Nhưng mà
+
+00:04:33.660 --> 00:04:40.200
+thường thì sẽ sử dụng artical và report là nhiều thôi thì ở đây ăn cái cô nói là bài báo khoa học báo cáo ngắn còn bep Nó
+
+00:04:40.200 --> 00:04:46.680
+là văn bản nhiều chương sẽ có báo cáo đầy đủ sách nhỏ hay luận văn bước thì là sách và sẽ có hội nghị trình chiếu và
+
+00:04:46.680 --> 00:04:51.300
+thứ tư về phần thiết lập thì các bạn có thể thiết lập được cỡ chữ Chung là sẽ có
+
+00:04:51.300 --> 00:04:59.040
+gồm kích thước chữ hai là set up về khổ giấy ngoài ra Hoặc là những cái thiết lập khác mà mình để trên đây các bạn có
+
+00:04:59.040 --> 00:05:06.000
+thể nhìn thấy Nhưng mà thường thì sẽ sử dụng là đây là những cái ví dụ phổ biến về câu lệnh class này và đây là câu lệnh
+
+00:05:06.000 --> 00:05:13.860
+bắt buộc khi mà các bạn sử dụng cũng như là soạn thảo một cái văn bản latex và khi mà các bạn muốn sử dụng những cái
+
+00:05:13.860 --> 00:05:21.480
+tính năng mở rộng khác trên latex thì các bạn sẽ dùng cái cú pháp sau là gạch ngang yêu back và tên gói lệnh thì ví dụ
+
+00:05:21.480 --> 00:05:27.800
+như là 3 gói lệnh phổ biến mà các bạn sắp tới sẽ sử dụng rất là nhiều trong latex
+
+00:05:31.220 --> 00:05:38.100
+thì là mỗi gói lệnh này nó sẽ có bao gồm những cái câu lệnh hàm chứa trong đấy Và Các Bạn sẽ sử dụng ở trong phần đúc của
+
+00:05:38.100 --> 00:05:44.940
+mình everyment và cụ thể sử dụng những backgit này như thế nào thì chúng mình sẽ giới thiệu trong những cái bài sau Tiếp theo thì chúng mình sẽ giới thiệu
+
+00:05:44.940 --> 00:05:52.380
+cho các bạn về trình chỉnh sửa trình soạn thảo latex Online Đấy chính là overlit thì đây là một trang web hoàn toàn miễn phí các bạn có thể đăng ký tài
+
+00:05:52.380 --> 00:05:58.440
+khoản rất là dễ dàng đây chính là cái giao diện khi mà các bạn sử dụng cái clip thì thứ nhất các bạn nhìn ở bên tay
+
+00:05:58.440 --> 00:06:04.920
+trái sẽ là những cái founder mà các bạn lập để giúp các bạn có thể quản lý đưa những cái file latex vào trong những cái
+
+00:06:04.920 --> 00:06:13.680
+folder này theo cái nội dung để các bạn có thể dễ dàng tìm kiếm khi mà cần và đây sẽ là một file la cơ bản sẽ gồm có thành phần đấy chính là thứ nhất là các
+
+00:06:13.680 --> 00:06:19.200
+bạn phải biết là câu lệnh Dock của mình class thì nó sẽ gồm những cái phần thiết lập và những cái phần loại văn bản như
+
+00:06:19.200 --> 00:06:24.840
+mình tùy chọn ở đây là sẽ là 12V à 4 bây giờ và đoạn văn bản là những tất cả
+
+00:06:24.840 --> 00:06:31.560
+những cái phần ý ở dưới đất và trên đất của mình được gọi là có nghĩa là nó sẽ là nơi để thiết lập các lệnh cơ bản và
+
+00:06:31.560 --> 00:06:37.320
+những cái setup những cái thông số để cho đoạn văn bản bên này và nếu các bạn đã thấy thì ở ngay phần dưới bên in nước
+
+00:06:37.320 --> 00:06:42.860
+của mình và ở phía trên endoc của mình thì các bạn gõ bất kỳ một chữ gì ở đây
+
+00:06:46.880 --> 00:06:53.640
+khi còn bay ra thì lập tức ở bên hệ văn bản này nó sẽ hiển thị ra và có một cái khá là cơ bản để xem là các bạn dùng hai
+
+00:06:53.640 --> 00:07:03.140
+gạch này để xuống dòng nhé trong latex Còn khi mà các bạn gõ những cái lệnh cũng như là gõ những cái đoạn văn bản ở ngoài ở dưới cái phần này
+
+00:07:05.120 --> 00:07:11.480
+nó sẽ không ảnh hưởng gì đến các văn bản đầu ra này hết có nghĩa là nó latex
+
+00:07:11.720 --> 00:07:21.440
+của mình và ở trên endoc của mình vậy là buổi giới thiệu hôm nay đã kết thúc cảm ơn các bạn đã lắng nghe
+

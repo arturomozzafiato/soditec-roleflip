@@ -1,0 +1,45 @@
+# Firebase App Hosting (Blaze) configuration for SoDiTEC · RoleFlip + Cloudflare R2
+runConfig:
+  cpu: 2
+  memoryMiB: 2048
+  concurrency: 80
+  minInstances: 0
+  maxInstances: 1
+
+env:
+  - variable: PUBLIC_ORIGIN
+    value: https://roleflip.trinhnhatminh.id.vn
+  - variable: ROLEFLIP_DATA_DIR
+    value: /tmp/roleflip-data
+  - variable: ROLEFLIP_AUDIENCE
+    value: adults
+  - variable: ROLEFLIP_SECURE_COOKIES
+    value: "1"
+  - variable: GEMINI_MODEL
+    value: gemini-3.5-flash-lite
+  - variable: GEMINI_AUTHOR_MODEL
+    value: gemini-3.5-flash
+  - variable: GEMINI_SYLLABUS_MODEL
+    value: gemini-3.5-flash
+  - variable: VBEE_REALTIME_VOICE_CODE
+    value: hn_female_ngochuyen_full_48k-fhg
+  - variable: CUSTOM_TTS_URL
+    value: https://roleflip-voice-2xdvhaiuxq-as.a.run.app
+  - variable: CUSTOM_TTS_BILINGUAL
+    value: "1"
+  - variable: CUSTOM_TTS_VERSION
+    value: v3-unified-265ep
+  - variable: MICROSOFT_TENANT_ID
+    value: organizations
+  - variable: R2_ACCOUNT_ID
+    value: "413333acbc0d9e86acdc0648876a64b9"
+  - variable: R2_BUCKET_NAME
+    value: roleflip-media
+  - variable: R2_PUBLIC_BASE_URL
+    value: https://media.trinhnhatminh.id.vn
+  - variable: R2_ACCESS_KEY_ID
+    secret: R2_ACCESS_KEY_ID
+  - variable: R2_SECRET_ACCESS_KEY
+    secret: R2_SECRET_ACCESS_KEY
+  - variable: ROLEFLIP_COOKIE_SECRET
+    secret: ROLEFLIP_COOKIE_SECRET

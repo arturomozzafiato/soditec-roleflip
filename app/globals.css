@@ -1,0 +1,967 @@
+/* SoDiTEC Brand Identity & Modern Minimalist Design System */
+:root {
+  --sd-navy: #0b3b66;
+  --sd-navy-deep: #072847;
+  --sd-blue: #1267d6;
+  --sd-blue-hover: #0d54b0;
+  --sd-sky: #38a3f1;
+  --sd-gold: #f2b705;
+  --sd-gold-soft: #fef7e0;
+  --apple-bg: #f4f7fb;
+  --apple-surface: #ffffff;
+  --apple-surface-alt: #edf2f8;
+  --apple-ink: #0c2340;
+  --apple-muted: #52637a;
+  --apple-subtle: #6e7f96;
+  --apple-line: rgba(11, 59, 102, 0.09);
+  --apple-blue: #1267d6;
+  --apple-blue-hover: #0d54b0;
+  --apple-green: #16a34a;
+  --apple-red: #e11d48;
+  --apple-amber: #eab308;
+  --apple-font: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--apple-bg);
+  color: var(--apple-ink);
+  font-family: var(--apple-font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+}
+
+h1, h2, h3, h4, p {
+  margin: 0;
+}
+
+button, input, textarea, select {
+  font: inherit;
+}
+
+button, a, input, select, textarea {
+  touch-action: manipulation;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--apple-blue);
+  outline-offset: 2px;
+}
+
+svg {
+  flex-shrink: 0;
+}
+
+.sd-body {
+  background: var(--apple-bg);
+  color: var(--apple-ink);
+  font-family: var(--apple-font);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+.sd-main-wrap {
+  flex: 1;
+}
+
+/* Sticky Frosted-Glass Navigation */
+.sd-header {
+  position: sticky;
+  top: 0;
+  z-index: 95;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--apple-line);
+}
+
+.sd-navwrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  height: 52px;
+  padding: 0 clamp(16px, 4vw, 32px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sd-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  color: var(--sd-navy);
+}
+
+.sd-brand-lockup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sd-brand-name {
+  font-weight: 700;
+  color: var(--sd-navy);
+}
+
+.sd-brand-sub {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(18, 103, 214, 0.1);
+  color: var(--sd-blue);
+}
+
+.sd-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--apple-blue);
+}
+
+.sd-role-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 59, 102, 0.06);
+}
+
+.sd-role-nav a {
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 0.83rem;
+  font-weight: 500;
+  color: var(--apple-muted);
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.sd-role-nav a:hover {
+  color: var(--sd-navy);
+}
+
+.sd-role-nav a.active {
+  background: var(--apple-surface);
+  color: var(--sd-navy);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(11, 59, 102, 0.09);
+}
+
+/* Home Library */
+.sd-container {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: clamp(32px, 6vw, 64px) clamp(16px, 4vw, 32px) 80px;
+}
+
+.sd-apple-hero {
+  max-width: 640px;
+  margin-bottom: clamp(28px, 5vw, 44px);
+}
+
+.sd-apple-hero h1 {
+  font-size: clamp(2.1rem, 4.4vw, 3.1rem);
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.08;
+  color: var(--apple-ink);
+}
+
+.sd-apple-hero p {
+  margin-top: 12px;
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: var(--apple-muted);
+}
+
+.sd-lesson-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 18px;
+}
+
+.sd-lesson-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--apple-surface);
+  border: 1px solid var(--apple-line);
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.035);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.sd-lesson-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.06);
+}
+
+.sd-lesson-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--apple-muted);
+  margin-bottom: 10px;
+}
+
+.sd-lesson-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sd-lesson-card h3 {
+  font-size: 1.22rem;
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  line-height: 1.28;
+  color: var(--apple-ink);
+}
+
+.sd-lesson-card p {
+  margin-top: 8px;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--apple-muted);
+}
+
+.sd-lesson-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.sd-apple-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 980px;
+  background: var(--apple-blue);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 500;
+  border: 0;
+  transition: background-color 0.15s ease;
+}
+
+.sd-apple-btn:hover {
+  background: var(--apple-blue-hover);
+}
+
+/* Minimal Footer */
+.sd-footer {
+  border-top: 1px solid var(--apple-line);
+  background: var(--apple-bg);
+  color: var(--apple-subtle);
+  font-size: 0.78rem;
+}
+
+.sd-footer-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 18px clamp(16px, 4vw, 32px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sd-footer nav {
+  display: flex;
+  gap: 18px;
+}
+
+.sd-footer nav a:hover {
+  color: var(--apple-ink);
+}
+
+/* Shared Teacher/Report Utility Classes */
+.shell {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px clamp(16px, 4vw, 32px) 72px;
+}
+
+.page-intro, .section-title, .split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.page-intro {
+  margin-bottom: 22px;
+}
+
+.page-intro > *, .section-title > *, .split > * {
+  min-width: 0;
+}
+
+.page-intro p, .muted, .fine {
+  color: var(--apple-muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.btn {
+  min-height: 38px;
+  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 980px;
+  font-weight: 500;
+  font-size: 0.88rem;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: var(--apple-surface);
+  color: var(--apple-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--apple-surface-alt);
+}
+
+.btn.primary {
+  background: var(--apple-blue);
+  border-color: var(--apple-blue);
+  color: #ffffff;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--apple-blue-hover);
+  border-color: var(--apple-blue-hover);
+}
+
+.btn.small {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 0.82rem;
+}
+
+.btn.danger {
+  color: var(--apple-red);
+}
+
+.panel {
+  min-width: 0;
+  border: 1px solid var(--apple-line);
+  border-radius: 20px;
+  background: var(--apple-surface);
+  padding: 22px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+.fields {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.field {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--apple-ink);
+  font-size: 0.88rem;
+}
+
+.field input, .field select, .field textarea, .text-input, select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field input:not([type='checkbox']):not([type='radio']),
+.field select,
+.field textarea,
+.text-input {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: var(--apple-ink);
+  background: var(--apple-surface);
+  font-weight: 400;
+}
+
+.field small, .hint {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--apple-muted);
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.error, .notice {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.error {
+  background: rgba(255, 59, 48, 0.09);
+  color: #b42318;
+}
+
+.notice {
+  background: rgba(0, 113, 227, 0.07);
+  color: #004999;
+}
+
+.tabs {
+  display: inline-flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--apple-surface-alt);
+}
+
+.tab {
+  border: 0;
+  color: var(--apple-muted);
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.tab[aria-pressed='true'] {
+  background: var(--apple-surface);
+  color: var(--apple-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--apple-blue);
+  font-size: 0.88rem;
+  font-weight: 500;
+  margin-bottom: 14px;
+}
+
+.badge, .time-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  font-size: 0.76rem;
+}
+
+.badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--apple-surface-alt);
+  color: var(--apple-muted);
+}
+
+.badge.green {
+  background: rgba(52, 199, 89, 0.14);
+  color: #15803d;
+}
+
+.badge.amber {
+  background: rgba(255, 159, 10, 0.14);
+  color: #a16207;
+}
+
+.time-chip {
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--apple-line);
+  padding: 3px 9px;
+  border-radius: 8px;
+  color: var(--apple-muted);
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 295px;
+  gap: 20px;
+  align-items: start;
+}
+
+.section-block + .section-block {
+  margin-top: 20px;
+}
+
+.padded {
+  margin-top: 14px;
+}
+
+.full {
+  width: 100%;
+}
+
+.mini {
+  max-width: 140px;
+}
+
+.status-region:empty {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .two-col, .field-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .split, .page-intro, .section-title {
+    flex-wrap: wrap;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .btn {
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+  }
+}
+
+/* ============================================================================
+   Sâu Fein Mascot & Apple Liquid Glass Right-Side Companion Window
+   ============================================================================ */
+@keyframes feinWormBob {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-3.5px) rotate(1.5deg); }
+}
+
+@keyframes feinSegWave {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes feinBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.12); }
+}
+
+@keyframes feinTalkPulse {
+  0%, 100% { transform: scaleY(0.55) scaleX(0.95); }
+  50% { transform: scaleY(1.18) scaleX(1.06); }
+}
+
+@keyframes feinLiquidSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(28px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes feinAuraPulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.18); opacity: 0.18; }
+}
+
+.sd-caterpillar {
+  overflow: visible;
+  filter: drop-shadow(0 4px 10px rgba(5, 150, 105, 0.24));
+}
+.sd-caterpillar .fc-eyes {
+  transform-origin: 59px 43px;
+  animation: feinBlink 4.4s infinite ease-in-out;
+}
+.sd-caterpillar-idle .fc-seg-1 { animation: feinWormBob 3.2s infinite ease-in-out; }
+.sd-caterpillar-idle .fc-seg-2 { animation: feinSegWave 3.2s infinite ease-in-out 0.18s; }
+.sd-caterpillar-idle .fc-seg-3 { animation: feinSegWave 3.2s infinite ease-in-out 0.36s; }
+.sd-caterpillar-idle .fc-seg-4 { animation: feinSegWave 3.2s infinite ease-in-out 0.54s; }
+
+.sd-caterpillar-speaking .fc-seg-1 { animation: feinWormBob 0.65s infinite ease-in-out; }
+.sd-caterpillar-speaking .fc-seg-2 { animation: feinSegWave 0.65s infinite ease-in-out 0.1s; }
+.sd-caterpillar-speaking .fc-seg-3 { animation: feinSegWave 0.65s infinite ease-in-out 0.2s; }
+.sd-caterpillar-speaking .fc-mouth-talk {
+  transform-origin: 59.5px 52px;
+  animation: feinTalkPulse 0.26s infinite ease-in-out;
+}
+
+.sd-caterpillar-listening .fc-antenna-tip {
+  filter: drop-shadow(0 0 6px #34d399);
+}
+
+.sd-official-fein {
+  filter: drop-shadow(0 6px 14px rgba(11, 59, 102, 0.25));
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sd-official-fein-idle {
+  animation: feinWormBob 3.2s infinite ease-in-out;
+}
+.sd-official-fein-speaking {
+  animation: feinWormBob 0.55s infinite ease-in-out;
+}
+.sd-official-fein-listening {
+  filter: drop-shadow(0 0 12px rgba(2, 132, 199, 0.55));
+}
+
+/* Enlarged Floating Liquid Glass Caterpillar Launcher Button */
+.sd-fein-worm-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 92;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border-radius: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.76) 0%,
+    rgba(239, 246, 255, 0.58) 55%,
+    rgba(219, 234, 254, 0.68) 100%
+  );
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  box-shadow:
+    0 20px 48px rgba(11, 59, 102, 0.24),
+    0 4px 14px rgba(15, 23, 42, 0.08),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 2px rgba(2, 132, 199, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease;
+}
+
+.sd-fein-worm-fab:hover {
+  transform: translateY(-4px) scale(1.07);
+  box-shadow:
+    0 24px 50px rgba(11, 59, 102, 0.34),
+    inset 0 2px 2px rgba(255, 255, 255, 1);
+}
+
+.sd-fein-worm-fab-tip {
+  position: absolute;
+  right: 108px;
+  white-space: nowrap;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0b3b66;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(11, 59, 102, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  opacity: 0;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.sd-fein-worm-fab:hover .sd-fein-worm-fab-tip {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Apple Liquid Glass Right-Side Chat Dock (Frosted Liquid Glass strictly on panel & bubbles; webpage stays 100% sharp!) */
+.sd-fein-liquid-panel {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: min(410px, calc(100vw - 32px));
+  z-index: 96;
+  border-radius: 30px;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(240, 248, 255, 0.48) 50%,
+    rgba(224, 242, 254, 0.54) 100%
+  );
+  backdrop-filter: blur(42px) saturate(210%) brightness(1.04);
+  -webkit-backdrop-filter: blur(42px) saturate(210%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    -14px 22px 58px rgba(11, 35, 64, 0.16),
+    0 4px 18px rgba(11, 59, 102, 0.08),
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.96),
+    inset 1.5px 0 1px rgba(255, 255, 255, 0.78),
+    inset 0 -1.5px 2px rgba(2, 132, 199, 0.16);
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  overflow: hidden;
+  animation: feinLiquidSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes feinLiveBreathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.015, 0.99);
+  }
+}
+
+@keyframes feinListeningLean {
+  0%, 100% {
+    transform: translateY(-2px) scale(1.03) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.045) rotate(1.5deg);
+  }
+}
+
+@keyframes feinThinkingTilt {
+  0%, 100% {
+    transform: translateY(-2px) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(3deg);
+  }
+}
+
+.sd-official-fein-idle {
+  animation: feinLiveBreathe 3.2s ease-in-out infinite;
+}
+
+.sd-official-fein-listening {
+  animation: feinListeningLean 1.6s ease-in-out infinite;
+}
+
+.sd-official-fein-thinking {
+  animation: feinThinkingTilt 1.3s ease-in-out infinite;
+}
+
+.sd-fein-chat-stage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 14px 10px;
+  background: radial-gradient(
+    ellipse at 50% 62%,
+    rgba(219, 234, 254, 0.72) 0%,
+    rgba(255, 255, 255, 0.42) 68%,
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.78);
+}
+
+.sd-fein-chat-stage-actor {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 12px 22px rgba(11, 59, 102, 0.2));
+  transition: transform 180ms ease;
+}
+
+.sd-fein-chat-stage-actor:hover {
+  transform: scale(1.04);
+}
+
+.sd-fein-chat-stage-halo {
+  position: absolute;
+  width: 138px;
+  height: 138px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.34) 0%, rgba(2, 132, 199, 0) 72%);
+  animation: feinAuraPulse 1.15s infinite ease-in-out;
+  pointer-events: none;
+}
+
+.sd-fein-chat-stage-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(11, 59, 102, 0.14);
+  color: #334155;
+  box-shadow: 0 2px 8px rgba(11, 59, 102, 0.06);
+}
+
+.sd-fein-chat-stage-pill.is-listening {
+  background: rgba(255, 241, 242, 0.92);
+  border-color: rgba(225, 29, 72, 0.32);
+  color: #be123c;
+}
+
+.sd-fein-chat-stage-pill.is-speaking {
+  background: rgba(239, 246, 255, 0.94);
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #0b3b66;
+}
+
+.sd-fein-liquid-header {
+  position: relative;
+  padding: 15px 18px 13px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.20) 100%
+  );
+  border-bottom: 1px solid rgba(255, 255, 255, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sd-fein-avatar-orb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 22px;
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.95), rgba(219, 234, 254, 0.62));
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 20px rgba(11, 59, 102, 0.16), inset 0 1.5px 1px #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sd-fein-avatar-aura {
+  position: absolute;
+  inset: -5px;
+  border-radius: 24px;
+  border: 2px solid rgba(2, 132, 199, 0.6);
+  animation: feinAuraPulse 1.1s infinite ease-in-out;
+  pointer-events: none;
+}
+
+.sd-fein-glass-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(12px);
+  color: #0f172a;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.sd-fein-glass-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.88);
+  transform: scale(1.06);
+}
+
+.sd-fein-bubble-bot {
+  justify-self: start;
+  max-width: 90%;
+  padding: 11px 15px;
+  border-radius: 20px 20px 20px 6px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 250, 252, 0.56) 100%);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 20px rgba(11, 35, 64, 0.06), inset 0 1.5px 0 #ffffff;
+  color: #0f172a;
+  font-size: 0.88rem;
+  line-height: 1.54;
+  display: grid;
+  gap: 8px;
+}
+
+.sd-fein-bubble-user {
+  justify-self: end;
+  max-width: 88%;
+  padding: 11px 15px;
+  border-radius: 20px 20px 6px 20px;
+  background: linear-gradient(135deg, rgba(0, 51, 102, 0.84) 0%, rgba(2, 132, 199, 0.80) 100%);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  box-shadow: 0 8px 22px rgba(11, 59, 102, 0.18), inset 0 1.5px 0 rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+  font-size: 0.88rem;
+  line-height: 1.52;
+}
+
+.sd-fein-liquid-composer {
+  padding: 12px 14px 14px;
+  background: linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.65);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+

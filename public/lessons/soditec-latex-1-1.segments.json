@@ -1,0 +1,327 @@
+[
+  {
+    "start": 0.5,
+    "end": 7.5,
+    "text": "Chào mừng tất cả các bạn đã đến với hệ thống video học liệu về latex của câu lạc bộ học hiệu số đây là hệ thống video"
+  },
+  {
+    "start": 7.5,
+    "end": 13.2,
+    "text": "Chia sẻ giới thiệu các phương pháp nhĩ học liệu về latex để nhằm giúp các bạn sinh viên có thể làm quen với cả latex"
+  },
+  {
+    "start": 13.2,
+    "end": 19.38,
+    "text": "cơ bản cũng như là biết cách tra cứu tài liệu trên internet thì trước tiên mình xin giới thiệu về hệ thống bài giảng của"
+  },
+  {
+    "start": 19.38,
+    "end": 25.8,
+    "text": "câu lạc bộ sẽ gồm có 13 chủ đề trên đây và chúng ta sẽ đến với bài đầu tiên đấy là bài giới thiệu về trình soạn thảo"
+  },
+  {
+    "start": 25.8,
+    "end": 31.8,
+    "text": "latex sẽ Gồm có 3 phần đấy chính là phần thứ nhất giới thiệu về latex phần thứ hai là trình Sáng tạo latex phần thứ ba"
+  },
+  {
+    "start": 31.8,
+    "end": 37.5,
+    "text": "là cấu trúc của một file latex cơ bản trước tiên chúng ta cần hiểu latex là gì"
+  },
+  {
+    "start": 37.5,
+    "end": 44.52,
+    "text": "thì latex là một ngôn ngữ định dạng cũng giống như word hay là PowerPoint để ở chỗ là cho ra những định dạng văn bản"
+  },
+  {
+    "start": 44.52,
+    "end": 50.52,
+    "text": "theo mong muốn của người sử dụng Tuy nhiên lại có sự khác biệt lớn về cách sử dụng với Word và PowerPoint thì các bạn"
+  },
+  {
+    "start": 50.52,
+    "end": 57.24,
+    "text": "sẽ gõ văn bản và sử dụng công cụ đồ họa để thực hiện định dạng văn bản còn với latex thì các bạn có thể hiểu đơn giản"
+  },
+  {
+    "start": 57.24,
+    "end": 62.04,
+    "text": "là lập trình văn bản như các bạn có thể thấy thấy có hình ảnh bên trái là code"
+  },
+  {
+    "start": 62.04,
+    "end": 69.9,
+    "text": "còn bên phải chính là đầu ra của văn bản vậy thì latex có những tính năng gì nổi bật mà khiến nó trở nên ưu việt và Rực"
+  },
+  {
+    "start": 69.9,
+    "end": 75,
+    "text": "Lửa trọn dùng cho các bài báo cáo khoa học hay là đồ án thứ nhất là về văn bản"
+  },
+  {
+    "start": 75,
+    "end": 82.08,
+    "text": "thống nhất về khoảng cách dòng kích cỡ màu sắc các trình bày Có nghĩa là ta có thể thay đổi hàng loạt bố cục và cách"
+  },
+  {
+    "start": 82.08,
+    "end": 88.8,
+    "text": "sắp xếp để tăng tính chuyên nghiệp cũng như là thống nhất của toàn bộ văn bản thứ hai là về tự động hóa các thao tác"
+  },
+  {
+    "start": 88.8,
+    "end": 96.48,
+    "text": "đánh số chương tiêu đề mẹ tiêu đời con và số phương trình thứ ba là về Trích Dẫn tài liệu tham khảo chuyên nghiệp và phù hợp với những"
+  },
+  {
+    "start": 96.48,
+    "end": 102.42,
+    "text": "người viết tiểu luận đồ án và báo cáo khoa học thứ tư là có thể dễ dàng làm việc với"
+  },
+  {
+    "start": 102.42,
+    "end": 107.76,
+    "text": "một dự án lớn vì dung lượng đầu ra nhỏ thứ 5 là có thể dễ dàng quản lý và điều"
+  },
+  {
+    "start": 107.76,
+    "end": 114.42,
+    "text": "khiển tài liệu quản lý trích dẫn và cuối cùng là các bạn có thể dễ dàng Trình bày các công thức Toán học từ đơn giản Cho"
+  },
+  {
+    "start": 114.42,
+    "end": 122.1,
+    "text": "đến phức tạp một cách vô cùng dễ dàng hình vẽ biểu đồ với cái độ sắc nét cực cao cũng giống như những trình soạn thảo văn"
+  },
+  {
+    "start": 122.1,
+    "end": 128.64,
+    "text": "bản khác thì chúng ta đều cần những trình chỉnh sửa phù hợp và chúng ta có hai cách cơ bản để soạn thảo một văn bản"
+  },
+  {
+    "start": 128.64,
+    "end": 135.66,
+    "text": "latex là sử dụng sử dụng trình chỉnh sửa offline và sử dụng trình chỉnh sửa Online mỗi cách thì sẽ đều có ưu và"
+  },
+  {
+    "start": 135.66,
+    "end": 142.32,
+    "text": "nhược điểm riêng với chương trình sửa offline thì ưu điểm là có thể sử dụng khi không có kết nối Internet và một số"
+  },
+  {
+    "start": 142.32,
+    "end": 148.2,
+    "text": "tính năng có một số tính năng hỗ trợ trong việc soạn thảo nhược điểm là các bạn sẽ phải cần kỹ năng quản lý thư mục"
+  },
+  {
+    "start": 148.2,
+    "end": 154.2,
+    "text": "quản lý file và mỗi khi cần sử dụng picnic thì sẽ cần phải tải xuống máy thì PES Ở đây các bạn có thể hiểu đơn giản"
+  },
+  {
+    "start": 154.2,
+    "end": 161.04,
+    "text": "là những gói lệnh Còn với trình xứ sở online thì ưu điểm là miễn phí và thao tác hoàn toàn trên web dữ liệu sẽ được"
+  },
+  {
+    "start": 161.04,
+    "end": 168.54,
+    "text": "lưu trữ đám mây Tuy nhiên cái nhược điểm đấy chính là các bạn cần phải có kết nối internet liên tục để có thể soạn thảo văn bản với mình thì mình đề xuất các"
+  },
+  {
+    "start": 168.54,
+    "end": 174.9,
+    "text": "bạn có thể sử dụng trình online cho nó dễ và ngoài ra thì trong trường hợp các bạn muốn sử dụng các trình soạn thảo văn"
+  },
+  {
+    "start": 174.9,
+    "end": 181.5,
+    "text": "bản offline thì ngay Dưới đây sẽ là link hướng dẫn tải thì giao diện của một trình soạn thảo"
+  },
+  {
+    "start": 181.5,
+    "end": 187.98,
+    "text": "văn bản latex bao gồm những gì như các bạn có thể thấy cả hai Trình chỉnh sửa offline và online đều có hai khung như"
+  },
+  {
+    "start": 187.98,
+    "end": 193.7,
+    "text": "này một bên là khung soạn thảo văn bản để gõ lệnh văn bản và một bên là kết quả đầu ra"
+  },
+  {
+    "start": 193.7,
+    "end": 200.64,
+    "text": "về đơn giản chúng ta có thể hiểu rằng một bài latex sẽ có hai phần phần đầu gọi là pemple phần thứ hai gọi là"
+  },
+  {
+    "start": 200.64,
+    "end": 207.36,
+    "text": "document and vilement pemple có nghĩa là phần để ta set up những thông số cơ bản của văn bản Tức là"
+  },
+  {
+    "start": 207.36,
+    "end": 214.7,
+    "text": "ta sẽ xác định định dạng cho văn bản khai báo các back Kid sử dụng thiết lập các tham số cơ bản cho document và phần"
+  },
+  {
+    "start": 214.7,
+    "end": 221.46,
+    "text": "documentsement nghĩa là phần chúng ta sẽ trực tiếp soạn thảo ra văn bản đề xuất ở khung đầu ra bên này nó sẽ bắt đầu từ"
+  },
+  {
+    "start": 221.46,
+    "end": 228.36,
+    "text": "phần bey in doctorman cho đến phần endoccument thì tất cả những văn bản ở phía dưới end Woman sẽ không ảnh hưởng gì đến văn"
+  },
+  {
+    "start": 228.36,
+    "end": 236.58,
+    "text": "bản chính và đây chúng ta sẽ đến với phần bimble Và đây là sẽ phần để setup những cái thông số cơ bản của văn bản đầu tiên các"
+  },
+  {
+    "start": 236.58,
+    "end": 243,
+    "text": "bạn sẽ phải làm quen với cả câu lệnh dockerman class đất của mình class này là thiết lập giống ngoặc vuông thứ nhất"
+  },
+  {
+    "start": 243,
+    "end": 250.74,
+    "text": "là Thiết lập thứ hai sẽ là loại tài liệu về phần thiết lập thì sẽ có một số những cái các bạn có thể thiết lập những cái"
+  },
+  {
+    "start": 250.74,
+    "end": 257.34,
+    "text": "thuộc tính ban đầu của văn bản chẳng hạn như là ở cỡ chữ Chung hay là khổ giấy hay là cột về phần loại tài liệu thì sẽ"
+  },
+  {
+    "start": 257.34,
+    "end": 261.48,
+    "text": "có sự khác nhau giữa các loại tài liệu này và nó sẽ phù hợp tùy cái mục đích sử"
+  },
+  {
+    "start": 261.48,
+    "end": 267.72,
+    "text": "dụng của các bạn ở như bên này thì các bạn có thể Đây là loại bảng đối với loại"
+  },
+  {
+    "start": 267.72,
+    "end": 273.66,
+    "text": "tài liệu thì chúng ta sẽ có phổ biến là report book hay là slideer Nhưng mà"
+  },
+  {
+    "start": 273.66,
+    "end": 280.2,
+    "text": "thường thì sẽ sử dụng artical và report là nhiều thôi thì ở đây ăn cái cô nói là bài báo khoa học báo cáo ngắn còn bep Nó"
+  },
+  {
+    "start": 280.2,
+    "end": 286.68,
+    "text": "là văn bản nhiều chương sẽ có báo cáo đầy đủ sách nhỏ hay luận văn bước thì là sách và sẽ có hội nghị trình chiếu và"
+  },
+  {
+    "start": 286.68,
+    "end": 291.3,
+    "text": "thứ tư về phần thiết lập thì các bạn có thể thiết lập được cỡ chữ Chung là sẽ có"
+  },
+  {
+    "start": 291.3,
+    "end": 299.04,
+    "text": "gồm kích thước chữ hai là set up về khổ giấy ngoài ra Hoặc là những cái thiết lập khác mà mình để trên đây các bạn có"
+  },
+  {
+    "start": 299.04,
+    "end": 306,
+    "text": "thể nhìn thấy Nhưng mà thường thì sẽ sử dụng là đây là những cái ví dụ phổ biến về câu lệnh class này và đây là câu lệnh"
+  },
+  {
+    "start": 306,
+    "end": 313.86,
+    "text": "bắt buộc khi mà các bạn sử dụng cũng như là soạn thảo một cái văn bản latex và khi mà các bạn muốn sử dụng những cái"
+  },
+  {
+    "start": 313.86,
+    "end": 321.48,
+    "text": "tính năng mở rộng khác trên latex thì các bạn sẽ dùng cái cú pháp sau là gạch ngang yêu back và tên gói lệnh thì ví dụ"
+  },
+  {
+    "start": 321.48,
+    "end": 327.8,
+    "text": "như là 3 gói lệnh phổ biến mà các bạn sắp tới sẽ sử dụng rất là nhiều trong latex"
+  },
+  {
+    "start": 331.22,
+    "end": 338.1,
+    "text": "thì là mỗi gói lệnh này nó sẽ có bao gồm những cái câu lệnh hàm chứa trong đấy Và Các Bạn sẽ sử dụng ở trong phần đúc của"
+  },
+  {
+    "start": 338.1,
+    "end": 344.94,
+    "text": "mình everyment và cụ thể sử dụng những backgit này như thế nào thì chúng mình sẽ giới thiệu trong những cái bài sau Tiếp theo thì chúng mình sẽ giới thiệu"
+  },
+  {
+    "start": 344.94,
+    "end": 352.38,
+    "text": "cho các bạn về trình chỉnh sửa trình soạn thảo latex Online Đấy chính là overlit thì đây là một trang web hoàn toàn miễn phí các bạn có thể đăng ký tài"
+  },
+  {
+    "start": 352.38,
+    "end": 358.44,
+    "text": "khoản rất là dễ dàng đây chính là cái giao diện khi mà các bạn sử dụng cái clip thì thứ nhất các bạn nhìn ở bên tay"
+  },
+  {
+    "start": 358.44,
+    "end": 364.92,
+    "text": "trái sẽ là những cái founder mà các bạn lập để giúp các bạn có thể quản lý đưa những cái file latex vào trong những cái"
+  },
+  {
+    "start": 364.92,
+    "end": 373.68,
+    "text": "folder này theo cái nội dung để các bạn có thể dễ dàng tìm kiếm khi mà cần và đây sẽ là một file la cơ bản sẽ gồm có thành phần đấy chính là thứ nhất là các"
+  },
+  {
+    "start": 373.68,
+    "end": 379.2,
+    "text": "bạn phải biết là câu lệnh Dock của mình class thì nó sẽ gồm những cái phần thiết lập và những cái phần loại văn bản như"
+  },
+  {
+    "start": 379.2,
+    "end": 384.84,
+    "text": "mình tùy chọn ở đây là sẽ là 12V à 4 bây giờ và đoạn văn bản là những tất cả"
+  },
+  {
+    "start": 384.84,
+    "end": 391.56,
+    "text": "những cái phần ý ở dưới đất và trên đất của mình được gọi là có nghĩa là nó sẽ là nơi để thiết lập các lệnh cơ bản và"
+  },
+  {
+    "start": 391.56,
+    "end": 397.32,
+    "text": "những cái setup những cái thông số để cho đoạn văn bản bên này và nếu các bạn đã thấy thì ở ngay phần dưới bên in nước"
+  },
+  {
+    "start": 397.32,
+    "end": 402.86,
+    "text": "của mình và ở phía trên endoc của mình thì các bạn gõ bất kỳ một chữ gì ở đây"
+  },
+  {
+    "start": 406.88,
+    "end": 413.64,
+    "text": "khi còn bay ra thì lập tức ở bên hệ văn bản này nó sẽ hiển thị ra và có một cái khá là cơ bản để xem là các bạn dùng hai"
+  },
+  {
+    "start": 413.64,
+    "end": 423.14,
+    "text": "gạch này để xuống dòng nhé trong latex Còn khi mà các bạn gõ những cái lệnh cũng như là gõ những cái đoạn văn bản ở ngoài ở dưới cái phần này"
+  },
+  {
+    "start": 425.12,
+    "end": 431.48,
+    "text": "nó sẽ không ảnh hưởng gì đến các văn bản đầu ra này hết có nghĩa là nó latex"
+  },
+  {
+    "start": 431.72,
+    "end": 441.44,
+    "text": "của mình và ở trên endoc của mình vậy là buổi giới thiệu hôm nay đã kết thúc cảm ơn các bạn đã lắng nghe"
+  }
+]

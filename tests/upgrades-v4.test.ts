@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { normalizeBilingualCustomSpeech, normalizeTechnicalSpeech } from '../lib/vbee-pronunciation';
+import {
+  compileAxesOps,
+  compileBarOps,
+  compileContainerOps,
+  compileCurveOps,
+  compileGraphEdgeOps,
+  compileGraphVertexOps,
+  compileObjectItemOps,
+  compilePointOps,
+  createInitialVisualSceneState,
+  type OpHelper,
+} from '../lib/whiteboard-drawings';
+import {
+  getCourseJob,
+  regenerateLessonVideoFromTranscript,
+  sanitizeBoards,
+  startSyllabusCourseJob,
+  waitForCourseJob,
+} from '../lib/course-generator';
+import { getLMSCourse, listPublishedLMSCourses } from '../lib/lms-store';
+import { AppError, getLesson, saveTeacherEditedLesson } from '../lib/store';
+import { loginWithHustSso } from '../lib/users';
+
+function makeHelper(): OpHelper {
+  let seq = 0;
+  return {
+    nextId: () => `op-${++seq}`,
+    stepStart: 0,
+    measure: (txt, size) => txt.length * size * 0.52,
+    jitter: (pts) => pts,
+  };
+}
+
+function buildTestSyllabusPdf(lines: string[]): File {
+  const escaped = lines
+    .map((line, idx) => `BT /F1 11 Tf 24 ${740 - idx * 22} Td (${line.replace(/[()\\]/g, '')}) Tj ET`)
+    .join('\n');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${escaped.length} >>\nstream\n${escaped}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const [index, obj] of objects.entries()) {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${obj}\nendobj\n`;
+  }
+  const xref = pdf.length;
+  pdf +=
+    'xref\n0 6\n0000000000 65535 f \n' +
+    offsets
+      .slice(1)
+      .map((n) => String(n).padStart(10, '0') + ' 00000 n \n')
+      .join('');
+  return new File(
+    [pdf + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`],
+    'discrete-math-sets.pdf',
+    { type: 'application/pdf' },
+  );
+}
+
+function runSyncUpgradesAssertions() {
+  // 1. SoDiTEC × RoleFlip brand pronunciation expands naturally without reading ×/x as nhân or ích
+  const cases = [
+    'Chào mừng bạn đến với SoDiTEC × RoleFlip!',
+    'Nền tảng học sâu SoDiTEC x RoleFlip của Bách khoa',
+    'Hệ sinh thái SolidTech × RoleFlip hỗ trợ sinh viên',
+  ];
+  for (const input of cases) {
+    const bilingual = normalizeBilingualCustomSpeech(input).toLowerCase();
+    assert.ok(
+      bilingual.includes('sô đi tếch kết hợp cùng role flip'),
+      `Expected "sô đi tếch kết hợp cùng role flip" in: ${bilingual}`,
+    );
+    assert.ok(!bilingual.includes('nhân'), `Must NOT read × as "nhân": ${bilingual}`);
+    assert.ok(!/\bích\b/.test(bilingual), `Must NOT read x as "ích": ${bilingual}`);
+  }
+
+  const pureVi = normalizeTechnicalSpeech('Chào mừng tới SoDiTEC × RoleFlip').toLowerCase();
+  assert.ok(pureVi.includes('sô đi tếch'), `Pure VI should expand SoDiTEC: ${pureVi}`);
+  assert.ok(!pureVi.includes('nhân'), `Pure VI must NOT read × as nhân: ${pureVi}`);
+
+  // 1b. Indexed math variables X1, X2, x₁, x₂, f(x₁) = f(x₂), 2x₁ + 3, x₁², f⁻¹, ℝ, and parentheses
+  const xUpper = normalizeBilingualCustomSpeech('Xét hai nghiệm X1 và X2 hoặc x1, x2').toLowerCase();
+  assert.ok(xUpper.includes('ích một và ích hai'), `Expected "ích một và ích hai", got: ${xUpper}`);
+  assert.ok(!/\d/.test(xUpper), `Must leave zero raw digits in X1/X2: ${xUpper}`);
+
+  const bareX = normalizeBilingualCustomSpeech('X1 X2').toLowerCase();
+  assert.equal(bareX, 'ích một ích hai');
+
+  const mappingSpeech = normalizeBilingualCustomSpeech(
+    'Ta viết phương trình ánh xạ f(x₁) = f(x₂) tương ứng với 2x₁ + 3 = 2x₂ + 3 và x₁² = x₂² trên tập đích ℝ để tìm f⁻¹ (Bijection).',
+  ).toLowerCase();
+  assert.ok(mappingSpeech.includes('ép ích một bằng ép ích hai'), `got: ${mappingSpeech}`);
+  assert.ok(mappingSpeech.includes('hai ích một cộng ba bằng hai ích hai cộng ba'), `got: ${mappingSpeech}`);
+  assert.ok(mappingSpeech.includes('ích một bình phương bằng ích hai bình phương'), `got: ${mappingSpeech}`);
+  assert.ok(mappingSpeech.includes('tập đích rờ'), `got: ${mappingSpeech}`);
+  assert.ok(mappingSpeech.includes('ép nghịch đảo'), `got: ${mappingSpeech}`);
+  assert.ok(!/[₁₂²⁻¹ℝ()]|\d/.test(mappingSpeech), `Zero OOV math symbols/digits allowed: ${mappingSpeech}`);
+
+  const matrixSpeech = normalizeBilingualCustomSpeech(
+    'Khai triển theo các phần tử a₁₁, a₁₂, a₁₃ với cơ sở B = {v₁, v₂, vₙ} và B\' của f(x₁, x₂, x₃).',
+  ).toLowerCase();
+  assert.ok(matrixSpeech.includes('a một một'), `got: ${matrixSpeech}`);
+  assert.ok(matrixSpeech.includes('a một hai'), `got: ${matrixSpeech}`);
+  assert.ok(matrixSpeech.includes('a một ba'), `got: ${matrixSpeech}`);
+  assert.ok(matrixSpeech.includes('vê nờ'), `got: ${matrixSpeech}`);
+  assert.ok(matrixSpeech.includes('bê phẩy'), `got: ${matrixSpeech}`);
+  assert.ok(matrixSpeech.includes('ép của ích một, ích hai, ích ba'), `got: ${matrixSpeech}`);
+
+  // 2. Whiteboard vector engine draws shopping carts, fruit baskets, Venn sets, outside items, 2D curves, and graphs
+  const h = makeHelper();
+  const scene = createInitialVisualSceneState();
+
+  // 1. Shopping cart + fruits + outside non-member
+  const cart = compileContainerOps('cart', 'Giỏ hàng tập A', h);
+  assert.ok(cart.ops.some((op) => op.kind === 'poly'), 'Shopping cart has wire basket polygon');
+  assert.ok(cart.ops.filter((op) => op.kind === 'stroke').length >= 6, 'Shopping cart draws mesh wires & wheels');
+  scene.hasContainer = true;
+  scene.containerKind = 'cart';
+
+  const apple = compileObjectItemOps(
+    { type: 'draw_item', icon: 'apple', zone: 'inside', text: 'Táo ∈ A' },
+    'Táo ∈ A',
+    'Giỏ hàng tập A',
+    scene,
+    h,
+  );
+  assert.ok(
+    apple.ops.some((op) => op.kind === 'poly' && op.fill === '#fca5a5') &&
+      apple.ops.some((op) => op.kind === 'stroke' && op.color === '#dc2626'),
+    'Apple renders red vector fruit body + stem + leaf',
+  );
+
+  const outsideBook = compileObjectItemOps(
+    { type: 'draw_item', icon: 'book', zone: 'outside', text: 'Sách ∉ A' },
+    'Sách ∉ A',
+    'Giỏ hàng tập A',
+    scene,
+    h,
+  );
+  const redCrossStrokes = outsideBook.ops.filter(
+    (op) => op.kind === 'stroke' && op.color === '#e11d48',
+  );
+  assert.ok(redCrossStrokes.length >= 2, 'Outside element (∉) draws red cross exclusion mark');
+
+  // 2. Woven fruit basket & Venn diagram
+  const basket = compileContainerOps('basket', 'Giỏ trái cây B', h);
+  assert.ok(basket.ops.length >= 6, 'Woven basket renders wicker lattice + handle');
+  const venn = compileContainerOps('venn', 'Tập A | Tập B', h);
+  assert.ok(venn.ops.filter((op) => op.kind === 'poly').length >= 2, 'Venn diagram draws two intersecting sets');
+
+  // 3. 2D Coordinate Graph: axes, curve y = 2x + 1, parabola y = x², point, and bar chart
+  const graphScene = createInitialVisualSceneState();
+  const axes = compileAxesOps('x | f(x)', graphScene, h);
+  assert.equal(graphScene.hasAxes, true);
+  assert.ok(axes.ops.some((op) => op.kind === 'stroke' && op.arrowHead === true));
+
+  const curve = compileCurveOps(
+    { type: 'plot_curve', curve: 'quadratic', text: 'y = x² - 2' },
+    'y = x² - 2',
+    graphScene,
+    h,
+  );
+  assert.ok(curve.ops.some((op) => op.kind === 'stroke' && op.pts.length > 20), 'Curve plots smooth multi-point polyline');
+
+  const pt = compilePointOps(
+    { type: 'plot_point', coord: [2, 2], text: 'M(2, 2)' },
+    'M(2, 2)',
+    graphScene,
+    h,
+  );
+  assert.ok(pt.ops.some((op) => op.kind === 'stroke' && op.dashed === true), 'Point draws dashed projection lines');
+
+  const vec = compilePointOps(
+    { type: 'plot_point', coord: [3, 1], asVector: true, text: 'v = (3, 1)' },
+    'v = (3, 1)',
+    graphScene,
+    h,
+  );
+  assert.ok(vec.ops.some((op) => op.kind === 'stroke' && op.arrowHead === true), 'Vector draws arrow from origin');
+
+  const bar = compileBarOps({ type: 'plot_bar', value: 80, text: 'Nhóm 1: 80' }, 'Nhóm 1: 80', graphScene, h);
+  assert.ok(bar.ops.some((op) => op.kind === 'fill'), 'Bar chart renders filled bar');
+
+  // 4. Vertex-Edge Network / Tree Graph
+  const netScene = createInitialVisualSceneState();
+  const v0 = compileGraphVertexOps('Root (10)', netScene, h);
+  const v1 = compileGraphVertexOps('Left (5)', netScene, h);
+  assert.equal(netScene.vertices.length, 2);
+  assert.ok(v0.ops.length > 0 && v1.ops.length > 0);
+  const edge = compileGraphEdgeOps({ type: 'graph_edge', from: 0, to: 1, directed: true }, 'nhỏ hơn', netScene, h);
+  assert.ok(edge.ops.some((op) => op.kind === 'stroke' && op.arrowHead === true));
+
+  // 2b. Verify zero-overflow geometry on long vertex labels ("Universal Set U"), descriptive axes ("Trục tọa độ Oxy"), and dual-oval mappings
+  const longNetScene = createInitialVisualSceneState();
+  const longV = compileGraphVertexOps('Universal Set U', longNetScene, h);
+  const vMeta = longNetScene.vertices[0];
+  const vTextOp = longV.ops.find((o) => o.kind === 'text');
+  assert.ok(vTextOp && vTextOp.kind === 'text');
+  for (const lw of vTextOp.widths) {
+    assert.ok(lw <= vMeta.rx * 2 - 12, `Vertex text width ${lw} must fit inside ellipse width ${vMeta.rx * 2}`);
+  }
+
+  const descAxesScene = createInitialVisualSceneState();
+  const descAxes = compileAxesOps('Trục tọa độ Oxy', descAxesScene, h);
+  for (const op of descAxes.ops) {
+    if (op.kind === 'text') {
+      const rightEdge =
+        op.anchor === 'end' ? op.x : op.anchor === 'middle' ? op.x + (op.widths[0] || 0) / 2 : op.x + (op.widths[0] || 0);
+      assert.ok(rightEdge < 640, `Axis text "${op.lines.join(' ')}" must never cross divider 652 (rightEdge=${rightEdge})`);
+    }
+  }
+
+  const dualMapScene = createInitialVisualSceneState(2);
+  const domOval = compileContainerOps('set_oval', 'Tập nguồn ℝ', h, dualMapScene);
+  const codOval = compileContainerOps('set_oval', 'Tập đích ℝ', h, dualMapScene);
+  assert.ok(domOval.bbox.x + domOval.bbox.w < codOval.bbox.x + 20, 'Domain and Codomain ovals must sit side-by-side without overlapping');
+  assert.ok(codOval.ops.some((o) => o.kind === 'stroke' && o.arrowHead === true), 'Dual mapping draws arrow f between Domain and Codomain');
+
+  // 3. sanitizeBoards eliminates title-only empty PDF boards by deriving rich visual content from narration
+  const degenerateRaw = [
+    {
+      kind: 'theory',
+      title: 'Khái niệm Tập hợp và Phần tử',
+      layout: 'notes',
+      steps: [
+        {
+          narration: 'Chào các bạn, tập hợp là một khái niệm nền tảng dùng để gom các đối tượng phân biệt thành một chỉnh thể.',
+          action: { type: 'none' },
+        },
+        {
+          narration: 'Nếu phần tử a nằm trong tập hợp A, ta viết ký hiệu a thuộc A.',
+          action: { type: 'write', text: '' },
+        },
+        {
+          narration: 'Ngược lại nếu b không nằm trong tập A, ta ký hiệu b không thuộc A.',
+          action: { type: 'highlight', target: 0 },
+        },
+      ],
+    },
+  ];
+
+  const cleaned = sanitizeBoards(degenerateRaw);
+  assert.equal(cleaned.length, 1);
+  const board = cleaned[0];
+  assert.equal(board.steps.length, 3);
+  for (const step of board.steps) {
+    assert.notEqual(step.action.type, 'none', 'action.type must never remain "none"');
+    assert.ok((step.action.text || '').trim().length >= 8, `Every step must draw visible body text, got: "${step.action.text}"`);
+  }
+
+  // 4. Plaintext admin secrets are never leaked in any client or server source file and Voice Studio APIs enforce requireAdmin
+  function walkFiles(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) out.push(...walkFiles(full));
+      else if (/\.(ts|tsx|js|jsx)$/.test(entry)) out.push(full);
+    }
+    return out;
+  }
+
+  const allClientChecks = [...walkFiles(join(process.cwd(), 'components')), ...walkFiles(join(process.cwd(), 'app'))];
+  for (const file of allClientChecks) {
+    const src = readFileSync(file, 'utf8');
+    const isUseClient = /^\s*['"]use client['"]/m.test(src);
+    if (isUseClient) {
+      assert.ok(
+        !src.includes('DEFAULT_ADMIN_CODE_SHA256'),
+        `Admin credential verifier must NEVER appear in client file: ${file}`,
+      );
+    }
+  }
+
+  for (const routeRel of [
+    'app/api/teacher/voice-studio/takes/route.ts',
+    'app/api/teacher/voice-studio/expand/route.ts',
+    'app/api/teacher/voice-studio/test-model/route.ts',
+    'app/api/teacher/voice-studio/revoice-all/route.ts',
+  ]) {
+    const routeSrc = readFileSync(join(process.cwd(), routeRel), 'utf8');
+    assert.ok(routeSrc.includes('requireAdmin'), `${routeRel} must enforce requireAdmin()`);
+    assert.ok(!routeSrc.includes('requireTeacher'), `${routeRel} must not allow non-admin teachers via requireTeacher()`);
+  }
+}
+
+async function runIsolatedAutonomousAndEditSuite() {
+  const lecturer = loginWithHustSso({
+    email: 'thay.minh@hust.edu.vn',
+    name: 'TS. Trịnh Nhật Minh',
+  });
+
+  const pdf = buildTestSyllabusPdf([
+    'Discrete Mathematics IT3020 Syllabus',
+    'Unit 1: Sets, Elements, Fruit Basket Metaphor, and Venn Operations',
+    'Unit 2: Relations, Functions, and Coordinate Graphs',
+  ]);
+
+  // Start Autonomous + AutoPublish job — NO manual approveCoursePlanJob or approveCourseScriptsJob calls!
+  const job = await startSyllabusCourseJob({
+    file: pdf,
+    ownerId: lecturer.id,
+    targetLessonCount: 2,
+    customTitle: 'Toán Rời Rạc Autonomous Test',
+    courseCode: 'IT3020',
+    autonomous: true,
+    autoPublish: true,
+  });
+  assert.equal(job.autonomous, true);
+  assert.equal(job.autoPublish, true);
+
+  await waitForCourseJob(job.id);
+  const finished = getCourseJob(job.id);
+  assert.equal(finished.status, 'completed', finished.error);
+  assert.equal(finished.lessons.length, 2);
+  assert.ok(finished.courseId, 'autoPublish=true must automatically publish the generated LMS course');
+
+  const publishedCourses = listPublishedLMSCourses();
+  assert.ok(publishedCourses.some((c) => c.id === finished.courseId));
+  const course = getLMSCourse(finished.courseId!);
+  assert.ok(course && course.published);
+
+  // Verify every generated lesson has non-empty boards AND supports full post-generation editing even while published!
+  const firstLessonId = finished.lessons[0].lessonId;
+  const lessonBefore = getLesson(firstLessonId);
+  assert.equal(lessonBefore.published, true);
+  assert.ok((lessonBefore.whiteboard?.boards.length ?? 0) >= 3);
+
+  // Edit title, checkpoints, AND custom cart/fruit whiteboard board on the PUBLISHED lesson via saveTeacherEditedLesson
+  const customWhiteboard = {
+    boards: [
+      {
+        kind: 'theory' as const,
+        title: 'Tập hợp minh hoạ bằng Xe đẩy hàng',
+        layout: 'illustration' as const,
+        steps: [
+          {
+            narration: 'Hãy hình dung tập hợp A như một chiếc xe đẩy hàng siêu thị chứa các loại quả.',
+            action: { type: 'draw_container' as const, containerKind: 'cart' as const, text: 'Xe đẩy Tập A' },
+          },
+          {
+            narration: 'Quả táo nằm trong xe đẩy nên táo là phần tử thuộc tập hợp A.',
+            action: { type: 'draw_item' as const, icon: 'apple' as const, zone: 'inside' as const, text: 'Táo ∈ A' },
+          },
+          {
+            narration: 'Cuốn sách nằm ngoài xe đẩy nên sách không thuộc tập hợp A.',
+            action: { type: 'draw_item' as const, icon: 'book' as const, zone: 'outside' as const, text: 'Sách ∉ A' },
+          },
+          {
+            narration: 'Từ đó ta ghi ký hiệu toán học chính xác sang bên phải bảng.',
+            action: { type: 'write' as const, style: 'formula' as const, text: 'Táo ∈ A,  Sách ∉ A' },
+          },
+        ],
+      },
+      ...lessonBefore.whiteboard!.boards.slice(1),
+    ],
+  };
+
+  const editedPublished = saveTeacherEditedLesson({
+    ...lessonBefore,
+    title: 'Bài 1 (Đã tinh chỉnh hậu kỳ): Tập hợp & Xe đẩy',
+    whiteboard: customWhiteboard,
+  });
+  assert.equal(editedPublished.published, true);
+  assert.equal(editedPublished.title, 'Bài 1 (Đã tinh chỉnh hậu kỳ): Tập hợp & Xe đẩy');
+  assert.equal(editedPublished.whiteboard?.boards[0].steps[0].action.containerKind, 'cart');
+
+  // Also regenerate full audio/video on the ALREADY-PUBLISHED lesson with updated whiteboard!
+  const regenerated = await regenerateLessonVideoFromTranscript({
+    lessonId: firstLessonId,
+    whiteboard: customWhiteboard,
+    allowPublished: true,
+  });
+  assert.equal(regenerated.published, true);
+  assert.equal(regenerated.whiteboard?.boards[0].title, 'Tập hợp minh hoạ bằng Xe đẩy hàng');
+  assert.ok(regenerated.duration > 1);
+
+  // Verify adminLogin server-side validation via Next headers mock or direct AppError check on wrong code
+  const { adminLogin } = await import('../lib/auth');
+  await assert.rejects(
+    () => adminLogin('WRONG_CODE_123'),
+    (err: unknown) => err instanceof AppError && err.status === 403,
+  );
+}
+
+if (process.argv.includes('--run-autonomous-isolated')) {
+  runIsolatedAutonomousAndEditSuite().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+} else {
+  test('SoDiTEC × RoleFlip pronunciation, Cart/Basket/Graph vector engine, non-empty PDF boards, and Admin guard', () => {
+    runSyncUpgradesAssertions();
+  });
+
+  test('Autonomous PDF-to-Course pipeline (zero manual gates) + Full post-publish script/board/video editing', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'roleflip-auto-v4-'));
+    try {
+      const childEnv: NodeJS.ProcessEnv = { ...process.env, ROLEFLIP_DATA_DIR: folder };
+      delete childEnv.NODE_TEST_CONTEXT;
+      const res = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', fileURLToPath(import.meta.url), '--run-autonomous-isolated'],
+        {
+          env: childEnv,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 240_000,
+        },
+      );
+      if (res.error) throw res.error;
+      assert.equal(res.status, 0, res.stderr + '\n' + res.stdout);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+}
