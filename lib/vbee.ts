@@ -8,6 +8,7 @@ import {
 } from './fein-voice-profiles';
 import { extraVbeeVoices, feinVoices, northernFeinVoice } from './fein-voices';
 import { inspectAndCleanMp3 } from './mp3-utils';
+import { db } from './store';
 import {
   applyPronunciation,
   learnedPronunciations,
@@ -49,25 +50,198 @@ export function customVoiceBilingual(): boolean {
   return customVoiceConfigured() && process.env.CUSTOM_TTS_BILINGUAL !== '0';
 }
 
-let lastWarmupPingAt = 0;
-export async function warmupCustomVoiceServer(): Promise<boolean> {
-  const base = customVoiceUrl();
-  if (!base) return false;
-  const now = Date.now();
-  if (now - lastWarmupPingAt < 30_000) return true;
-  lastWarmupPingAt = now;
-  const apiKey = process.env.CUSTOM_TTS_API_KEY?.trim();
+const GPU_AWAKE_CONFIG_KEY = 'gpu-voice-last-awake-ms';
+// Cloud Run scale-to-zero window: after ~12 min idle, treat as potentially sleeping without sending a waking probe
+const GPU_IDLE_SLEEP_WINDOW_MS = 12 * 60_000;
+
+let lastVerifiedGpuAwakeAt = 0;
+let inflightWarmupPromise: Promise<boolean> | null = null;
+let inflightWarmupStartedAt = 0;
+
+function readPersistedGpuAwakeAt(): number {
+  if (lastVerifiedGpuAwakeAt > 0) return lastVerifiedGpuAwakeAt;
   try {
-    const res = await fetch(`${base}/warmup`, {
+    const d = db();
+    d.exec('CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
+    const row = d.prepare('SELECT v FROM config WHERE k = ?').get(GPU_AWAKE_CONFIG_KEY) as
+      | { v: string }
+      | undefined;
+    const parsed = Number(row?.v || 0);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      lastVerifiedGpuAwakeAt = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore in isolated read-only or unit-test environments
+  }
+  return 0;
+}
+
+export function recordCustomVoiceGpuAwake(ts = Date.now()): void {
+  lastVerifiedGpuAwakeAt = ts;
+  try {
+    const d = db();
+    d.exec('CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
+    d.prepare('INSERT OR REPLACE INTO config (k, v) VALUES (?, ?)').run(
+      GPU_AWAKE_CONFIG_KEY,
+      String(ts),
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function clearCustomVoiceGpuAwake(): void {
+  lastVerifiedGpuAwakeAt = 0;
+  try {
+    const d = db();
+    d.exec('CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
+    d.prepare('DELETE FROM config WHERE k = ?').run(GPU_AWAKE_CONFIG_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+async function fastProbeGpuHealth(timeoutMs = 750): Promise<boolean> {
+  const base = customVoiceUrl();
+  if (!base) return true;
+  try {
+    const res = await fetch(`${base}/health`, {
       method: 'GET',
-      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
-    return res.ok;
+    if (!res.ok) return false;
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; ready?: boolean };
+    return Boolean(json.ok && json.ready);
   } catch {
     return false;
   }
+}
+
+/**
+ * Non-waking status check for initial page load (`GET /api/tts/status`):
+ * - If no GPU request has completed within `GPU_IDLE_SLEEP_WINDOW_MS`, returns `state: 'sleeping'`
+ *   WITHOUT touching Cloud Run (so passive page visits never cold-boot or bill the L4 GPU!).
+ * - If a GPU request completed recently, verifies with a fast `900ms` `/health` check whether the
+ *   container is still warm & `ready: true`.
+ */
+export async function checkCustomVoiceGpuStatusNonWaking(): Promise<{
+  configured: boolean;
+  awake: boolean;
+  state: 'awake' | 'waking' | 'sleeping';
+  wakingSinceMs?: number;
+}> {
+  if (!customVoiceConfigured() || process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1') {
+    return { configured: false, awake: true, state: 'awake' };
+  }
+  if (inflightWarmupPromise) {
+    return {
+      configured: true,
+      awake: false,
+      state: 'waking',
+      wakingSinceMs: inflightWarmupStartedAt || Date.now(),
+    };
+  }
+  const lastAwake = readPersistedGpuAwakeAt();
+  if (!lastAwake || Date.now() - lastAwake > GPU_IDLE_SLEEP_WINDOW_MS) {
+    return { configured: true, awake: false, state: 'sleeping' };
+  }
+  const alive = await fastProbeGpuHealth(900);
+  if (alive) {
+    recordCustomVoiceGpuAwake();
+    return { configured: true, awake: true, state: 'awake' };
+  }
+  clearCustomVoiceGpuAwake();
+  return { configured: true, awake: false, state: 'sleeping' };
+}
+
+function startOrJoinGpuWarmup(): Promise<boolean> {
+  if (inflightWarmupPromise) return inflightWarmupPromise;
+  const base = customVoiceUrl();
+  if (!base) return Promise.resolve(false);
+  const apiKey = process.env.CUSTOM_TTS_API_KEY?.trim();
+  inflightWarmupStartedAt = Date.now();
+  inflightWarmupPromise = (async () => {
+    try {
+      const res = await fetch(`${base}/warmup`, {
+        method: 'GET',
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+        signal: AbortSignal.timeout(60_000),
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        recordCustomVoiceGpuAwake();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      inflightWarmupPromise = null;
+      inflightWarmupStartedAt = 0;
+    }
+  })();
+  return inflightWarmupPromise;
+}
+
+export async function warmupCustomVoiceServer(): Promise<boolean> {
+  const base = customVoiceUrl();
+  if (!base) return false;
+  if (Date.now() - lastVerifiedGpuAwakeAt < 25_000) return true;
+  const alreadyHot = await fastProbeGpuHealth(700);
+  if (alreadyHot) {
+    recordCustomVoiceGpuAwake();
+    return true;
+  }
+  return startOrJoinGpuWarmup();
+}
+
+/**
+ * Synchronized GPU Wake-Up Orchestrator (`POST /api/tts/warmup`):
+ * - `mode === 'trigger'`: Fast-probes `/health` (`750ms`). If already awake (`ready: true`), returns
+ *   `{ awake: true, coldBoot: false, state: 'awake' }` immediately (<100ms). If sleeping/cold, kicks off
+ *   background `/warmup` on the L4 GPU and immediately returns `{ awake: false, coldBoot: true, state: 'waking' }`
+ *   so the UI starts the 10-15s «Sâu Fein đang thức dậy…» animation right away!
+ * - `mode === 'await'`: Awaits the active `/warmup` completion and returns `{ awake: true, state: 'awake' }`
+ *   the exact moment the L4 GPU has loaded F5-TTS weights into VRAM.
+ */
+export async function probeOrWakeCustomVoiceGpu(
+  mode: 'trigger' | 'await' = 'trigger',
+): Promise<{
+  configured: boolean;
+  awake: boolean;
+  coldBoot: boolean;
+  state: 'awake' | 'waking' | 'sleeping';
+  estimatedWakeMs?: number;
+}> {
+  if (!customVoiceConfigured() || process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1') {
+    return { configured: false, awake: true, coldBoot: false, state: 'awake' };
+  }
+  if (!inflightWarmupPromise) {
+    const alreadyReady = await fastProbeGpuHealth(750);
+    if (alreadyReady) {
+      recordCustomVoiceGpuAwake();
+      return { configured: true, awake: true, coldBoot: false, state: 'awake' };
+    }
+  }
+  const p = startOrJoinGpuWarmup();
+  if (mode === 'trigger') {
+    return {
+      configured: true,
+      awake: false,
+      coldBoot: true,
+      state: 'waking',
+      estimatedWakeMs: 13_500,
+    };
+  }
+  const ok = await p;
+  return {
+    configured: true,
+    awake: ok,
+    coldBoot: true,
+    state: ok ? 'awake' : 'sleeping',
+  };
 }
 
 export function vbeeCredentials() {
@@ -205,6 +379,7 @@ export async function vbeeAudio(
           cache: 'no-store',
         });
         if (customRes.ok && customRes.body) {
+          recordCustomVoiceGpuAwake();
           return new Response(customRes.body, {
             headers: {
               'Content-Type': customRes.headers.get('content-type') || 'audio/mpeg',
@@ -215,8 +390,11 @@ export async function vbeeAudio(
           });
         }
         await customRes.body?.cancel().catch(() => {});
-        // 404 means this teammate's voice anchor has not been recorded yet -> fall through immediately to fallback voice
-        if (customRes.status === 404 || ![429, 500, 502, 503, 504].includes(customRes.status)) break;
+        if (customRes.status === 404) {
+          recordCustomVoiceGpuAwake();
+          break;
+        }
+        if (![429, 500, 502, 503, 504].includes(customRes.status)) break;
       } catch {
         if (signal.aborted) break;
       }

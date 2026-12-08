@@ -7,6 +7,11 @@ import {
   northernDeviceVoice,
 } from '@/lib/fein-voices';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
+import {
+  ensureFeinGpuAwake,
+  markFeinGpuVerifiedAwake,
+  useFeinGpuWakeState,
+} from '@/lib/use-fein-gpu-wake';
 import sampleAudio from '@/lib/sample-audio.json';
 import { useEffect, useRef, useState } from 'react';
 import { startVBeeStream } from './vbee-stream';
@@ -39,13 +44,9 @@ export type AudioServices = {
   ttsEngine?: 'vbee' | 'custom' | null;
 };
 
-let lastClientWarmupAt = 0;
 export function pingTtsWarmup() {
   if (typeof window === 'undefined') return;
-  const now = Date.now();
-  if (now - lastClientWarmupAt < 45_000) return;
-  lastClientWarmupAt = now;
-  void fetch('/api/tts/warmup', { method: 'POST', keepalive: true }).catch(() => {});
+  void ensureFeinGpuAwake();
 }
 
 function splitIntoStreamingClauses(text: string): string[] {
@@ -75,6 +76,7 @@ export function useSpeech(
   services: AudioServices,
   terms: string,
 ) {
+  const gpuWake = useFeinGpuWakeState();
   const [phase, setPhase] = useState<MicPhase>('idle');
   const [heard, setHeard] = useState('');
   const [speaking, setSpeaking] = useState(false);
@@ -237,6 +239,10 @@ export function useSpeech(
         if (directSample) {
           await playPreloadedOrUrl(directSample, false);
         } else {
+          if (services.ttsEngine === 'custom') {
+            await ensureFeinGpuAwake();
+            if (controller.signal.aborted) return;
+          }
           // Pipelined Full-Sentence Streaming: synthesize Sentence 1 and pre-decode Sentence 2+ in parallel!
           const clauses = splitIntoStreamingClauses(text);
           const fetchClausePlayer = async (
@@ -256,6 +262,7 @@ export function useSpeech(
               signal: controller.signal,
             });
             if (!response.ok) return null;
+            if (services.ttsEngine === 'custom') markFeinGpuVerifiedAwake();
             const blob = await response.blob();
             if (!blob.size || controller.signal.aborted) return null;
             const blobUrl = URL.createObjectURL(blob);
@@ -359,6 +366,14 @@ export function useSpeech(
     busy.current = true;
     const token = ++generation.current;
     const current = () => generation.current === token;
+    // If Sâu Fein's GPU voice model is sleeping, play the 12-15s waking animation first before opening voice/dictation!
+    if (services.ttsEngine === 'custom') {
+      await ensureFeinGpuAwake();
+      if (!current()) {
+        busy.current = false;
+        return;
+      }
+    }
     const done = () => {
       if (!current()) return;
       clearTimeout(timer.current);
@@ -453,8 +468,6 @@ export function useSpeech(
             .trim();
           setHeard(latestText);
           window.clearTimeout(pauseCommitTimer);
-          const wordCount = latestText.split(/\s+/).filter(Boolean).length;
-          if (wordCount === 1) pingTtsWarmup();
           // CRITICAL: Check ONLY whether the LAST segment is finalized (never `results.some`!),
           // plus semantic Vietnamese incomplete-clause protection so mid-sentence pauses never cut off!
           const lastSegmentIsFinal = results.length > 0 && results[results.length - 1].isFinal;
@@ -590,6 +603,9 @@ export function useSpeech(
     speaking,
     level,
     activeAudio,
+    sleeping: gpuWake.powerState === 'sleeping',
+    waking: gpuWake.powerState === 'waking',
+    wakeProgress: gpuWake.wakeProgress,
     canRead: Boolean(voice) || services.tts,
     speak,
     start,

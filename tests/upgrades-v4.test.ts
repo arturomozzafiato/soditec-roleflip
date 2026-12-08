@@ -43,6 +43,12 @@ import {
   isIncompleteVietnameseUtterance,
 } from '../lib/speech-turn-detector';
 import {
+  checkCustomVoiceGpuStatusNonWaking,
+  clearCustomVoiceGpuAwake,
+  probeOrWakeCustomVoiceGpu,
+  recordCustomVoiceGpuAwake,
+} from '../lib/vbee';
+import {
   deleteCloudVoiceTake,
   getCloudVoiceTakeAudio,
   listAllVoiceProfilesSummary,
@@ -359,6 +365,16 @@ function runSyncUpgradesAssertions() {
     'Complete finalized sentence commits cleanly after 780ms',
   );
 
+  // Verify 3D plush sleeping & drowsy half-open eyelid sprite layers exist and are valid PNGs
+  for (const relLayer of [
+    'public/fein-avatar/layers/eyelids-closed.png',
+    'public/fein-avatar/layers/eyelids-half.png',
+  ]) {
+    const buf = readFileSync(join(process.cwd(), relLayer));
+    assert.ok(buf.byteLength > 2000, `${relLayer} must be a non-empty high-res PNG layer`);
+    assert.equal(buf.subarray(1, 4).toString('ascii'), 'PNG');
+  }
+
   // Pre-warmed Sentence 1 cache isolates audio buffers by voiceId
   const fakeBufMinh = Buffer.from('mp3-minh');
   const fakeBufLinh = Buffer.from('mp3-linh');
@@ -522,6 +538,58 @@ async function runIsolatedAutonomousAndEditSuite() {
   assert.equal(listCloudVoiceTakes('minh').length, 1, 'Deleting linh take must never affect minh dataset');
   assert.equal(listCloudVoiceTakes('hoang').length, 1);
   assert.equal(listCloudVoiceTakes('vy').length, 1);
+
+  // Verify non-waking GPU status check vs cold-boot wakeup orchestration
+  const prevUrl = process.env.CUSTOM_TTS_URL;
+  const origFetch = globalThis.fetch;
+  try {
+    process.env.CUSTOM_TTS_URL = 'https://gpu-mock.roleflip.local';
+    clearCustomVoiceGpuAwake();
+    let gpuHits = 0;
+    let gpuReady = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.startsWith('https://gpu-mock.roleflip.local')) {
+        gpuHits++;
+        if (u.endsWith('/health')) {
+          return Response.json({ ok: true, ready: gpuReady });
+        }
+        if (u.endsWith('/warmup')) {
+          gpuReady = true;
+          return Response.json({ ok: true, warm: true });
+        }
+      }
+      return origFetch(input);
+    }) as typeof fetch;
+
+    // 1. Fresh/idle session check MUST return 'sleeping' WITHOUT hitting the GPU URL!
+    const st1 = await checkCustomVoiceGpuStatusNonWaking();
+    assert.equal(st1.state, 'sleeping');
+    assert.equal(st1.awake, false);
+    assert.equal(gpuHits, 0, 'Non-waking status check must NOT cold-boot sleeping GPU on passive page visits');
+
+    // 2. Clicking Fein when GPU is cold returns 'waking' (coldBoot=true) on trigger, then 'awake' on await
+    const trigCold = await probeOrWakeCustomVoiceGpu('trigger');
+    assert.equal(trigCold.coldBoot, true);
+    assert.equal(trigCold.state, 'waking');
+    const awaited = await probeOrWakeCustomVoiceGpu('await');
+    assert.equal(awaited.awake, true);
+    assert.equal(awaited.state, 'awake');
+
+    // 3. Subsequent page load while GPU is warm confirms '/health' -> returns 'awake' immediately!
+    recordCustomVoiceGpuAwake();
+    const st2 = await checkCustomVoiceGpuStatusNonWaking();
+    assert.equal(st2.state, 'awake');
+    assert.equal(st2.awake, true);
+
+    const trigWarm = await probeOrWakeCustomVoiceGpu('trigger');
+    assert.equal(trigWarm.awake, true);
+    assert.equal(trigWarm.coldBoot, false);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.CUSTOM_TTS_URL;
+    else process.env.CUSTOM_TTS_URL = prevUrl;
+  }
 }
 
 if (process.argv.includes('--run-autonomous-isolated')) {

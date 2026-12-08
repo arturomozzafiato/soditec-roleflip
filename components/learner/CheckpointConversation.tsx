@@ -501,16 +501,22 @@ export function CheckpointConversation({
                     mood={
                       speech.speaking
                         ? 'speaking'
-                        : speech.phase === 'listening'
-                          ? 'listening'
-                          : sending
-                            ? 'thinking'
-                            : 'idle'
+                        : speech.waking
+                          ? 'waking'
+                          : speech.phase === 'listening'
+                            ? 'listening'
+                            : sending
+                              ? 'thinking'
+                              : speech.sleeping
+                                ? 'sleeping'
+                                : 'idle'
                     }
                     audioElement={speech.activeAudio}
                     audioLevel={speech.level}
+                    wakeProgress={speech.wakeProgress}
                     size={148}
                     onPressFein={() => {
+                      if (speech.waking) return;
                       if (mode === 'chat') setMode('voice');
                       if (speech.phase === 'listening') speech.stop();
                       else void speech.start();
@@ -615,16 +621,22 @@ export function CheckpointConversation({
                     mood={
                       speech.speaking
                         ? 'speaking'
-                        : speech.phase === 'listening'
-                          ? 'listening'
-                          : sending
-                            ? 'thinking'
-                            : 'idle'
+                        : speech.waking
+                          ? 'waking'
+                          : speech.phase === 'listening'
+                            ? 'listening'
+                            : sending
+                              ? 'thinking'
+                              : speech.sleeping
+                                ? 'sleeping'
+                                : 'idle'
                     }
                     audioElement={speech.activeAudio}
                     audioLevel={speech.level}
+                    wakeProgress={speech.wakeProgress}
                     size={152}
                     onPressFein={() => {
+                      if (speech.waking) return;
                       if (mode === 'chat') setMode('voice');
                       toggleMicrophone();
                     }}

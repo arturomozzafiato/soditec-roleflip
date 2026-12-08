@@ -15,7 +15,7 @@ import {
 import FeinCaterpillar, { FeinLiveStage } from '@/components/FeinCaterpillar';
 import { inputChoices } from './CheckpointConversation';
 import { PrerequisiteBridgeCard } from './PrerequisiteBridgeCard';
-import { pingTtsWarmup, useSpeech, type InputMode, type AudioServices } from './useSpeech';
+import { useSpeech, type InputMode, type AudioServices } from './useSpeech';
 import { stamp, type FeinCoDrawSketch, type PrerequisiteBridge } from '@/lib/types';
 
 export function FeinHelp({
@@ -54,9 +54,6 @@ export function FeinHelp({
   const locked = useRef(false);
   const alive = useRef(true);
   const threadRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    pingTtsWarmup();
-  }, []);
 
   const speech = useSpeech(
     mode,
@@ -284,16 +281,22 @@ export function FeinHelp({
               mood={
                 speech.speaking
                   ? 'speaking'
-                  : speech.phase === 'listening'
-                    ? 'listening'
-                    : busy
-                      ? 'thinking'
-                      : 'idle'
+                  : speech.waking
+                    ? 'waking'
+                    : speech.phase === 'listening'
+                      ? 'listening'
+                      : busy
+                        ? 'thinking'
+                        : speech.sleeping
+                          ? 'sleeping'
+                          : 'idle'
               }
               audioElement={speech.activeAudio}
               audioLevel={speech.level}
+              wakeProgress={speech.wakeProgress}
               size={152}
               onPressFein={() => {
+                if (speech.waking) return;
                 if (mode === 'chat') setMode('voice');
                 if (speech.phase === 'listening') speech.stop();
                 else void speech.start();
@@ -350,7 +353,11 @@ export function FeinHelp({
             <Maximize2 size={15} /> Mở lại Fein hỗ trợ ({stamp(at)})
           </button>
           <div className="rf-dock-mascot" onClick={() => setMinimized(false)} style={{ cursor: 'pointer' }}>
-            <FeinCaterpillar size={72} mood="idle" />
+            <FeinCaterpillar
+              size={72}
+              mood={speech.waking ? 'waking' : speech.sleeping ? 'sleeping' : 'idle'}
+              wakeProgress={speech.wakeProgress}
+            />
           </div>
         </div>
       )}

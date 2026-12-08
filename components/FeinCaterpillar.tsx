@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-export type CaterpillarMood = 'idle' | 'speaking' | 'listening' | 'thinking';
+export type CaterpillarMood =
+  | 'idle'
+  | 'speaking'
+  | 'listening'
+  | 'thinking'
+  | 'sleeping'
+  | 'waking';
 
 type VisemeKey = 'rest' | 'mbp' | 'fv' | 'tdnl' | 'sz' | 'chtr' | 'a' | 'e' | 'i' | 'o' | 'u' | 'uo';
 
@@ -88,24 +94,34 @@ function preloadCoreMouthSprites() {
       img.src = mouthSpritePath(k, lv);
     }
   }
+  for (const lid of ['/fein-avatar/layers/eyelids-closed.png', '/fein-avatar/layers/eyelids-half.png']) {
+    const img = new window.Image();
+    img.src = lid;
+  }
 }
 
 /**
  * Official 3D Ocean-Blue Fein Caterpillar Mascot wearing the Navy SoDiTEC Medallion
- * with 60fps real-time Web Audio FFT 12-viseme × 12-level lip-sync and expressive body motion.
+ * with 60fps real-time Web Audio FFT 12-viseme × 12-level lip-sync, peaceful sleeping (`Zzz`) state,
+ * and a 10–15s 3-act waking-up yawn & stretch choreography synchronized with Serverless L4 GPU boot.
  */
 export default function FeinCaterpillar({
   size = 56,
   mood = 'idle',
   audioElement = null,
   audioLevel = 0,
+  wakeProgress = 0,
 }: {
   size?: number;
   mood?: CaterpillarMood;
   audioElement?: HTMLAudioElement | null;
   audioLevel?: number;
+  wakeProgress?: number;
 }) {
   const [mouthSrc, setMouthSrc] = useState('/fein-avatar/mouths/rest-02.png');
+  const [eyelidMode, setEyelidMode] = useState<'open' | 'half' | 'closed'>(
+    mood === 'sleeping' ? 'closed' : 'open',
+  );
   const [talkEnergy, setTalkEnergy] = useState(0);
   const stateRef = useRef({
     priorT: 0,
@@ -120,7 +136,67 @@ export default function FeinCaterpillar({
     preloadCoreMouthSprites();
   }, []);
 
+  // Eyelid & mouth choreography for sleeping, 12-15s waking, and natural idle blinks
   useEffect(() => {
+    if (mood === 'sleeping') {
+      setEyelidMode('closed');
+      setTalkEnergy(0);
+      let exhale = false;
+      setMouthSrc('/fein-avatar/mouths/rest-01.png');
+      const sleepTimer = window.setInterval(() => {
+        exhale = !exhale;
+        setMouthSrc(exhale ? '/fein-avatar/mouths/o-01.png' : '/fein-avatar/mouths/rest-01.png');
+      }, 2200);
+      return () => window.clearInterval(sleepTimer);
+    }
+
+    if (mood === 'waking') {
+      setTalkEnergy(0);
+      const started = performance.now();
+      const timer = window.setInterval(() => {
+        const sec = (performance.now() - started) / 1000;
+        // 3-Act 13s Wake-Up Choreography:
+        // 0.0-4.4s: Closed -> drowsy flutter -> big cute yawn (`o-04` -> `o-10` -> `o-05`)
+        // 4.4-9.8s: Half-open drowsy eyes + stretching upward + double blink
+        // 9.8s+:    Wide-open bright eyes + happy smile + ready blink
+        if (sec < 1.1) {
+          setEyelidMode('closed');
+          setMouthSrc('/fein-avatar/mouths/rest-02.png');
+        } else if (sec < 2.2) {
+          setEyelidMode('half');
+          setMouthSrc('/fein-avatar/mouths/o-05.png');
+        } else if (sec < 3.6) {
+          setEyelidMode('closed');
+          setMouthSrc('/fein-avatar/mouths/o-10.png');
+        } else if (sec < 4.6) {
+          setEyelidMode('half');
+          setMouthSrc('/fein-avatar/mouths/o-04.png');
+        } else if (sec < 9.6) {
+          const blinkCycle = sec % 2.3;
+          setEyelidMode(blinkCycle < 0.18 ? 'closed' : 'half');
+          setMouthSrc(sec < 7.2 ? '/fein-avatar/mouths/rest-04.png' : '/fein-avatar/mouths/e-03.png');
+        } else {
+          const blinkCycle = sec % 2.6;
+          setEyelidMode(blinkCycle < 0.14 ? 'closed' : 'open');
+          setMouthSrc('/fein-avatar/mouths/rest-06.png');
+        }
+      }, 120);
+      return () => window.clearInterval(timer);
+    }
+
+    // Awake states: natural occasional blink every ~4.2s
+    setEyelidMode('open');
+    const blinkInterval = window.setInterval(() => {
+      setEyelidMode('closed');
+      window.setTimeout(() => setEyelidMode('open'), 130);
+    }, 4200);
+    return () => window.clearInterval(blinkInterval);
+  }, [mood]);
+
+  useEffect(() => {
+    if (mood === 'sleeping' || mood === 'waking') {
+      return;
+    }
     if (mood !== 'speaking') {
       setTalkEnergy(0);
       if (mood === 'listening') {
@@ -216,7 +292,6 @@ export default function FeinCaterpillar({
       return () => window.cancelAnimationFrame(raf);
     }
 
-    // Fallback expressive multi-viseme syllable cadence when AudioContext stream is external
     let stepIdx = 0;
     const timer = window.setInterval(() => {
       const [vKey, baseLv] = FALLBACK_SPEECH_SEQUENCE[stepIdx % FALLBACK_SPEECH_SEQUENCE.length];
@@ -233,9 +308,18 @@ export default function FeinCaterpillar({
       ? `translateY(${(-talkEnergy * 5.5).toFixed(2)}px) scale(${(1 + talkEnergy * 0.025).toFixed(3)}, ${(1 + talkEnergy * 0.038).toFixed(3)}) rotate(${(Math.sin(talkEnergy * 9) * 1.8).toFixed(2)}deg)`
       : undefined;
 
+  const eyelidSrc =
+    eyelidMode === 'closed'
+      ? '/fein-avatar/layers/eyelids-closed.png'
+      : eyelidMode === 'half'
+        ? '/fein-avatar/layers/eyelids-half.png'
+        : null;
+
   return (
     <span
       className={`sd-official-fein sd-official-fein-${mood}`}
+      data-fein-mood={mood}
+      data-wake-progress={mood === 'waking' ? Math.round(wakeProgress) : undefined}
       style={{
         position: 'relative',
         display: 'inline-block',
@@ -248,7 +332,13 @@ export default function FeinCaterpillar({
         transformOrigin: '50% 86%',
       }}
       role="img"
-      aria-label="Sâu xanh Fein — Trợ lý AI của CLB SoDiTEC"
+      aria-label={
+        mood === 'sleeping'
+          ? 'Sâu Fein đang ngủ'
+          : mood === 'waking'
+            ? 'Sâu Fein đang thức dậy'
+            : 'Sâu xanh Fein — Trợ lý AI của CLB SoDiTEC'
+      }
     >
       <img
         src="/fein-avatar/layers/base.png"
@@ -256,6 +346,21 @@ export default function FeinCaterpillar({
         draggable={false}
         style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }}
       />
+      {eyelidSrc && (
+        <img
+          src={eyelidSrc}
+          alt=""
+          draggable={false}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       <img
         src={mouthSrc}
         alt=""
@@ -269,19 +374,37 @@ export default function FeinCaterpillar({
           pointerEvents: 'none',
         }}
       />
+
+      {/* Peaceful Floating Sleep Bubbles (`z · Z · Z`) when Fein is sleeping */}
+      {mood === 'sleeping' && size >= 34 && (
+        <span className="sd-fein-zzz-cloud" aria-hidden="true">
+          <i className="sd-fein-zzz z1">z</i>
+          <i className="sd-fein-zzz z2">Z</i>
+          {size >= 56 && <i className="sd-fein-zzz z3">Z</i>}
+        </span>
+      )}
+
+      {/* Sunrise Sparkle Rays when Fein is waking up */}
+      {mood === 'waking' && size >= 44 && (
+        <span className="sd-fein-wake-sparkles" aria-hidden="true">
+          <i className="w1">✦</i>
+          <i className="w2">☀</i>
+        </span>
+      )}
     </span>
   );
 }
 
 /**
  * Prominent Centerpiece Fein Conversational Stage placed immediately above the chat input box
- * across every chat panel on the website so learners always see Fein moving and lip-syncing face-to-face.
+ * across every chat panel on the website so learners always see Fein sleeping, waking up, or lip-syncing.
  */
 export function FeinLiveStage({
   mood,
   audioElement = null,
   audioLevel = 0,
   size = 162,
+  wakeProgress = 0,
   statusText,
   onPressFein,
 }: {
@@ -289,18 +412,23 @@ export function FeinLiveStage({
   audioElement?: HTMLAudioElement | null;
   audioLevel?: number;
   size?: number;
+  wakeProgress?: number;
   statusText?: string;
   onPressFein?: () => void;
 }) {
   const label =
     statusText ||
-    (mood === 'speaking'
-      ? '🔊 Fein đang trò chuyện cùng bạn…'
-      : mood === 'listening'
-        ? '🎙️ Fein đang lắng nghe bạn…'
-        : mood === 'thinking'
-          ? '💭 Fein đang suy nghĩ…'
-          : 'Chạm vào Fein để nói trực tiếp');
+    (mood === 'waking'
+      ? `🌅 Sâu Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`.trim()
+      : mood === 'sleeping'
+        ? '💤 Sâu Fein đang ngủ · Chạm để gọi Fein dậy'
+        : mood === 'speaking'
+          ? '🔊 Fein đang trò chuyện cùng bạn…'
+          : mood === 'listening'
+            ? '🎙️ Fein đang lắng nghe bạn…'
+            : mood === 'thinking'
+              ? '💭 Fein đang suy nghĩ…'
+              : 'Chạm vào Fein để nói trực tiếp');
 
   return (
     <div className={`sd-fein-chat-stage sd-fein-chat-stage-${mood}`}>
@@ -308,22 +436,44 @@ export function FeinLiveStage({
         type="button"
         className="sd-fein-chat-stage-actor"
         onClick={onPressFein}
-        title="Chạm vào Sâu Fein để bật micro trò chuyện"
+        title={
+          mood === 'sleeping'
+            ? 'Chạm để đánh thức Sâu Fein và trò chuyện'
+            : mood === 'waking'
+              ? 'Sâu Fein đang khởi động giọng nói AI…'
+              : 'Chạm vào Sâu Fein để bật micro trò chuyện'
+        }
         style={{ cursor: onPressFein ? 'pointer' : 'default' }}
       >
-        {(mood === 'speaking' || mood === 'listening') && (
-          <span className="sd-fein-chat-stage-halo" aria-hidden="true" />
+        {(mood === 'speaking' || mood === 'listening' || mood === 'waking') && (
+          <span
+            className={`sd-fein-chat-stage-halo ${mood === 'waking' ? 'is-sunrise' : ''}`}
+            aria-hidden="true"
+          />
         )}
         <FeinCaterpillar
           size={size}
           mood={mood}
           audioElement={audioElement}
           audioLevel={audioLevel}
+          wakeProgress={wakeProgress}
         />
       </button>
-      <span className={`sd-fein-chat-stage-pill is-${mood}`} role="status">
+      <span className={`sd-fein-chat-stage-pill is-${mood}`} role="status" aria-live="polite">
         {label}
       </span>
+      {mood === 'waking' && (
+        <div
+          className="sd-fein-wake-bar"
+          role="progressbar"
+          aria-label="Tiến độ Sâu Fein đang thức dậy"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(wakeProgress)}
+        >
+          <i style={{ width: `${Math.max(6, Math.min(100, Math.round(wakeProgress)))}%` }} />
+        </div>
+      )}
     </div>
   );
 }

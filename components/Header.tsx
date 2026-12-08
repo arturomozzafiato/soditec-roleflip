@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Check, ClipboardCheck, GraduationCap, LogOut, Sparkles, User } from 'lucide-react';
 import FeinCaterpillar from './FeinCaterpillar';
 import { SoDiTECxRoleFlipBrand } from './RoleFlipLogo';
+import { useFeinGpuWakeState } from '@/lib/use-fein-gpu-wake';
 import type { PublicUser, UserNotification } from '@/lib/users';
 
 function formatUserPill(fullName: string): { initial: string; shortLabel: string } {
@@ -32,6 +33,9 @@ export default function Header({
 }) {
   const path = usePathname();
   const router = useRouter();
+  const { powerState, wakeProgress } = useFeinGpuWakeState();
+  const headerFeinMood =
+    powerState === 'waking' ? 'waking' : powerState === 'sleeping' ? 'sleeping' : 'idle';
   const isCourses = path.startsWith('/courses') || path.startsWith('/learn');
   const isMyReports = path.startsWith('/my-reports');
   const isTeacherArea = path.startsWith('/teacher');
@@ -219,8 +223,10 @@ export default function Header({
             onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
             aria-label="Trò chuyện ngay với Sâu Fein"
           >
-            <FeinCaterpillar size={26} mood="idle" />
-            <span className="sd-signin-label">Fein</span>
+            <FeinCaterpillar size={26} mood={headerFeinMood} wakeProgress={wakeProgress} />
+            <span className="sd-signin-label">
+              {headerFeinMood === 'waking' ? 'Đang thức…' : 'Fein'}
+            </span>
           </button>
 
           <div className="sd-pop-wrap">

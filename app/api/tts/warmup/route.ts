@@ -1,24 +1,32 @@
-import { after } from 'next/server';
-import { customVoiceConfigured, warmupCustomVoiceServer } from '@/lib/vbee';
+import { probeOrWakeCustomVoiceGpu } from '@/lib/vbee';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * Predictive Pre-Warming Endpoint:
- * Triggered silently 10-12s before an upcoming student checkpoint (or when opening Fein Help)
- * so the Cloud Run Serverless GPU (`min-instances = 0`) wakes up and loads VRAM BEFORE the student submits!
+ * Synchronized Sâu Fein GPU Wakeup Endpoint (`POST /api/tts/warmup`):
+ * - `{ mode: "trigger" }` (default): Checks in <=750ms whether the GPU is already awake. If awake, returns
+ *   `{ state: "awake", awake: true, coldBoot: false }` immediately. If sleeping, starts warming the L4 GPU
+ *   in the background and immediately returns `{ state: "waking", awake: false, coldBoot: true }` so the UI
+ *   plays the 10-15s «Sâu Fein đang thức dậy…» animation!
+ * - `{ mode: "await" }`: Awaits actual GPU readiness (`/warmup` 200 OK) so Fein finishes waking up right when
+ *   VRAM weights are hot.
  */
-export async function POST() {
-  if (!customVoiceConfigured()) {
-    return Response.json({ ok: true, skipped: true });
-  }
+export async function POST(req: Request) {
+  let mode: 'trigger' | 'await' = 'trigger';
   try {
-    after(async () => {
-      await warmupCustomVoiceServer().catch(() => {});
-    });
+    const ct = req.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const body = (await req.json().catch(() => ({}))) as { mode?: string };
+      if (body.mode === 'await') mode = 'await';
+    }
   } catch {
-    void warmupCustomVoiceServer().catch(() => {});
+    // default trigger mode
   }
-  return Response.json({ ok: true, warming: true });
+
+  const result = await probeOrWakeCustomVoiceGpu(mode);
+  return Response.json(
+    { ok: true, ...result },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }

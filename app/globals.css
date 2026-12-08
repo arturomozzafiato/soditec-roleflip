@@ -796,6 +796,144 @@ svg {
   animation: feinThinkingTilt 1.3s ease-in-out infinite;
 }
 
+@keyframes feinSleepingBreathe {
+  0%, 100% {
+    transform: translateY(2px) scale(1.02, 0.965) rotate(-3.5deg);
+  }
+  50% {
+    transform: translateY(0px) scale(0.99, 0.995) rotate(-1.8deg);
+  }
+}
+
+@keyframes feinWakingStretch {
+  0% {
+    transform: translateY(2px) scale(1.02, 0.96) rotate(-3.5deg);
+  }
+  22% {
+    transform: translateY(-2px) scale(0.98, 1.04) rotate(2.5deg);
+  }
+  48% {
+    transform: translateY(-7px) scale(0.95, 1.085) rotate(-2deg);
+  }
+  72% {
+    transform: translateY(-4px) scale(1.03, 0.99) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0px) scale(1, 1) rotate(0deg);
+  }
+}
+
+@keyframes feinZzzFloat {
+  0% {
+    opacity: 0;
+    transform: translate(0, 6px) scale(0.65) rotate(-8deg);
+  }
+  28% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(12px, -22px) scale(1.18) rotate(10deg);
+  }
+}
+
+@keyframes feinWakeSparkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: translateY(0px) scale(0.88) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-5px) scale(1.16) rotate(14deg);
+  }
+}
+
+.sd-official-fein-sleeping {
+  animation: feinSleepingBreathe 4.2s ease-in-out infinite;
+  filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.22)) saturate(0.93);
+}
+
+.sd-official-fein-waking {
+  animation: feinWakingStretch 3.6s ease-in-out infinite;
+  filter: drop-shadow(0 8px 18px rgba(245, 158, 11, 0.32));
+}
+
+.sd-fein-zzz-cloud {
+  position: absolute;
+  top: -4%;
+  right: 6%;
+  width: 34%;
+  height: 36%;
+  pointer-events: none;
+}
+
+.sd-fein-zzz {
+  position: absolute;
+  font-style: normal;
+  font-weight: 800;
+  font-family: ui-rounded, system-ui, -apple-system, sans-serif;
+  color: #0284c7;
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(11, 59, 102, 0.22);
+  opacity: 0;
+  animation: feinZzzFloat 3.3s ease-out infinite;
+}
+
+.sd-fein-zzz.z1 {
+  left: 4%;
+  bottom: 4%;
+  font-size: 0.72rem;
+  animation-delay: 0s;
+}
+
+.sd-fein-zzz.z2 {
+  left: 34%;
+  bottom: 24%;
+  font-size: 0.88rem;
+  color: #0369a1;
+  animation-delay: 1.05s;
+}
+
+.sd-fein-zzz.z3 {
+  left: 62%;
+  bottom: 46%;
+  font-size: 1.04rem;
+  color: #0b3b66;
+  animation-delay: 2.1s;
+}
+
+.sd-fein-wake-sparkles {
+  position: absolute;
+  top: -4%;
+  right: 4%;
+  left: 4%;
+  height: 28%;
+  pointer-events: none;
+}
+
+.sd-fein-wake-sparkles i {
+  position: absolute;
+  font-style: normal;
+  color: #f59e0b;
+  text-shadow: 0 0 10px rgba(251, 191, 36, 0.75);
+  animation: feinWakeSparkle 1.4s ease-in-out infinite;
+}
+
+.sd-fein-wake-sparkles .w1 {
+  left: 10%;
+  top: 12%;
+  font-size: 0.92rem;
+}
+
+.sd-fein-wake-sparkles .w2 {
+  right: 10%;
+  top: 2%;
+  font-size: 1.08rem;
+  animation-delay: 0.55s;
+}
+
 .sd-fein-chat-stage {
   position: relative;
   display: grid;
@@ -858,6 +996,41 @@ svg {
   background: rgba(239, 246, 255, 0.94);
   border-color: rgba(2, 132, 199, 0.35);
   color: #0b3b66;
+}
+
+.sd-fein-chat-stage-pill.is-sleeping {
+  background: rgba(241, 245, 249, 0.92);
+  border-color: rgba(100, 116, 139, 0.28);
+  color: #334155;
+}
+
+.sd-fein-chat-stage-pill.is-waking {
+  background: linear-gradient(90deg, rgba(254, 243, 199, 0.95) 0%, rgba(224, 242, 254, 0.95) 100%);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #92400e;
+}
+
+.sd-fein-chat-stage-halo.is-sunrise {
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.42) 0%, rgba(56, 189, 248, 0.16) 52%, rgba(2, 132, 199, 0) 74%);
+  animation: feinAuraPulse 1.35s infinite ease-in-out;
+}
+
+.sd-fein-wake-bar {
+  width: min(210px, 78%);
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(203, 213, 225, 0.65);
+  overflow: hidden;
+  margin-top: 2px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.sd-fein-wake-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #0284c7 100%);
+  transition: width 160ms linear;
 }
 
 .sd-fein-liquid-header {

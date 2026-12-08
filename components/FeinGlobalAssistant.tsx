@@ -24,7 +24,12 @@ import {
 } from '@/lib/fein-voice-profiles';
 import { feinVoiceKey } from '@/lib/fein-voices';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
-import { pingTtsWarmup } from './learner/useSpeech';
+import {
+  ensureFeinGpuAwake,
+  getFeinGpuWakeSnapshot,
+  markFeinGpuVerifiedAwake,
+  useFeinGpuWakeState,
+} from '@/lib/use-fein-gpu-wake';
 
 interface FeinMessage {
   id: string;
@@ -62,6 +67,7 @@ export default function FeinGlobalAssistant() {
   const pathname = usePathname();
   const isLessonRoom = pathname.startsWith('/learn/');
 
+  const { powerState, wakeProgress } = useFeinGpuWakeState();
   const [open, setOpen] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [handsFreeLoop, setHandsFreeLoop] = useState(true);
@@ -129,11 +135,18 @@ export default function FeinGlobalAssistant() {
 
   const mood: CaterpillarMood = speaking
     ? 'speaking'
-    : listening
-      ? 'listening'
-      : thinking
-        ? 'thinking'
-        : 'idle';
+    : powerState === 'waking'
+      ? 'waking'
+      : listening
+        ? 'listening'
+        : thinking
+          ? 'thinking'
+          : powerState === 'sleeping'
+            ? 'sleeping'
+            : 'idle';
+
+  const fabMood: CaterpillarMood =
+    powerState === 'waking' ? 'waking' : powerState === 'sleeping' ? 'sleeping' : 'idle';
 
   const unlockBrowserAudio = useCallback(() => {
     try {
@@ -202,6 +215,7 @@ export default function FeinGlobalAssistant() {
             : [fullText.replace(/\s+/g, ' ').trim()];
 
         const fetchClausePlayer = async (clause: string): Promise<HTMLAudioElement | null> => {
+          await ensureFeinGpuAwake();
           const res = await fetch('/api/fein/global/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -215,6 +229,7 @@ export default function FeinGlobalAssistant() {
             signal: ctrl.signal,
           });
           if (!res.ok) return null;
+          markFeinGpuVerifiedAwake();
           const blob = await res.blob();
           if (!blob.size || ctrl.signal.aborted) return null;
           const u = URL.createObjectURL(blob);
@@ -301,6 +316,10 @@ export default function FeinGlobalAssistant() {
         resolveFollowUpPlayers = r;
       });
 
+      if (autoSpeakRef.current && getFeinGpuWakeSnapshot().powerState !== 'awake') {
+        await ensureFeinGpuAwake();
+      }
+
       const fetchPreloadedPlayer = async (
         fullTextForTicket: string,
         clauseText: string,
@@ -320,6 +339,7 @@ export default function FeinGlobalAssistant() {
             signal: speakCtrl.signal,
           });
           if (!r.ok) return null;
+          markFeinGpuVerifiedAwake();
           const blob = await r.blob();
           if (!blob.size || speakCtrl.signal.aborted) return null;
           const u = URL.createObjectURL(blob);
@@ -565,7 +585,6 @@ export default function FeinGlobalAssistant() {
     stopSpeaking();
     stopListening();
     setMicHint('');
-    pingTtsWarmup();
 
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecInstance;
@@ -612,8 +631,6 @@ export default function FeinGlobalAssistant() {
           setLiveTranscript(latestTranscript);
 
           if (silenceTimeoutRef.current) window.clearTimeout(silenceTimeoutRef.current);
-          const wordCount = latestTranscript.split(/\s+/).filter(Boolean).length;
-          if (wordCount === 1) pingTtsWarmup();
           // Check ONLY whether the LAST speech segment is finalized (never `arr.some`, which caused mid-sentence cutoffs!)
           // and apply Vietnamese clause-completion detection so natural pauses after "và", "nhưng mà", "thì"... never cut off!
           const lastSegmentIsFinal = arr.length > 0 && arr[arr.length - 1].isFinal;
@@ -729,31 +746,51 @@ export default function FeinGlobalAssistant() {
     }
   }, [sendQuestion, stopListening, stopSpeaking]);
 
-  startListeningRef.current = startListeningImmediate;
+  // Wake Sâu Fein if sleeping (~12-15s animation synchronized with L4 GPU cold boot), then open mic immediately!
+  const wakeIfNeededAndListen = useCallback(() => {
+    stopSpeaking();
+    stopListening();
+    setMicHint('');
+    if (getFeinGpuWakeSnapshot().powerState === 'awake') {
+      // Fast synchronous mic activation when Fein is already awake!
+      startListeningImmediate();
+      // Background re-verify if idle > 3.5 min
+      void ensureFeinGpuAwake();
+      return;
+    }
+    void (async () => {
+      await ensureFeinGpuAwake();
+      if (openRef.current) {
+        startListeningImmediate();
+      }
+    })();
+  }, [startListeningImmediate, stopListening, stopSpeaking]);
 
-  // Open Fein AND start listening immediately in the same user gesture!
+  startListeningRef.current = wakeIfNeededAndListen;
+
+  // Open Fein dock AND wake Fein (if sleeping) or start listening immediately (if awake)!
   const activateWormAndListen = useCallback(() => {
     unlockBrowserAudio();
-    pingTtsWarmup();
     setOpen(true);
-    startListeningImmediate();
-  }, [startListeningImmediate, unlockBrowserAudio]);
+    openRef.current = true;
+    wakeIfNeededAndListen();
+  }, [unlockBrowserAudio, wakeIfNeededAndListen]);
 
   useEffect(() => {
     const onOpenFein = (ev: Event) => {
       const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
       unlockBrowserAudio();
-      pingTtsWarmup();
       setOpen(true);
+      openRef.current = true;
       if (detail?.prompt) {
         void sendQuestion(detail.prompt, false);
       } else {
-        startListeningImmediate();
+        wakeIfNeededAndListen();
       }
     };
     window.addEventListener('rf-open-fein', onOpenFein);
     return () => window.removeEventListener('rf-open-fein', onOpenFein);
-  }, [sendQuestion, startListeningImmediate, unlockBrowserAudio]);
+  }, [sendQuestion, unlockBrowserAudio, wakeIfNeededAndListen]);
 
   // Close with Escape; press B (when not typing in input) to reset voice recording to 0s & speak again!
   useEffect(() => {
@@ -771,12 +808,12 @@ export default function FeinGlobalAssistant() {
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
         unlockBrowserAudio();
-        startListeningImmediate();
+        wakeIfNeededAndListen();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, startListeningImmediate, stopListening, stopSpeaking, unlockBrowserAudio]);
+  }, [open, stopListening, stopSpeaking, unlockBrowserAudio, wakeIfNeededAndListen]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -802,14 +839,25 @@ export default function FeinGlobalAssistant() {
                 }
               : undefined
           }
-          onMouseEnter={() => pingTtsWarmup()}
           onClick={activateWormAndListen}
-          aria-label="Ấn vào Sâu Fein để bật mic trò chuyện ngay"
+          aria-label={
+            fabMood === 'sleeping'
+              ? 'Sâu Fein đang ngủ — ấn vào để gọi Fein thức dậy và trò chuyện'
+              : 'Ấn vào Sâu Fein để bật mic trò chuyện ngay'
+          }
         >
-          <FeinCaterpillar size={isLessonRoom ? 68 : 86} mood="idle" />
+          <FeinCaterpillar
+            size={isLessonRoom ? 68 : 86}
+            mood={fabMood}
+            wakeProgress={wakeProgress}
+          />
           {!isLessonRoom && (
             <span className="sd-fein-worm-fab-tip">
-              🎙️ Chạm vào Fein để nói ngay
+              {fabMood === 'waking'
+                ? '🌅 Sâu Fein đang thức dậy…'
+                : fabMood === 'sleeping'
+                  ? '💤 Fein đang ngủ · Chạm để gọi dậy'
+                  : '🎙️ Chạm vào Fein để nói ngay'}
             </span>
           )}
         </button>
@@ -1046,10 +1094,12 @@ export default function FeinGlobalAssistant() {
               mood={mood}
               audioElement={activeAudioEl}
               size={164}
+              wakeProgress={wakeProgress}
               onPressFein={() => {
                 unlockBrowserAudio();
+                if (powerState === 'waking') return;
                 if (listening) stopListening();
-                else startListeningImmediate();
+                else wakeIfNeededAndListen();
               }}
             />
 
@@ -1063,12 +1113,19 @@ export default function FeinGlobalAssistant() {
             >
               <button
                 type="button"
+                disabled={powerState === 'waking'}
                 onClick={() => {
                   unlockBrowserAudio();
                   if (listening) stopListening();
-                  else startListeningImmediate();
+                  else wakeIfNeededAndListen();
                 }}
-                title={listening ? 'Dừng nghe' : 'Bật Mic nói chuyện với Sâu Fein'}
+                title={
+                  powerState === 'waking'
+                    ? 'Sâu Fein đang thức dậy…'
+                    : listening
+                      ? 'Dừng nghe'
+                      : 'Bật Mic nói chuyện với Sâu Fein'
+                }
                 style={{
                   width: 42,
                   height: 42,
@@ -1091,7 +1148,13 @@ export default function FeinGlobalAssistant() {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder={listening ? 'Đang nghe…' : 'Nhập tin nhắn…'}
+                placeholder={
+                  powerState === 'waking'
+                    ? 'Sâu Fein đang thức dậy…'
+                    : listening
+                      ? 'Đang nghe…'
+                      : 'Nhập tin nhắn…'
+                }
                 style={{
                   border: '1px solid rgba(255, 255, 255, 0.92)',
                   background: 'rgba(255, 255, 255, 0.78)',
