@@ -16,7 +16,8 @@ export interface FeinVoiceProfile {
   fallbackVbeeVoice: string;
 }
 
-export const DEFAULT_FEIN_VOICE_ID: FeinVoiceId = 'minh';
+export const DEFAULT_FEIN_VOICE_ID: FeinVoiceId = 'linh';
+export const DEFAULT_VOICE_STUDIO_ID: FeinVoiceId = 'minh';
 
 export const FEIN_VOICE_PROFILES: readonly FeinVoiceProfile[] = [
   {

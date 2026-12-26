@@ -1,0 +1,5 @@
+FROM asia-southeast1-docker.pkg.dev/roleflip-a4e00/firebaseapphosting-images/roleflip-voice-gpu:v9-dual-tier-20261222
+
+WORKDIR /app
+
+COPY text_norm.py server.py shared-math-speech-spec.json ./

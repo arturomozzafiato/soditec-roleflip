@@ -1,5 +1,5 @@
 import { currentUser, learnerIdentity } from '@/lib/auth';
-import { getLesson, getSession, publicLesson, AppError } from '@/lib/store';
+import { findLatestSessionForLesson, getLesson, getSession, publicLesson, AppError } from '@/lib/store';
 import { route, type Context } from '@/lib/http';
 
 export function GET(req: Request, { params }: Context) {
@@ -9,20 +9,27 @@ export function GET(req: Request, { params }: Context) {
     const url = new URL(req.url);
     const candidateSid = url.searchParams.get('sessionId');
     let restoredSession = null;
-    if (candidateSid) {
-      try {
-        const [owner, user] = await Promise.all([learnerIdentity(), currentUser()]);
-        if (owner) {
-          const s = getSession(candidateSid, owner, user?.id);
-          if (s.lessonId === l.id) restoredSession = s;
+    try {
+      const [owner, user] = await Promise.all([learnerIdentity(), currentUser()]);
+      if (owner || user?.id) {
+        if (candidateSid) {
+          try {
+            const s = getSession(candidateSid, owner ?? undefined, user?.id);
+            if (s.lessonId === l.id) restoredSession = s;
+          } catch {
+            restoredSession = null;
+          }
         }
-      } catch {
-        restoredSession = null;
+        if (!restoredSession) {
+          restoredSession = findLatestSessionForLesson(l.id, owner ?? undefined, user?.id);
+        }
       }
+    } catch {
+      restoredSession = null;
     }
     return {
       lesson: publicLesson(l),
-      ...(candidateSid ? { restoredSession } : {}),
+      ...(restoredSession ? { restoredSession } : {}),
     };
   });
 }

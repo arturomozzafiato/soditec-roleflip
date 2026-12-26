@@ -386,26 +386,25 @@
 }
 
 .sd-auth-divider {
-  position: relative;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 0.76rem;
   color: var(--apple-subtle);
 }
 
-.sd-auth-divider::before {
+.sd-auth-divider::before,
+.sd-auth-divider::after {
   content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
+  flex: 1;
   height: 1px;
-  background: var(--apple-line);
+  background: rgba(11, 59, 102, 0.12);
 }
 
 .sd-auth-divider span {
-  position: relative;
-  background: var(--apple-surface);
-  padding: 0 10px;
+  background: transparent;
+  padding: 0 2px;
+  white-space: nowrap;
 }
 
 .sd-auth-quick {
@@ -642,6 +641,11 @@
   flex-wrap: wrap;
   gap: 6px;
   z-index: 2;
+}
+
+.sd-course-thumb--generated .sd-course-badges {
+  top: 10px;
+  bottom: auto;
 }
 
 .sd-chip {
@@ -1251,17 +1255,18 @@
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 820px) {
   html,
   body {
     overflow-x: clip;
   }
   .sd-navwrap {
     height: auto;
-    padding: 8px 12px;
+    min-height: 52px;
+    padding: 8px 14px;
     flex-wrap: wrap;
-    row-gap: 7px;
-    column-gap: 8px;
+    row-gap: 8px;
+    column-gap: 10px;
   }
   .sd-brand {
     font-size: 0.94rem;
@@ -1269,7 +1274,8 @@
   }
   .sd-header-actions {
     margin-left: auto;
-    gap: 6px;
+    gap: 8px;
+    flex-shrink: 0;
   }
   .sd-signin-pill {
     height: 36px;
@@ -1280,22 +1286,31 @@
     width: 36px;
     height: 36px;
   }
-  .sd-role-nav {
+  .sd-role-nav,
+  .sd-primary-nav {
     order: 3;
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2px;
-    padding: 3px;
+    display: flex;
+    justify-content: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+    padding: 6px 2px;
+    margin: -6px -2px;
+  }
+  .sd-role-nav::-webkit-scrollbar,
+  .sd-primary-nav::-webkit-scrollbar {
+    display: none;
   }
   .sd-role-nav a {
+    flex: 1 0 auto;
     text-align: center;
-    padding: 6px 4px;
+    padding: 6px 10px;
     min-height: 34px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.76rem;
+    font-size: 0.78rem;
   }
   .sd-catalog-filters {
     width: 100%;
@@ -1314,4 +1329,110 @@
   .sd-btn-ghost-dark {
     min-height: 42px;
   }
+}
+
+
+/* ============================================================
+   RoleFlip Ocean Liquid Glass Surface System (Studio & LMS)
+   ============================================================ */
+.sd-popover {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.76) 0%, rgba(238, 247, 255, 0.64) 100%) !important;
+  backdrop-filter: saturate(190%) blur(26px) !important;
+  -webkit-backdrop-filter: saturate(190%) blur(26px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.86) !important;
+  border-radius: 22px !important;
+  box-shadow:
+    0 22px 54px rgba(11, 35, 64, 0.15),
+    0 4px 16px rgba(11, 59, 102, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+.sd-auth-card,
+.sd-catalog-empty,
+.sd-catalog-toolbar,
+.sd-course-card,
+.sd-job-card,
+.sd-rf-card,
+.sd-hero-bento,
+.sd-card-interactive {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(242, 248, 255, 0.56) 100%) !important;
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow:
+    0 16px 40px rgba(11, 59, 102, 0.09),
+    0 3px 10px rgba(11, 59, 102, 0.04),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94) !important;
+}
+
+.sd-course-card:hover {
+  box-shadow:
+    0 22px 48px rgba(11, 59, 102, 0.14),
+    0 4px 14px rgba(18, 103, 214, 0.08),
+    inset 0 1.5px 0 #ffffff !important;
+}
+
+.sd-catalog-search,
+.sd-catalog-filters select {
+  background: rgba(255, 255, 255, 0.74) !important;
+  border: 1px solid rgba(255, 255, 255, 0.86) !important;
+  box-shadow: inset 0 1px 2px rgba(11, 59, 102, 0.06), 0 4px 12px rgba(11, 59, 102, 0.04);
+}
+
+.sd-sso-btn {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(240, 248, 255, 0.62) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.88) !important;
+  box-shadow: 0 6px 18px rgba(11, 59, 102, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.94) !important;
+  border-radius: 16px !important;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease !important;
+}
+
+.sd-sso-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.92) !important;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(11, 59, 102, 0.11), inset 0 1px 0 #ffffff !important;
+}
+
+.sd-btn-primary {
+  background: linear-gradient(135deg, rgba(11, 59, 102, 0.92) 0%, rgba(18, 103, 214, 0.9) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  box-shadow: 0 8px 22px rgba(18, 103, 214, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.34) !important;
+}
+
+.sd-btn-outline {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.74) 0%, rgba(238, 247, 255, 0.56) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 4px 14px rgba(11, 59, 102, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+
+.sd-btn-outline:hover {
+  background: rgba(255, 255, 255, 0.92) !important;
+}
+
+.sd-auth-shell.sd-auth-ambient-login {
+  background: transparent;
+}
+
+.sd-auth-shell.sd-auth-ambient-register {
+  background: transparent;
+}
+
+.sd-catalog-filters {
+  align-items: center;
+}
+
+.sd-auth-shell {
+  padding-top: 28px !important;
+  padding-bottom: 88px !important;
+}
+
+.sd-course-art-domain {
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-course-art-watermark {
+  color: rgba(255, 255, 255, 0.16) !important;
 }

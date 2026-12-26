@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, Mic, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, Mic, ShieldCheck } from 'lucide-react';
 import { FEIN_VOICE_PROFILES } from '@/lib/fein-voice-profiles';
 import { api, json, message } from './api';
 
 export default function AdminGate() {
   const router = useRouter();
   const [code, setCode] = useState('');
+  const [showCode, setShowCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -75,7 +76,7 @@ export default function AdminGate() {
             <strong style={{ fontSize: '0.84rem', color: '#0b3b66', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <Mic size={13} /> {p.fullName}
             </strong>
-            <span style={{ fontSize: '0.73rem', color: '#64748b' }}>{p.primaryEmail}</span>
+            <span style={{ fontSize: '0.73rem', color: '#64748b' }}>Phòng thu giọng · {p.id.toUpperCase()}</span>
           </div>
         ))}
       </div>
@@ -83,15 +84,34 @@ export default function AdminGate() {
       <form className="fields" onSubmit={(e) => void unlock(e)}>
         <label className="field">
           Mã Admin cá nhân
-          <input
-            type="password"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="Nhập mã Admin của bạn…"
-            autoComplete="current-password"
-            autoFocus
-            required
-          />
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <input
+              type={showCode ? 'text' : 'password'}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="Nhập mã Admin của bạn…"
+              autoComplete="current-password"
+              autoFocus
+              required
+              style={{ width: '100%', paddingRight: 38 }}
+            />
+            <button
+              type="button"
+              aria-label={showCode ? 'Ẩn mã Admin' : 'Hiện mã Admin'}
+              onClick={() => setShowCode((v) => !v)}
+              style={{
+                position: 'absolute',
+                right: 8,
+                background: 'transparent',
+                border: 'none',
+                color: '#64748b',
+                display: 'inline-flex',
+                padding: 4,
+              }}
+            >
+              {showCode ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </label>
 
         {error && (

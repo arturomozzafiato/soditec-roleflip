@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { ArrowDown, Plus } from 'lucide-react';
+import { ArrowDown, ArrowRight } from 'lucide-react';
 import { currentUser, isTeacher, lmsStudentIdentity } from '@/lib/auth';
 import { listPublishedLMSCourses, listStudentEnrollments } from '@/lib/lms-store';
 import CatalogClient from '@/components/lms/CatalogClient';
 import OpenFeinHeroButton from '@/components/OpenFeinHeroButton';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,7 @@ export default async function HomePage() {
     <main className="sd-container">
       <section
         className="sd-home-hero-grid"
-        aria-label="SoDiTEC × RoleFlip"
+        aria-label="RoleFlip"
         style={{ alignItems: 'center', marginBottom: 40 }}
       >
         <div className="sd-apple-hero" style={{ marginBottom: 0 }}>
@@ -33,37 +34,26 @@ export default async function HomePage() {
               fontWeight: 600,
             }}
           >
-            SoDiTEC × RoleFlip
+            RoleFlip
           </span>
           <h1>
             {user ? (
               `Chào ${user.name.split(' ').slice(-2).join(' ')}.`
             ) : (
-              <>
-                Học sâu qua đối thoại
-                <br />
-                cùng Fein.
-              </>
+              'Học bằng cách dạy lại.'
             )}
           </h1>
           <p style={{ maxWidth: '48ch' }}>
-            Chạm vào <strong>Fein</strong> để trò chuyện trực tiếp bằng giọng nói tự nhiên và khám phá các
-            khoá học tương tác của <strong>SoDiTEC</strong>.
+            Xem bảng trắng, thử trả lời một câu hỏi tại điểm dừng và quay lại phần kiến thức cần ôn.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 22 }}>
-            <OpenFeinHeroButton />
-            {courses.length > 0 ? (
-              <a href="#open-courses" className="sd-btn-outline" style={{ minHeight: 44, padding: '9px 18px' }}>
-                Khoá học <ArrowDown size={15} />
-              </a>
-            ) : teacher ? (
-              <Link href="/teacher/ai-course" className="sd-btn-outline" style={{ minHeight: 44, padding: '9px 18px' }}>
-                <Plus size={15} /> Tạo khoá học mới
-              </Link>
-            ) : (
-              <Link href="/courses" className="sd-btn-outline" style={{ minHeight: 44, padding: '9px 18px' }}>
-                Danh mục khoá học
-              </Link>
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <GlassButton asChild size="lg" material="tinted" icon={<ArrowRight />} className="bg-[#0b3b66] text-white">
+              <Link href="/demo">Thử bài học mẫu</Link>
+            </GlassButton>
+            {courses.length > 0 && (
+              <GlassButton asChild size="lg" material="clear" icon={<ArrowDown />}>
+                <a href="#open-courses">Khoá học</a>
+              </GlassButton>
             )}
           </div>
         </div>

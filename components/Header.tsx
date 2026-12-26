@@ -4,9 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Check, ClipboardCheck, GraduationCap, LogOut, Sparkles, User } from 'lucide-react';
-import FeinCaterpillar from './FeinCaterpillar';
-import { SoDiTECxRoleFlipBrand } from './RoleFlipLogo';
-import { useFeinGpuWakeState } from '@/lib/use-fein-gpu-wake';
+import { RoleFlipLockup } from './RoleFlipLogo';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 import type { PublicUser, UserNotification } from '@/lib/users';
 
 function formatUserPill(fullName: string): { initial: string; shortLabel: string } {
@@ -33,10 +32,7 @@ export default function Header({
 }) {
   const path = usePathname();
   const router = useRouter();
-  const { powerState, wakeProgress } = useFeinGpuWakeState();
-  const headerFeinMood =
-    powerState === 'waking' ? 'waking' : powerState === 'sleeping' ? 'sleeping' : 'idle';
-  const isCourses = path.startsWith('/courses') || path.startsWith('/learn');
+  const isCourses = path.startsWith('/courses') || path.startsWith('/learn') || path === '/demo';
   const isMyReports = path.startsWith('/my-reports');
   const isTeacherArea = path.startsWith('/teacher');
   const isHome = !isCourses && !isMyReports && !isTeacherArea && !path.startsWith('/login');
@@ -98,7 +94,7 @@ export default function Header({
       if (document.visibilityState === 'visible' && (user || teacherAccess)) {
         void refreshState();
       }
-    }, 8000);
+    }, 45000);
     return () => {
       window.removeEventListener('rf-auth-change', onAuthChange);
       clearInterval(interval);
@@ -171,74 +167,59 @@ export default function Header({
           ? 'Gmail'
           : 'Tài khoản';
 
+  const navOptions = [
+    { value: '/', label: 'Trang chủ' },
+    { value: '/courses', label: 'Khoá học' },
+    ...(!(teacherAccess || user?.role === 'teacher' || user?.role === 'admin')
+      ? [{ value: '/my-reports', label: 'Báo cáo' }]
+      : []),
+    ...(!(user && user.role === 'student' && !teacherAccess)
+      ? [{ value: '/teacher', label: 'Giảng viên' }]
+      : []),
+  ];
+  const activeNavValue = isCourses
+    ? '/courses'
+    : isMyReports
+      ? '/my-reports'
+      : isTeacherArea
+        ? '/teacher'
+        : isHome
+          ? '/'
+          : null;
+
   return (
     <header className="sd-header" data-demo={demo ? '1' : undefined}>
       <div className="sd-navwrap">
-        <Link className="sd-brand" href="/" aria-label="SoDiTEC × RoleFlip – Trang chủ">
-          <SoDiTECxRoleFlipBrand height={28} />
+        <Link className="sd-brand" href="/" aria-label="RoleFlip">
+          <RoleFlipLockup height={28} />
         </Link>
 
-        <nav className="sd-role-nav" aria-label="Điều hướng chính">
-          <Link
-            className={isHome ? 'active' : ''}
-            aria-current={isHome ? 'page' : undefined}
-            href="/"
-          >
-            Trang chủ
-          </Link>
-          <Link
-            className={isCourses ? 'active' : ''}
-            aria-current={isCourses ? 'page' : undefined}
-            href="/courses"
-          >
-            Khoá học
-          </Link>
-          <Link
-            className={isMyReports ? 'active sd-nav-reports' : 'sd-nav-reports'}
-            aria-current={isMyReports ? 'page' : undefined}
-            href="/my-reports"
-          >
-            Báo cáo
-          </Link>
-          <Link
-            className={isTeacherArea ? 'active' : ''}
-            aria-current={isTeacherArea ? 'page' : undefined}
-            href="/teacher"
-          >
-            Giảng viên
-          </Link>
+        <nav aria-label="Điều hướng chính" className="sd-primary-nav">
+          {navOptions.map(({ value, label }) => (
+            <Link
+              key={value}
+              href={value}
+              aria-current={activeNavValue === value ? (path === value ? 'page' : 'location') : undefined}
+            >
+              {label}
+            </Link>
+          ))}
         </nav>
 
-        <div className="sd-header-actions" ref={popRef}>
-          <button
-            type="button"
-            className="sd-signin-pill"
-            style={{
-              background: 'rgba(219, 234, 254, 0.72)',
-              color: '#0b3b66',
-              borderColor: 'rgba(11, 59, 102, 0.22)',
-              fontWeight: 600,
-              paddingLeft: 6,
-            }}
-            onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
-            aria-label="Trò chuyện ngay với Sâu Fein"
-          >
-            <FeinCaterpillar size={26} mood={headerFeinMood} wakeProgress={wakeProgress} />
-            <span className="sd-signin-label">
-              {headerFeinMood === 'waking' ? 'Đang thức…' : 'Fein'}
-            </span>
-          </button>
-
+        <div className="sd-header-actions gap-2" ref={popRef}>
           <div className="sd-pop-wrap">
-            <button
-              type="button"
-              className="sd-icon-pill"
+            <GlassButton
+              size="md"
+              material="clear"
+              className="w-10 !px-0 !text-[#0b3b66]"
               aria-label="Thông báo"
+              aria-haspopup="dialog"
+              aria-expanded={openMenu === 'bell'}
               onClick={() => setOpenMenu((m) => (m === 'bell' ? 'none' : 'bell'))}
             >
-              <Bell size={16} />
-              {unreadCount > 0 && <span className="sd-notif-badge">{unreadCount}</span>}
-            </button>
+              <Bell />
+            </GlassButton>
+            {unreadCount > 0 && <span className="sd-notif-badge pointer-events-none">{unreadCount}</span>}
 
             {openMenu === 'bell' && (
               <div className="sd-popover sd-notif-popover" role="dialog" aria-label="Thông báo">
@@ -294,14 +275,19 @@ export default function Header({
             const { initial, shortLabel } = formatUserPill(user.name);
             return (
               <div className="sd-pop-wrap">
-                <button
-                  type="button"
-                  className="sd-user-pill"
+                <GlassButton
+                  size="md"
+                  material="clear"
+                  className="pl-2 pr-3.5 !text-[#0b3b66]"
+                  aria-haspopup="dialog"
+                  aria-expanded={openMenu === 'user'}
                   onClick={() => setOpenMenu((m) => (m === 'user' ? 'none' : 'user'))}
                 >
-                  <span className="sd-avatar">{initial}</span>
-                  <span className="sd-user-name">{shortLabel}</span>
-                </button>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="sd-avatar">{initial}</span>
+                    <span className="sd-user-name">{shortLabel}</span>
+                  </span>
+                </GlassButton>
 
               {openMenu === 'user' && (
                 <div className="sd-popover sd-user-popover" role="dialog" aria-label="Tài khoản">
@@ -341,20 +327,29 @@ export default function Header({
               </div>
             );
           })() : teacherAccess ? (
-            <button
-              type="button"
-              className="sd-signin-pill"
+            <GlassButton
+              size="md"
+              material="clear"
+              icon={<LogOut />}
+              iconPosition="start"
+              className="text-[#0b3b66]"
               onClick={() => void handleLogout()}
               aria-label="Thoát chế độ giảng viên"
             >
-              <LogOut size={14} />
-              <span className="sd-signin-label">{adminAccess ? 'Admin · Thoát' : 'Giảng viên · Thoát'}</span>
-            </button>
+              {adminAccess ? 'Admin · Thoát' : 'Giảng viên · Thoát'}
+            </GlassButton>
           ) : (
-            <Link href="/login" className="sd-signin-pill" aria-label="Đăng nhập">
-              <User size={14} />
-              <span className="sd-signin-label">Đăng nhập</span>
-            </Link>
+            <GlassButton
+              asChild
+              size="md"
+              material="tinted"
+              icon={<User />}
+              iconPosition="start"
+              className="bg-[#0b3b66] text-white"
+              aria-label="Đăng nhập"
+            >
+              <Link href="/login">Đăng nhập</Link>
+            </GlassButton>
           )}
         </div>
       </div>

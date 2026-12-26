@@ -1,7 +1,10 @@
-import { acceptedFeinVoiceSelection, feinVoiceSample } from '@/lib/fein-voices';
+import { feinVoiceSample } from '@/lib/fein-voices';
+import {
+  consumePrewarmedClauseAudio,
+  setPrewarmedClauseAudio,
+} from '@/lib/fein-global-ticket';
 import { validHelpAudio } from '@/lib/help-audio';
-import { readQuestionAudio } from '@/lib/vbee-preview';
-import { customVoiceConfigured, vbeeAudio, vbeeSpeaking } from '@/lib/vbee';
+import { feinGpuAudioResponse, feinGpuSpeech } from '@/lib/fein-gpu-tts';
 import { requireLearner } from '@/lib/auth';
 import { body, field } from '@/lib/http';
 import { getSession, getLesson, AppError } from '@/lib/store';
@@ -20,29 +23,25 @@ export async function POST(req: Request) {
     const allowedCheckpointPrompt = l.checkpoints.some((c) => c.prompt === text);
     const allowedTurnFeedback = s.turns.some((t) => t.evaluation.feedback === text);
     const allowedHelpIntro = text.startsWith('Bạn đang tạm dừng ở ') && text.length <= 220;
-    const voice = acceptedFeinVoiceSelection(b.voice);
     if (
       !(
         text === feinVoiceSample ||
         validHelpAudio(s.id, text, b.helpTicket) ||
+        validHelpAudio(s.id, spokenTarget, b.helpTicket) ||
         allowedCheckpointPrompt ||
         allowedTurnFeedback ||
         allowedHelpIntro
       )
     )
       throw new AppError('Âm thanh chỉ dành cho lượt trao đổi hiện tại.', 403);
-    if (vbeeSpeaking()) {
-      const prepared =
-        !customVoiceConfigured() && spokenTarget === text && allowedCheckpointPrompt && !voice
-          ? await readQuestionAudio(text)
-          : null;
-      if (prepared) return new Response(new Uint8Array(prepared), { headers: { 'Content-Type':'audio/mpeg', 'Cache-Control':'private, no-store' } });
-      return await vbeeAudio(spokenTarget, req.signal, voice, {
-        stream: Boolean(b.stream),
-        nfeStep: 32,
-      });
+    const t0 = Date.now();
+    const prewarmed = await consumePrewarmedClauseAudio(spokenTarget);
+    if (prewarmed && prewarmed.byteLength > 256) {
+      return feinGpuAudioResponse(prewarmed, { tts_prewarm: Date.now() - t0 });
     }
-    throw new AppError('Dịch vụ giọng nói Fein chưa sẵn sàng.', 503);
+    const audio = await feinGpuSpeech(spokenTarget, { nfeStep: 16, format: 'wav' });
+    setPrewarmedClauseAudio(spokenTarget, Promise.resolve(audio));
+    return feinGpuAudioResponse(audio, { tts_total: Date.now() - t0 });
   } catch (e) {
     return Response.json(
       { error: e instanceof AppError ? e.message : 'Chưa thể phát âm thanh.' },

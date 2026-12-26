@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines,
-  Keyboard,
   Maximize2,
   Mic,
   Minimize2,
@@ -13,8 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import FeinCaterpillar, { FeinLiveStage } from '@/components/FeinCaterpillar';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import { inputChoices } from './CheckpointConversation';
 import { PrerequisiteBridgeCard } from './PrerequisiteBridgeCard';
+import { MathText } from '@/components/MathText';
 import { useSpeech, type InputMode, type AudioServices } from './useSpeech';
 import { stamp, type FeinCoDrawSketch, type PrerequisiteBridge } from '@/lib/types';
 
@@ -90,11 +90,78 @@ export function FeinHelp({
       const res = await fetch('/api/sessions/' + encodeURIComponent(sessionId) + '/help', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ at, question, history: lines.slice(-8).map(line => line.text) }),
+        body: JSON.stringify({
+          at,
+          question,
+          history: lines.slice(-8).map((line) => line.text),
+          stream: true,
+        }),
       });
       if (!res.ok) throw Error();
-      const { reply, audioTicket, evidence, sketch, prerequisite } = await res.json();
-      if (!alive.current) return;
+
+      let reply = '';
+      let audioTicket: string | undefined;
+      let evidence = '';
+      let sketch: FeinCoDrawSketch | undefined;
+      let prerequisite: PrerequisiteBridge | undefined;
+      let leadStarted = false;
+      let leadSpeakPromise: Promise<void> | null = null;
+
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/x-ndjson') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        const processLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          const evt = JSON.parse(trimmed) as {
+            type?: 'lead' | 'done' | 'error';
+            lead?: string;
+            reply?: string;
+            audioTicket?: string;
+            evidence?: string;
+            sketch?: FeinCoDrawSketch;
+            prerequisite?: PrerequisiteBridge;
+            error?: string;
+          };
+          if (evt.type === 'error') throw new Error(evt.error || 'Chưa nhận được phản hồi.');
+          if (evt.type === 'lead' && evt.lead && !leadStarted) {
+            leadStarted = true;
+            if (mode === 'voice' && alive.current && evt.audioTicket) {
+              // Start playing Sentence 1 immediately while Gemini finishes generating the rest!
+              leadSpeakPromise = speech.speak(evt.lead, evt.audioTicket);
+            }
+          } else if (evt.type === 'done' && evt.reply) {
+            reply = evt.reply;
+            audioTicket = evt.audioTicket;
+            evidence = evt.evidence || '';
+            sketch = evt.sketch;
+            prerequisite = evt.prerequisite;
+          }
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let nl = buf.indexOf('\n');
+          while (nl >= 0) {
+            processLine(buf.slice(0, nl));
+            buf = buf.slice(nl + 1);
+            nl = buf.indexOf('\n');
+          }
+        }
+        if (buf.trim()) processLine(buf);
+      } else {
+        const data = await res.json();
+        reply = data.reply;
+        audioTicket = data.audioTicket;
+        evidence = data.evidence || '';
+        sketch = data.sketch;
+        prerequisite = data.prerequisite;
+      }
+
+      if (!alive.current || !reply) return;
       setLastTicket(audioTicket);
       if (sketch) onSketch?.(sketch);
       const marker = typeof evidence === 'string' ? evidence.split(' — ')[0].match(/(\d+):(\d{2})/) : null;
@@ -106,7 +173,19 @@ export function FeinHelp({
       ]);
       setDraft('');
       if (mode === 'voice') {
-        await speech.speak(reply, undefined, audioTicket);
+        if (leadSpeakPromise) {
+          await leadSpeakPromise;
+          // Play ONLY Sentence 2+ so Sentence 1 is never repeated!
+          if (alive.current && audioTicket) {
+            const rest = reply.replace(/^.+?[.!?…]\s*/, '').trim();
+            if (rest && rest !== reply) {
+              await speech.speak(reply, audioTicket, true);
+            }
+          }
+        } else {
+          await speech.speak(reply, audioTicket);
+        }
+        if (alive.current) void start.current();
       }
     } catch {
       if (alive.current) setError('Chưa nhận được phản hồi. Hãy thử lại.');
@@ -116,18 +195,18 @@ export function FeinHelp({
     }
   }
 
-  const introMessage = `Bạn đang tạm dừng ở ${stamp(at)}. Bạn cần Fein giải thích lại phần nào?`;
-  const introSpokenRef = useRef(false);
-  const speakRef = useRef(speech.speak);
-  speakRef.current = speech.speak;
+  const autoMicStartedRef = useRef(false);
 
   useEffect(() => {
-    if (introSpokenRef.current || mode !== 'voice') return;
-    introSpokenRef.current = true;
-    void speakRef.current(introMessage);
-  }, [introMessage, mode]);
+    if (autoMicStartedRef.current || mode === 'chat') return;
+    autoMicStartedRef.current = true;
+    const t = window.setTimeout(() => {
+      if (alive.current) void start.current();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [mode]);
 
-  const latestReply = lines.length >= 2 ? lines[lines.length - 1].text : introMessage;
+  const latestReply = lines.length >= 2 ? lines[lines.length - 1].text : '';
 
   return (
     <aside
@@ -157,7 +236,7 @@ export function FeinHelp({
                   type="button"
                   className="rf-replay"
                   disabled={busy || speech.phase !== 'idle' || speech.speaking}
-                  onClick={() => void speech.speak(latestReply, undefined, lastTicket)}
+                  onClick={() => void speech.speak(latestReply, lastTicket)}
                   aria-label="Nghe lại lời Fein"
                 >
                   <Volume2 size={17} />
@@ -179,10 +258,14 @@ export function FeinHelp({
 
           <div className="rf-dialog-body">
             <div className="rf-conversation" ref={threadRef} aria-live="polite">
-              <p className="rf-fein-message">
-                <strong>Fein</strong>
-                {introMessage}
-              </p>
+              {lines.length === 0 && (
+                <p className="rf-fein-message">
+                  <strong>Fein</strong>
+                  {mode === 'chat'
+                    ? 'Hãy nhập câu hỏi của bạn cho Fein.'
+                    : 'Fein đang lắng nghe — hãy nói hoặc nhập câu hỏi của bạn.'}
+                </p>
+              )}
               {lines.map((line, i) => (
                 <div key={i}>
                   <p className={i % 2 ? 'rf-fein-message' : 'rf-your-message'}>
@@ -204,7 +287,7 @@ export function FeinHelp({
                         </span>
                       )}
                     </strong>
-                    {line.text}
+                    {i % 2 ? <MathText text={line.text} /> : line.text}
                     {line.sourceAt !== undefined && (
                       <span style={{ display: 'block', marginTop: 6 }}>
                         {line.sourceAt <= at + 1 ? (
@@ -245,37 +328,15 @@ export function FeinHelp({
               ))}
             </div>
 
-            <div className="rf-modes" role="group" aria-label="Cách hỏi Fein">
-              {inputChoices.map(({ mode: value, label }) => {
-                const Icon = value === 'voice' ? AudioLines : value === 'dictation' ? Mic : Keyboard;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={mode === value}
-                    onClick={() => setMode(value)}
-                  >
-                    <Icon size={15} />
-                    {label}
-                  </button>
-                );
-              })}
+            <div className="min-w-0 max-w-full overflow-x-auto">
+              <GlassTabs
+                aria-label="Cách hỏi Fein"
+                size="sm"
+                value={mode}
+                onValueChange={(next) => setMode(next as InputMode)}
+                options={inputChoices.map((c) => ({ value: c.mode, label: c.label }))}
+              />
             </div>
-
-            {mode !== 'chat' && (
-              <div className="rf-microphone">
-                <button
-                  type="button"
-                  className="rf-secondary"
-                  disabled={busy || speech.speaking}
-                  onClick={() => (speech.phase === 'listening' ? speech.stop() : void speech.start())}
-                >
-                  <Mic size={15} />
-                  {speech.phase === 'listening' ? 'Dừng micro' : 'Bật micro hỏi Fein'}
-                </button>
-                <small>{speech.heard || 'Nói câu hỏi của bạn, Fein đang lắng nghe.'}</small>
-              </div>
-            )}
 
             <FeinLiveStage
               mood={
@@ -294,7 +355,7 @@ export function FeinHelp({
               audioElement={speech.activeAudio}
               audioLevel={speech.level}
               wakeProgress={speech.wakeProgress}
-              size={152}
+              size={108}
               onPressFein={() => {
                 if (speech.waking) return;
                 if (mode === 'chat') setMode('voice');
@@ -303,7 +364,23 @@ export function FeinHelp({
               }}
             />
 
+            {mode !== 'chat' && (
+              <div className="flex min-w-0 max-w-full items-center justify-between gap-2 overflow-hidden rounded-xl bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
+                <span className="min-w-0 flex-1 truncate">{speech.heard || 'Chạm Fein hoặc nói trực tiếp…'}</span>
+                <button
+                  type="button"
+                  className="shrink-0 font-semibold text-[#0b3b66] hover:underline disabled:opacity-40"
+                  disabled={busy || speech.speaking}
+                  onClick={() => (speech.phase === 'listening' ? speech.stop() : void speech.start())}
+                >
+                  <Mic size={13} className="mr-1 inline" />
+                  {speech.phase === 'listening' ? 'Dừng' : 'Bật mic'}
+                </button>
+              </div>
+            )}
+
             <form
+              className="min-w-0 max-w-full"
               onSubmit={(e) => {
                 e.preventDefault();
                 void ask(draft);
@@ -312,6 +389,7 @@ export function FeinHelp({
               <label htmlFor="rf-help-input">Câu hỏi của bạn</label>
               <textarea
                 id="rf-help-input"
+                className="w-full min-w-0"
                 rows={2}
                 maxLength={1000}
                 placeholder={`Ví dụ: Nhờ Fein giải thích kỹ hơn ý vừa rồi trong «${

@@ -8,6 +8,9 @@ const nextConfig = {
     '*': [
       '.roleflip-data/**',
       '.roleflip-demo-data/**',
+      '.roleflip-preview-data/**',
+      '.roleflip-*-data/**',
+      '*.tsbuildinfo',
       '.next-roleflip-demo/**',
       '*.zip',
       'docs/**',

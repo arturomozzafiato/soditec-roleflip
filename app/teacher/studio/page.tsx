@@ -1,4 +1,4 @@
-import { isTeacher } from '@/lib/auth';
+import { isAdmin, isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { isolatedDemo } from '@/lib/demo-access';
 import { listLMSCourses } from '@/lib/lms-store';
 import Login from '@/components/Login';
@@ -12,6 +12,7 @@ export default async function TeacherStudioPage({
 }: {
   searchParams?: Promise<{ courseId?: string }>;
 }) {
+  await requireAuthenticatedPage('/teacher/studio');
   if (!(await isTeacher())) return <Login demoEnabled={isolatedDemo()} />;
   const courses = listLMSCourses();
   const params = searchParams ? await searchParams : {};
@@ -28,7 +29,7 @@ export default async function TeacherStudioPage({
           <h1>Quản trị học phần</h1>
         </div>
       </div>
-      <StudioClient initialCourses={courses} initialCourseId={initialCourseId} />
+      <StudioClient initialCourses={courses} initialCourseId={initialCourseId} canDeleteCourses={await isAdmin()} />
     </main>
   );
 }

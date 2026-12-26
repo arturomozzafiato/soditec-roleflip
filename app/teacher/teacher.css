@@ -1,15 +1,15 @@
 /* Apple Minimalist Teacher Studio */
 .teacher-studio {
-  --ink: #1d1d1f;
-  --green: #0071e3;
-  --cobalt: #0077ed;
-  --muted: #6e6e73;
-  --line: rgba(0, 0, 0, 0.08);
+  --ink: #0c2340;
+  --green: #1267d6;
+  --cobalt: #0b3b66;
+  --muted: #52637a;
+  --line: rgba(11, 59, 102, 0.1);
   --paper: #ffffff;
   min-height: calc(100vh - 52px);
-  background: #f5f5f7;
+  background: transparent;
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Be Vietnam Pro', 'Inter', system-ui, sans-serif;
+  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, sans-serif;
 }
 
 .teacher-studio .shell {
@@ -455,6 +455,11 @@
 }
 
 .teacher-studio .badge {
+  color: #334155;
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.teacher-studio .badge.green {
   color: #15803d;
   background: rgba(52, 199, 89, 0.14);
 }
@@ -1001,4 +1006,104 @@
 
 @media (prefers-reduced-motion: reduce) {
   .teacher-studio * { scroll-behavior: auto !important; }
+}
+
+
+/* ============================================================
+   RoleFlip Ocean Liquid Glass Surface System (Teacher Studio)
+   ============================================================ */
+.teacher-studio {
+  background: transparent !important;
+}
+
+.teacher-studio .studio-stats > div,
+.teacher-studio .studio-card,
+.teacher-studio .studio-lesson,
+.teacher-studio .studio-login-form,
+.teacher-studio .studio-feature,
+.teacher-studio .panel {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(242, 248, 255, 0.56) 100%) !important;
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  border-radius: 24px;
+  box-shadow:
+    0 14px 36px rgba(11, 59, 102, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94) !important;
+}
+
+.teacher-studio .studio-login-cover {
+  background:
+    radial-gradient(circle at 84% 18%, rgba(56, 163, 241, 0.36) 0%, transparent 52%),
+    linear-gradient(145deg, #072847 0%, #0b3b66 58%, #1267d6 100%) !important;
+  color: #ffffff !important;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 22px 54px rgba(7, 40, 71, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.teacher-studio .studio-login-cover p {
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+
+.teacher-studio .studio-login-cover .studio-kicker {
+  color: #7dd3fc !important;
+}
+
+.teacher-studio .studio-login-cover .login-lesson {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+}
+
+.teacher-studio .studio-login-cover .login-lesson small {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+.teacher-studio .btn,
+.teacher-studio .studio-light-button {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(238, 247, 255, 0.6) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow: 0 4px 14px rgba(11, 59, 102, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: #0b3b66;
+  font-weight: 600;
+}
+
+.teacher-studio .btn.primary {
+  background: linear-gradient(135deg, rgba(11, 59, 102, 0.92) 0%, rgba(18, 103, 214, 0.9) 100%);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+  box-shadow: 0 8px 22px rgba(18, 103, 214, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+@media (max-width: 640px) {
+  .teacher-studio .studio-stats {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+.teacher-studio .studio-nav,
+.teacher-studio .sd-studio-subnav {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.teacher-studio .studio-nav::-webkit-scrollbar,
+.teacher-studio .sd-studio-subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.teacher-studio .field select,
+.teacher-studio .field input:not([type='checkbox']):not([type='radio']),
+.teacher-studio .field textarea {
+  width: 100%;
+}
+
+.teacher-studio select:not(.field select) {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 40px;
 }

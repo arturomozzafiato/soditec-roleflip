@@ -1,4 +1,5 @@
 import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
+import { summarizeLatencyTelemetry } from '@/lib/latency-telemetry';
 import { checkCustomVoiceGpuStatusNonWaking } from '@/lib/vbee';
 
 export const runtime = 'nodejs';
@@ -17,7 +18,10 @@ export async function GET() {
     // ignore
   }
   const status = await checkCustomVoiceGpuStatusNonWaking();
-  return Response.json(status, {
-    headers: { 'Cache-Control': 'private, no-store' },
-  });
+  return Response.json(
+    { ...status, telemetry: summarizeLatencyTelemetry() },
+    {
+      headers: { 'Cache-Control': 'private, no-store' },
+    },
+  );
 }

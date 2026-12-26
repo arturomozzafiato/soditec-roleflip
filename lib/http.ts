@@ -5,10 +5,16 @@ export async function route<T>(fn: () => Promise<T>) {
     await restoreDatabaseFromR2IfNeeded();
     return Response.json(await fn(), { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
-    if (!(err instanceof AppError))
-      console.error('[RoleFlip]', err instanceof Error ? err.message : 'Request failed');
+    if (!(err instanceof AppError)) console.error('[RoleFlip]', err);
+    const errorCode =
+      err instanceof AppError
+        ? undefined
+        : (err as { code?: string } | null)?.code ||
+          (err instanceof Error && err.name ? err.name : 'INTERNAL_ERROR');
     return Response.json(
-      { error: err instanceof AppError ? err.message : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.' },
+      errorCode
+        ? { error: 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.', errorCode }
+        : { error: err instanceof AppError ? err.message : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.' },
       { status: err instanceof AppError ? err.status : 500 },
     );
   }

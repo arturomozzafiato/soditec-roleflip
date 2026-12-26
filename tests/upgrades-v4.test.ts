@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { normalizeBilingualCustomSpeech, normalizeTechnicalSpeech } from '../lib/vbee-pronunciation';
+import { buildSilentMp3Frames } from '../lib/mp3-utils';
+import { feinGpuSpeech } from '../lib/fein-gpu-tts';
 import {
   compileAxesOps,
   compileBarOps,
@@ -21,12 +24,14 @@ import {
 import {
   getCourseJob,
   regenerateLessonVideoFromTranscript,
+  repairCourseJobAudio,
   sanitizeBoards,
   startSyllabusCourseJob,
   waitForCourseJob,
 } from '../lib/course-generator';
 import { getLMSCourse, listPublishedLMSCourses } from '../lib/lms-store';
 import { AppError, getLesson, saveTeacherEditedLesson } from '../lib/store';
+import { mediaDirectory } from '../lib/ingest';
 import { loginWithGmail, loginWithHustSso } from '../lib/users';
 import {
   FEIN_VOICE_PROFILES,
@@ -329,7 +334,7 @@ function runSyncUpgradesAssertions() {
   assert.equal(findAdminVoiceProfileByEmail('duonghuyhoang810@gmail.com')?.id, 'hoang');
   assert.equal(findAdminVoiceProfileByEmail('ngminhvy08@gmail.com')?.id, 'vy');
   assert.equal(normalizeFeinVoiceId('LINH'), 'linh');
-  assert.equal(normalizeFeinVoiceId('unknown-voice'), 'minh');
+  assert.equal(normalizeFeinVoiceId('unknown-voice'), 'linh');
 
   const multiSentence =
     'Chào bạn, Fein nghe rõ rồi! Với phương trình a ích cộng bê bằng không, khi hệ số a khác không, ta tìm được nghiệm duy nhất bằng trừ bê chia a.';
@@ -361,8 +366,13 @@ function runSyncUpgradesAssertions() {
   );
   assert.equal(
     computeSpeechEndWaitMs('Giải thích giúp mình phương trình bậc nhất', true),
-    780,
-    'Complete finalized sentence commits cleanly after 780ms',
+    380,
+    'Complete finalized sentence commits cleanly after 380ms',
+  );
+  assert.equal(
+    computeSpeechEndWaitMs('Trung vị', true),
+    380,
+    'Short complete 2-word Vietnamese answer must commit in 380ms without false incomplete delay',
   );
 
   // Verify 3D plush sleeping & drowsy half-open eyelid sprite layers exist and are valid PNGs
@@ -375,7 +385,7 @@ function runSyncUpgradesAssertions() {
     assert.equal(buf.subarray(1, 4).toString('ascii'), 'PNG');
   }
 
-  // Pre-warmed Sentence 1 cache isolates audio buffers by voiceId
+  // Pre-warmed Sentence 1 cache isolates audio buffers by voiceId and remains reusable within TTL
   const fakeBufMinh = Buffer.from('mp3-minh');
   const fakeBufLinh = Buffer.from('mp3-linh');
   setPrewarmedClauseAudio('Chào bạn!', Promise.resolve(fakeBufMinh), 'minh');
@@ -383,9 +393,108 @@ function runSyncUpgradesAssertions() {
   assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'hoang') === null, 'Different voiceId must not consume wrong voice buffer');
   assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'minh') !== null);
   assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'linh') !== null);
+  assert.ok(consumePrewarmedClauseAudio('Chào bạn!', 'linh') !== null, 'Prewarmed audio stays cached across replay/prefetch reads within TTL');
 }
 
 async function runIsolatedAutonomousAndEditSuite() {
+  process.env.CUSTOM_TTS_URL = 'https://voice-engine.test';
+  process.env.GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-image';
+  process.env.GEMINI_IMAGE_API_KEY = 'image-test-key';
+  delete process.env.ROLEFLIP_FORCE_LOCAL_TTS;
+  delete process.env.ROLEFLIP_FORCE_LOCAL_COURSE_GEN;
+  process.env.GEMINI_API_KEY = 'lecture-test-key';
+  const mockMp3 = buildSilentMp3Frames(17, 24000, 2, 3, 64).bytes;
+  const mockCover = await sharp({ create: { width: 640, height: 360, channels: 3, background: '#249565' } }).png().toBuffer();
+  const originalFetch = globalThis.fetch;
+  let inFlight = 0;
+  let peakInFlight = 0;
+  let verified = true;
+  let imageRequests = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    assert.doesNotMatch(url, /translate_tts|vbee\.vn/);
+    if (url.endsWith('/models/gemini-3.1-flash-image:generateContent')) {
+      imageRequests++;
+      const payload = JSON.parse(String(init?.body));
+      assert.match(payload.contents[0].parts[0].text, /Toán Rời Rạc Autonomous Test/);
+      assert.equal(payload.contents[0].parts[1].inlineData.mimeType, 'image/png');
+      assert.deepEqual(payload.generationConfig.responseModalities, ['IMAGE']);
+      assert.equal(payload.generationConfig.imageConfig.imageSize, '1K');
+      return Response.json({ candidates: [{ content: { parts: [{
+        inlineData: { mimeType: 'image/png', data: mockCover.toString('base64') },
+      }] } }] });
+    }
+    if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+      const payload = JSON.parse(String(init?.body));
+      const source = JSON.parse(payload.contents[0].parts[0].text);
+      const topics = ['Tập hợp và phần tử', 'Quan hệ và ánh xạ'];
+      const isFinal = source.priorBoards?.length === 4;
+      const narration = 'Ta xét tập hợp các quả táo và quả cam để phân biệt quan hệ thuộc tập với quan hệ tập con. Mỗi ký hiệu biểu diễn một mối quan hệ riêng, nên ta sẽ đọc thành lời rồi kiểm tra bằng ví dụ cụ thể trên bảng.';
+      const output = source.lesson
+        ? {
+            description: source.lesson.summary,
+            boards: Array.from({ length: 4 }, (_, index) => ({
+              kind: isFinal ? (index < 3 ? 'example' : 'summary') : 'theory',
+              title: `${source.lesson.title} · ${index + 1}`,
+              layout: 'notes',
+              steps: Array.from({ length: 8 }, () => ({
+                narration,
+                action: { type: 'write', text: 'Táo thuộc tập trái cây' },
+              })),
+            })),
+            checkpoints: isFinal ? [
+              { afterBoardIndex: 1, mode: 'teach', title: 'Khái niệm', prompt: 'Tập hợp là gì?', note: 'Giải thích bằng ví dụ.' },
+              { afterBoardIndex: 3, mode: 'trap', title: 'Phân biệt', prompt: 'Em hãy sửa ký hiệu.', note: 'Nhìn lại định nghĩa.', fallacy: 'Nhầm phần tử với tập con.', explanation: 'Táo là phần tử.' },
+              { afterBoardIndex: 5, mode: 'apply', title: 'Vận dụng', prompt: 'Chọn trái cây.', note: 'Ôn ví dụ.', choices: ['Táo', 'Bàn', 'Ghế', 'Sách'], correctIndex: 0, choiceExplanations: ['Táo là trái cây.', 'Bàn là đồ nội thất.', 'Ghế là đồ nội thất.', 'Sách để đọc.'] },
+            ] : [],
+          }
+        : {
+            title: 'Toán Rời Rạc Autonomous Test',
+            code: 'IT3020',
+            shortDescription: 'Học về tập hợp và quan hệ.',
+            chapters: [{ title: 'Toán rời rạc', lessons: topics.map((title) => ({
+              title, summary: 'Dùng ví dụ để giải thích khái niệm.', keyTopics: ['Tập hợp', 'Phần tử'],
+            })) }],
+          };
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(output) }] } }] });
+    }
+    if (url !== 'https://voice-engine.test/v1/tts') return originalFetch(input, init);
+    const request = JSON.parse(String(init?.body));
+    assert.equal(request.voice_id, 'linh');
+    assert.equal(request.strict_voice, true);
+    assert.equal(request.nfe_step, 16, 'Default course/studio feinGpuSpeech must use nfe_step=16');
+    assert.equal(request.response_format, 'mp3', 'Default course/studio feinGpuSpeech must use mp3');
+    inFlight++;
+    peakInFlight = Math.max(peakInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    inFlight--;
+    return new Response(new Uint8Array(mockMp3), {
+      headers: {
+        'X-Fein-Voice-Id': 'linh',
+        ...(verified ? { 'X-Fein-Voice-Verification': 'verified-speaker-v1' } : {}),
+      },
+    });
+  };
+  await Promise.all(['Một', 'Hai', 'Ba', 'Bốn', 'Năm'].map((text) => feinGpuSpeech(text)));
+  assert.equal(peakInFlight, 1, 'Five simultaneous requests must share one GPU slot by default');
+  const prevConcurrency = process.env.CUSTOM_TTS_CONCURRENCY;
+  process.env.CUSTOM_TTS_CONCURRENCY = '3';
+  peakInFlight = 0;
+  try {
+    await Promise.all(['Sáu', 'Bảy', 'Tám', 'Chín', 'Mười'].map((text) => feinGpuSpeech(text)));
+    assert.equal(peakInFlight, 3, 'CUSTOM_TTS_CONCURRENCY=3 must allow three simultaneous GPU requests');
+    process.env.CUSTOM_TTS_CONCURRENCY = '20';
+    peakInFlight = 0;
+    await Promise.all(Array.from({ length: 20 }, (_, i) => feinGpuSpeech(`Câu kiểm tra số ${i + 1} trên mười GPU.`)));
+    assert.equal(peakInFlight, 20, 'CUSTOM_TTS_CONCURRENCY=20 must dispatch 20 simultaneous requests across 10 GPUs');
+  } finally {
+    if (prevConcurrency === undefined) delete process.env.CUSTOM_TTS_CONCURRENCY;
+    else process.env.CUSTOM_TTS_CONCURRENCY = prevConcurrency;
+  }
+  verified = false;
+  await assert.rejects(feinGpuSpeech('Chưa xác minh giọng'), /chưa xác nhận/);
+  verified = true;
+
   const lecturer = loginWithHustSso({
     email: 'thay.minh@hust.edu.vn',
     name: 'TS. Trịnh Nhật Minh',
@@ -414,12 +523,38 @@ async function runIsolatedAutonomousAndEditSuite() {
   const finished = getCourseJob(job.id);
   assert.equal(finished.status, 'completed', finished.error);
   assert.equal(finished.lessons.length, 2);
+  assert.equal(finished.targetLessonCount, null);
+  assert.ok(finished.lessons.every(({ duration }) => duration >= 360 && duration <= 1800));
+  assert.ok(finished.lessons.every(({ lessonId }) => getLesson(lessonId).feinVoiceVersion?.includes('|linh|')));
   assert.ok(finished.courseId, 'autoPublish=true must automatically publish the generated LMS course');
 
   const publishedCourses = listPublishedLMSCourses();
   assert.ok(publishedCourses.some((c) => c.id === finished.courseId));
   const course = getLMSCourse(finished.courseId!);
   assert.ok(course && course.published);
+  assert.equal(course.bannerSource, 'gemini', finished.coverError);
+  assert.match(course.bannerUrl, /\.webp$/);
+  const cover = readFileSync(join(mediaDirectory(), course.bannerUrl.split('/').at(-1)!));
+  const coverMetadata = await sharp(cover).metadata();
+  assert.equal(coverMetadata.width, 1280);
+  assert.equal(coverMetadata.height, 720);
+  const gap = await sharp(cover).extract({ left: 1040, top: 651, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok(gap.every((channel, index) => Math.abs(channel - [36, 149, 101][index]) < 8),
+    'The background remains visible between Fein and the RoleFlip wordmark');
+  for (const area of [{ left: 970, width: 65 }, { left: 1050, width: 204 }]) {
+    const region = await sharp(cover).extract({ ...area, top: 632, height: 48 }).toBuffer();
+    const logoPart = await sharp(region).stats();
+    assert.ok(logoPart.channels[2].stdev > 12, 'Both the mascot and wordmark are present');
+  }
+
+  const retiredAudio = getLesson(finished.lessons[0].lessonId).video.src;
+  repairCourseJobAudio(finished.id);
+  await waitForCourseJob(finished.id);
+  const repaired = getCourseJob(finished.id);
+  assert.equal(repaired.status, 'completed', repaired.error);
+  assert.ok(repaired.retiredAudioUrls?.includes(retiredAudio));
+  assert.notEqual(getLesson(repaired.lessons[0].lessonId).video.src, retiredAudio);
+  assert.equal(imageRequests, 1, 'Revoicing preserves the existing homepage image');
 
   // Verify every generated lesson has non-empty boards AND supports full post-generation editing even while published!
   const firstLessonId = finished.lessons[0].lessonId;
@@ -475,6 +610,70 @@ async function runIsolatedAutonomousAndEditSuite() {
   assert.equal(regenerated.published, true);
   assert.equal(regenerated.whiteboard?.boards[0].title, 'Tập hợp minh hoạ bằng Xe đẩy hàng');
   assert.ok(regenerated.duration > 1);
+
+  const { enqueueCourseTask } = await import('../lib/course-tasks');
+  const { POST: runCloudWorker } = await import('../app/api/teacher/ai-course/[jobId]/work/route');
+  Object.assign(process.env, {
+    COURSE_TASKS_QUEUE: 'projects/test-project/locations/asia-southeast1/queues/courses',
+    PUBLIC_ORIGIN: 'https://roleflip.test',
+    ROLEFLIP_COOKIE_SECRET: 'test-cloud-signing-key',
+    ROLEFLIP_R2_DB_SYNC: '1',
+    ROLEFLIP_R2_DB_ALLOW_EMPTY: '1',
+    R2_ACCOUNT_ID: 'test-account',
+    R2_BUCKET_NAME: 'test-bucket',
+    R2_ACCESS_KEY_ID: 'test-access-id',
+    R2_SECRET_ACCESS_KEY: 'test-r2-key',
+    R2_PUBLIC_BASE_URL: 'https://media.test',
+    CUSTOM_TTS_API_KEY: 'test-gpu-key',
+    GEMINI_IMAGE_VERTEX_PROJECT: 'test-project',
+  });
+  const mockProviders = globalThis.fetch;
+  const uploads = new Map<string, string>();
+  let holds = 0;
+  type QueuedRequest = { url: string; headers: Record<string, string>; body: string };
+  const tasks: QueuedRequest[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'metadata.google.internal') return Response.json({ access_token: 'test' });
+    if (url.hostname === 'cloudtasks.googleapis.com') {
+      tasks.push(JSON.parse(String(init?.body)).task.httpRequest as QueuedRequest);
+      return Response.json({});
+    }
+    if (url.hostname === 'test-account.r2.cloudflarestorage.com') {
+      if (init?.method !== 'PUT') return new Response(null, { status: 404 });
+      uploads.set(url.pathname, new Headers(init.headers).get('content-type') ?? '');
+      return new Response(null, { status: 200, headers: { etag: '"test-r2-etag"' } });
+    }
+    if (url.hostname === 'voice-engine.test' && url.pathname === '/v1/hold') {
+      holds++;
+      return Response.json({ held: true });
+    }
+    if (url.hostname === 'aiplatform.googleapis.com') {
+      assert.match(url.pathname, /projects\/test-project\/locations\/global\/publishers\/google\/models/);
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test');
+    }
+    return mockProviders(input, init);
+  };
+
+  const queued = await startSyllabusCourseJob({
+    file: pdf, ownerId: lecturer.id, targetLessonCount: 1, customTitle: 'Toán Rời Rạc Autonomous Test',
+    courseCode: 'IT3020', autonomous: true, autoPublish: true,
+  });
+  await enqueueCourseTask(queued.id);
+  assert.equal(getCourseJob(queued.id).status, 'planning', 'Submission leaves the work to Cloud Tasks');
+  assert.equal(uploads.get('/test-bucket/state/roleflip.sqlite.enc'), 'application/octet-stream');
+  assert.equal(tasks.length, 1);
+  const task = tasks[0];
+  const workerResponse = await runCloudWorker(new Request(task.url, {
+    method: 'POST', headers: task.headers, body: Buffer.from(task.body, 'base64').toString('utf8'),
+  }), { params: Promise.resolve({ jobId: queued.id }) });
+  assert.equal(workerResponse.status, 200, await workerResponse.clone().text());
+  const completedInCloud = getCourseJob(queued.id);
+  assert.equal(completedInCloud.status, 'completed', completedInCloud.error);
+  assert.equal(getLMSCourse(completedInCloud.courseId!).published, true);
+  assert.ok([...uploads.values()].includes('audio/mpeg'));
+  assert.ok([...uploads.values()].includes('image/webp'));
+  assert.equal(holds, 1, 'The worker keeps the GPU active without a browser request');
 
   // Verify adminLogin server-side validation via Next headers mock or direct AppError check on wrong code
   const { adminLogin, matchAdminProfileByCode } = await import('../lib/auth');

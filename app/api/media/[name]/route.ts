@@ -27,6 +27,7 @@ const MIME_BY_EXT: Record<string, string> = {
   '.mp4': 'video/mp4',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.webp': 'image/webp',
 };
 
 async function serve(request: Request, { params }: RouteContext, head: boolean) {
@@ -63,7 +64,7 @@ async function serve(request: Request, { params }: RouteContext, head: boolean) 
     });
   }
 
-  if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp4|mp3|wav)$/i.test(name))
+  if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp4|mp3|wav|webp)$/i.test(name))
     return new Response(null, { status: 404 });
 
   const filePath = path.join(mediaDirectory(), name);

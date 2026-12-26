@@ -17,10 +17,10 @@ import type {
   TimedExamAttempt,
 } from './lms-types';
 
-let initialized = false;
+let initializedDb: ReturnType<typeof db> | undefined;
 function lmsDb() {
   const d = db();
-  if (initialized) return d;
+  if (initializedDb === d) return d;
   d.exec(`
     CREATE TABLE IF NOT EXISTS lms_courses (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lms_libraries (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -43,12 +43,13 @@ function lmsDb() {
     const insDisc = d.prepare('INSERT OR IGNORE INTO lms_discussions VALUES (?,?,?)');
     for (const p of SEED_DISCUSSIONS) insDisc.run(p.id, p.courseId, JSON.stringify(p));
   }
-  initialized = true;
+  initializedDb = d;
   return d;
 }
 
 export function purgeAllCoursesAndLessons(): void {
   const d = lmsDb();
+  courseCleanCache.clear();
   for (const tbl of [
     'lms_courses',
     'lms_libraries',
@@ -125,23 +126,94 @@ export function listPublishedLMSCourses(): LMSCourse[] {
   return listLMSCourses().filter(isCoursePublic);
 }
 
+const courseCleanCache = new Map<string, { raw: string; cleaned: LMSCourse }>();
+
+function parseCleanCourseCached(id: string, rawData: string): LMSCourse {
+  const cached = courseCleanCache.get(id);
+  if (cached && cached.raw === rawData) return cached.cleaned;
+  const cleaned = cleanCourse(JSON.parse(rawData) as LMSCourse);
+  if (courseCleanCache.size > 100) {
+    const oldest = courseCleanCache.keys().next().value;
+    if (oldest) courseCleanCache.delete(oldest);
+  }
+  courseCleanCache.set(id, { raw: rawData, cleaned });
+  return cleaned;
+}
+
 export function listLMSCourses(): LMSCourse[] {
   return lmsDb()
-    .prepare('SELECT data FROM lms_courses ORDER BY rowid ASC')
+    .prepare('SELECT id, data FROM lms_courses ORDER BY rowid ASC')
     .all()
-    .map((r) => cleanCourse(JSON.parse(String(r.data)) as LMSCourse));
+    .map((r) => parseCleanCourseCached(String(r.id), String(r.data)));
 }
 
 export function getLMSCourse(courseId: string): LMSCourse {
   const row = lmsDb().prepare('SELECT data FROM lms_courses WHERE id=?').get(courseId);
   if (!row) throw new AppError('Không tìm thấy khoá học.', 404);
-  return cleanCourse(JSON.parse(String(row.data)) as LMSCourse);
+  return parseCleanCourseCached(courseId, String(row.data));
 }
 
 export function saveLMSCourse(course: LMSCourse): LMSCourse {
   lmsDb().prepare('INSERT OR REPLACE INTO lms_courses VALUES (?,?)').run(course.id, JSON.stringify(course));
   import('./db-cloud-sync').then((m) => m.scheduleDatabaseCloudSync()).catch(() => {});
   return course;
+}
+
+export function deleteLMSCourse(courseId: string): void {
+  const d = lmsDb();
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = d.prepare('SELECT 1 FROM lms_courses WHERE id=?').get(courseId);
+    if (!existing) throw new AppError('Không tìm thấy khoá học.', 404);
+    const hasJobs = d.prepare("SELECT 1 FROM sqlite_master WHERE name='course_jobs'").get();
+    if (hasJobs) {
+      const active = d.prepare(`
+        SELECT 1 FROM course_jobs
+        WHERE json_extract(data, '$.courseId')=?
+          AND json_extract(data, '$.status') IN ('planning','scripting','voicing')
+      `).get(courseId);
+      if (active) throw new AppError('Khoá học đang xử lý. Vui lòng đợi tiến trình kết thúc trước khi xoá.', 409);
+      d.prepare(`
+        DELETE FROM course_job_sources WHERE job_id IN
+          (SELECT id FROM course_jobs WHERE json_extract(data, '$.courseId')=?)
+      `).run(courseId);
+      d.prepare("DELETE FROM course_jobs WHERE json_extract(data, '$.courseId')=?").run(courseId);
+    }
+    const retained = new Map<string, string>();
+    for (const course of listLMSCourses()) {
+      if (course.id === courseId) continue;
+      for (const section of course.sections) {
+        for (const subsection of section.subsections) {
+          for (const unit of subsection.units) {
+            for (const component of unit.components) {
+              if (component.roleflipLessonId) retained.set(component.roleflipLessonId, course.id);
+            }
+          }
+        }
+      }
+    }
+    const lessons = d.prepare("SELECT id FROM lessons WHERE json_extract(data, '$.courseId')=?").all(courseId);
+    for (const { id } of lessons) {
+      const remainingCourse = retained.get(String(id));
+      if (remainingCourse) {
+        d.prepare("UPDATE lessons SET data=json_set(data, '$.courseId', ?) WHERE id=?").run(remainingCourse, id);
+        continue;
+      }
+      d.prepare('DELETE FROM submissions WHERE session_id IN (SELECT id FROM sessions WHERE lesson_id=?)').run(id);
+      d.prepare('DELETE FROM sessions WHERE lesson_id=?').run(id);
+      d.prepare('DELETE FROM overviews WHERE lesson_id=?').run(id);
+      d.prepare('DELETE FROM lessons WHERE id=?').run(id);
+    }
+    for (const table of ['lms_enrollments', 'lms_submissions', 'lms_exam_attempts', 'lms_discussions']) {
+      d.prepare(`DELETE FROM ${table} WHERE course_id=?`).run(courseId);
+    }
+    d.prepare('DELETE FROM lms_courses WHERE id=?').run(courseId);
+    d.exec('COMMIT');
+  } catch (error) {
+    d.exec('ROLLBACK');
+    throw error;
+  }
+  courseCleanCache.delete(courseId);
 }
 
 export function createLMSCourse(input: {

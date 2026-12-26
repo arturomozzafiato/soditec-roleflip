@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { isTeacher } from '@/lib/auth';
+import { isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { listCourseJobs } from '@/lib/course-generator';
 import { isolatedDemo } from '@/lib/demo-access';
 import Login from '@/components/Login';
@@ -9,6 +9,7 @@ import AiCourseStudioClient from '@/components/lms/AiCourseStudioClient';
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherAiCoursePage() {
+  await requireAuthenticatedPage('/teacher/ai-course');
   if (!(await isTeacher())) return <Login demoEnabled={isolatedDemo()} />;
   const jobs = listCourseJobs(25);
 

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { isTeacher } from '@/lib/auth';
+import { isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { isolatedDemo } from '@/lib/demo-access';
 import {
   computeStudentProgress,
@@ -20,6 +20,7 @@ export default async function TeacherInstructorPage({
 }: {
   searchParams: Promise<{ courseId?: string }>;
 }) {
+  await requireAuthenticatedPage('/teacher/instructor');
   if (!(await isTeacher())) return <Login demoEnabled={isolatedDemo()} />;
   const params = await searchParams;
   const allCourses = listLMSCourses();
@@ -54,11 +55,6 @@ export default async function TeacherInstructorPage({
   const attempts = listExamAttempts(courseId);
   const submissions = listSubmissions(courseId);
 
-  const featuredCourseNumbers = new Set(['Latex01', 'Dsa01', 'STAT101', 'MI1141']);
-  const quickCourses = allCourses.filter(
-    (c) => featuredCourseNumbers.has(c.number) || c.id === course.id,
-  );
-
   return (
     <main className="shell studio-page">
       <TeacherNav courseId={course.id} />
@@ -68,17 +64,6 @@ export default async function TeacherInstructorPage({
           <p>
             <strong>{course.title}</strong> ({course.number}) · Ghi danh MSSV, phổ điểm, chấm lại bài tập, bù giờ thi, tự luận ORA &amp; cấp chứng chỉ.
           </p>
-        </div>
-        <div className="actions" style={{ flexWrap: 'wrap' }}>
-          {quickCourses.map((c) => (
-            <Link
-              key={c.id}
-              href={'/teacher/instructor?courseId=' + encodeURIComponent(c.id)}
-              className={'btn small' + (c.id === course.id ? ' primary' : '')}
-            >
-              {c.number}
-            </Link>
-          ))}
         </div>
       </div>
       <InstructorClient

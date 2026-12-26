@@ -3,6 +3,8 @@ import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId, type FeinVoiceId } from '.
 import { secret } from './store';
 
 // Short-lived in-memory pre-synthesis cache so Sentence 1 & Sentence 2 GPU audio start generating BEFORE browser round-trip!
+const MAX_PREWARM_ENTRIES = 80;
+const PREWARM_TTL_MS = 90_000;
 const inflightClauseAudio = new Map<string, { exp: number; promise: Promise<Buffer | null> }>();
 
 function cacheKey(clause: string, voiceId?: unknown): string {
@@ -19,7 +21,20 @@ export function setPrewarmedClauseAudio(
   for (const [k, v] of inflightClauseAudio) {
     if (v.exp < now) inflightClauseAudio.delete(k);
   }
-  inflightClauseAudio.set(cacheKey(clause, voiceId), { exp: now + 45_000, promise });
+  const key = cacheKey(clause, voiceId);
+  if (!inflightClauseAudio.has(key) && inflightClauseAudio.size >= MAX_PREWARM_ENTRIES) {
+    const oldest = inflightClauseAudio.keys().next().value;
+    if (oldest) inflightClauseAudio.delete(oldest);
+  }
+  // Evict failed/null entries automatically so subsequent calls can retry cleanly.
+  const guarded = promise.then((buf) => {
+    if (!buf || buf.byteLength === 0) {
+      const current = inflightClauseAudio.get(key);
+      if (current?.promise === guarded) inflightClauseAudio.delete(key);
+    }
+    return buf;
+  });
+  inflightClauseAudio.set(key, { exp: now + PREWARM_TTL_MS, promise: guarded });
 }
 
 export function consumePrewarmedClauseAudio(
@@ -29,8 +44,10 @@ export function consumePrewarmedClauseAudio(
   const key = cacheKey(clause, voiceId);
   const entry = inflightClauseAudio.get(key);
   if (!entry) return null;
-  inflightClauseAudio.delete(key);
-  if (entry.exp < Date.now()) return null;
+  if (entry.exp < Date.now()) {
+    inflightClauseAudio.delete(key);
+    return null;
+  }
   return entry.promise;
 }
 

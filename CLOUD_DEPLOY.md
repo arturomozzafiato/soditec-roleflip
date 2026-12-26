@@ -109,6 +109,34 @@ Firebase App Hosting nhận mã nguồn tự động từ 1 kho GitHub riêng t�
 
 ---
 
+### Hàng đợi tạo khóa học và GPU giọng Khánh Linh
+
+App Hosting đọc và ghi SQLite tại `ROLEFLIP_R2_DB_KEY` khi `ROLEFLIP_R2_DB_SYNC=1`. Bản demo chạy trên máy dùng SQLite tại máy. Giữ `ROLEFLIP_DB_SNAPSHOT_SECRET` ổn định và riêng với khoá phiên đăng nhập. Khi khởi tạo môi trường mới, chuẩn bị trước một snapshot SQLite hợp lệ đã mã hoá hoặc dùng `ROLEFLIP_R2_DB_ALLOW_EMPTY=1` trong lần khởi tạo đầu tiên. Mỗi ngày có ghi dữ liệu, hệ thống giữ một bản sao mã hoá luân phiên theo ngày UTC (`.backup-0` đến `.backup-6`). Khi cần khôi phục, xác minh nội dung bản sao, giữ lại đối tượng hiện hành và cập nhật có điều kiện theo ETag trước khi khởi động lại backend.
+
+Backend `roleflip` dùng Cloud Tasks để chạy tiếp sau khi trình duyệt đóng. SQLite được sao lưu vào R2 trước khi API xác nhận đã nhận job. Các task gửi lại request cho đến khi job hoàn tất, gặp lỗi cần xử lý hoặc tới bước chờ duyệt. Trong thời gian xử lý, worker gửi yêu cầu giữ GPU hoạt động. Cloud Run có thể scale về 0 sau khi các yêu cầu GPU kết thúc.
+
+1. Bật API và tạo queue tại Singapore. Nếu queue đã tồn tại, dùng `update` với cùng tham số.
+
+   ```powershell
+   gcloud services enable cloudtasks.googleapis.com --project roleflip-a4e00
+   gcloud tasks queues create roleflip-course-generation --project roleflip-a4e00 --location asia-southeast1 --max-concurrent-dispatches 8 --max-attempts=-1 --min-backoff 2s --max-backoff 10s
+   gcloud tasks queues add-iam-policy-binding roleflip-course-generation --project roleflip-a4e00 --location asia-southeast1 --member "serviceAccount:firebase-app-hosting-compute@roleflip-a4e00.iam.gserviceaccount.com" --role roles/cloudtasks.enqueuer
+   ```
+
+2. Dùng cùng secret `CUSTOM_TTS_API_KEY` cho App Hosting và GPU. Cấp quyền bằng `firebase apphosting:secrets:grantaccess CUSTOM_TTS_API_KEY --backend roleflip --project roleflip-a4e00` và cấp quyền đọc secret cho service account đang chạy `roleflip-voice`. Đảm bảo mẫu giọng Khánh Linh có trong `voice-models/linh` với `ref_anchor.wav` và `ref_anchor.txt`.
+3. Triển khai GPU trước bằng `voice-engine/deploy-cloudrun-gpu.ps1` từ thư mục `voice-engine`. Khi gọi `/v1/tts` với `voice_id: "linh"` và `strict_voice: true`, kiểm tra ba header `X-Fein-Voice-Id: linh`, `X-Fein-Voice-Verification: verified-speaker-v1` và `X-Fein-Device: cuda`. Sau đó triển khai backend `roleflip` với `COURSE_TASKS_QUEUE` trong `apphosting.yaml`. Tăng `CUSTOM_TTS_VERSION` khi thay checkpoint hoặc mẫu giọng.
+4. Gửi năm khóa ở chế độ tự động, đợi giao diện xác nhận rồi đóng Edge. Mở lại để kiểm tra tiến độ có tăng và cả năm job đã tạo đủ audio Khánh Linh. Kiểm tra Cloud Run thu gọn sau khi hàng đợi hết việc. Với khóa đã có audio cũ, dùng **Lồng tiếng lại tất cả bài** để giữ nguyên liên kết bài học.
+
+### Ảnh bìa khóa học
+
+`GEMINI_IMAGE_MODEL` bật tạo ảnh khi khóa hoàn tất. App Hosting đặt `GEMINI_IMAGE_VERTEX_PROJECT` để gọi `gemini-3.1-flash-image` (Nano Banana 2) qua endpoint global của Google Cloud. Bật API `aiplatform.googleapis.com`, bảo đảm dự án có thanh toán và cấp `roles/aiplatform.user` cho tài khoản dịch vụ của backend. Mỗi yêu cầu tạo một ảnh 1K. Với môi trường dùng Gemini Developer API, bỏ `GEMINI_IMAGE_VERTEX_PROJECT` và dùng `GEMINI_IMAGE_API_KEY` hoặc `GEMINI_API_KEY`.
+
+Khi ảnh minh họa đã tạo, server ghép logo ở góc phải dưới với Sâu Fein nền trong suốt bên trái và chữ RoleFlip bên phải, lưu WebP lên R2 và cập nhật ảnh bìa ở trang chủ. Nếu Gemini gặp lỗi, khóa học vẫn được lưu và màn hình giảng viên hiện nút **Thử tạo lại ảnh bìa**.
+
+Sau khi lồng tiếng lại khóa cũ, kiểm tra các bài đang phát từ tệp mới và trạng thái đã được đồng bộ lên R2 trước khi dọn các tệp MP3 đã thay thế. Tiến trình lồng tiếng lại ghi các đường dẫn cũ trong `retiredAudioUrls` để đối chiếu với các bài còn tham chiếu đến chúng.
+
+Với lô năm khóa demo, workflow `roleflip-retire-demo-audio` đợi đúng năm Cloud Task này kết thúc. Cloud Run Job cùng tên dùng bản sao SQLite trên R2 để xác minh đủ 176 bài đã xuất bản, từng tệp thay thế có xác nhận giọng Khánh Linh và trả về âm thanh từ R2, và tệp cũ không còn được tham chiếu. `scripts/retire-course-audio.ts` mặc định chỉ kiểm tra. Chỉ chế độ `apply` mới xóa các đối tượng MP3 cũ có trong danh sách lô đã duyệt.
+
 ## Bước 5: Gắn Tên miền chính (`soditec.edu.vn`) nối Firebase App Hosting với Cloudflare DNS
 1. Trong **Firebase Console → App Hosting → chọn backend `roleflip-web` → tab Settings → Domains → Add custom domain**.
 2. Nhập `soditec.edu.vn` → Firebase sẽ hiển thị các bản ghi xác minh (`TXT` và `A` / `CNAME`).

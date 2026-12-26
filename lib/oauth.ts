@@ -147,6 +147,35 @@ export function getOAuthConfig(): EffectiveOAuthConfig {
   };
 }
 
+export function isLocalOAuthRequest(req: Request): boolean {
+  if (process.env.K_SERVICE) return false;
+  const authority = req.headers.get('host') || new URL(req.url).host;
+  const host = authority.replace(/:\d+$/, '').toLowerCase();
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
+}
+
+export function publicOAuthProviderStatus(req: Request, isAdmin: boolean, cfg = getOAuthConfig()) {
+  const origin = resolvePublicOrigin(req);
+  return {
+    googleRedirectReady: cfg.googleRedirectReady,
+    googlePopupReady: cfg.googlePopupReady,
+    googleClientId: cfg.googleClientId || null,
+    firebaseGoogleReady: cfg.firebaseGoogleReady,
+    firebaseConfig: cfg.firebaseGoogleReady
+      ? { apiKey: cfg.firebaseApiKey, authDomain: cfg.firebaseAuthDomain, projectId: cfg.firebaseProjectId }
+      : null,
+    hustRedirectReady: cfg.hustRedirectReady,
+    microsoftClientId: cfg.microsoftClientId || null,
+    microsoftTenantId: cfg.microsoftTenantId,
+    canConfigureInUi: isAdmin || isLocalOAuthRequest(req),
+    callbackUrls: {
+      origin,
+      google: `${origin}/api/auth/google/callback`,
+      hust: `${origin}/api/auth/hust/callback`,
+    },
+  };
+}
+
 export function resolvePublicOrigin(req: Request): string {
   const configured = (process.env.PUBLIC_ORIGIN || process.env.NEXT_PUBLIC_APP_URL || '').trim();
   if (configured) return configured.replace(/\/+$/, '');

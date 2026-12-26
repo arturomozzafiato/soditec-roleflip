@@ -1,7 +1,10 @@
-import { isTeacher, requireTeacher } from '@/lib/auth';
+import { isAdmin, isTeacher, requireTeacher } from '@/lib/auth';
+import { databaseCloudSyncEnabled, flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
+import { AppError } from '@/lib/store';
 import { body, route } from '@/lib/http';
 import {
   computeStudentProgress,
+  deleteLMSCourse,
   getEnrollment,
   getLMSCourse,
   listDiscussions,
@@ -42,9 +45,20 @@ export async function PUT(req: Request, { params }: Ctx) {
     await requireTeacher();
     const { courseId } = await params;
     const id = decodeURIComponent(courseId);
-    getLMSCourse(id);
     const payload = (await body(req)) as LMSCourse;
+    getLMSCourse(id);
     const saved = saveLMSCourse({ ...payload, id });
+    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
     return { course: saved };
+  });
+}
+
+export function DELETE(_req: Request, { params }: Ctx) {
+  return route(async () => {
+    if (!(await isAdmin())) throw new AppError('Chỉ quản trị viên mới có quyền xoá học phần.', 403);
+    const { courseId } = await params;
+    deleteLMSCourse(courseId);
+    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
+    return { ok: true };
   });
 }

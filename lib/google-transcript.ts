@@ -534,7 +534,7 @@ export async function geminiSpeechTranscript(
             },
           ],
           generationConfig: {
-            thinkingConfig: { thinkingBudget: 256 },
+            thinkingConfig: { thinkingBudget: 0 },
             responseMimeType: 'application/json',
             responseJsonSchema: {
               type: 'object',

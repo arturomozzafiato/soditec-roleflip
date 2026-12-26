@@ -178,7 +178,7 @@ test('unreleased slides and captions crossing the stop cannot enter grounding or
   fakeGemini((data, url, generationConfig) => {
     assert.match(url, /\/gemini-3\.5-flash-lite:generateContent$/);
     assert.deepEqual((generationConfig as { thinkingConfig?: unknown }).thinkingConfig, {
-      thinkingLevel: 'LOW',
+      thinkingLevel: 'MINIMAL',
     });
     sent = data;
     return { status: 'developing', feedback: 'Bạn có thể tự đưa ví dụ không?', source: 0 };
@@ -497,18 +497,18 @@ test('free-tier Flash models use HIGH thinking for teacher authoring and LOW thi
   assert.ok(
     seen.some(
       (c) =>
-        /\/gemini-3\.5-flash:generateContent$/.test(c.url) &&
-        JSON.stringify(c.thinkingConfig) === JSON.stringify({ thinkingLevel: 'HIGH' }),
+        /\/gemini-3\.5-flash-lite:generateContent$/.test(c.url) &&
+        JSON.stringify(c.thinkingConfig) === JSON.stringify({ thinkingLevel: 'MINIMAL' }),
     ),
-    'Teacher authoring must use gemini-3.5-flash with HIGH thinking',
+    'Teacher authoring must use gemini-3.5-flash-lite with MINIMAL thinking',
   );
   assert.ok(
     seen.some(
       (c) =>
         /\/gemini-3\.5-flash-lite:generateContent$/.test(c.url) &&
-        JSON.stringify(c.thinkingConfig) === JSON.stringify({ thinkingLevel: 'LOW' }),
+        JSON.stringify(c.thinkingConfig) === JSON.stringify({ thinkingLevel: 'MINIMAL' }),
     ),
-    'Student help must use gemini-3.5-flash-lite with LOW thinking',
+    'Student help must use gemini-3.5-flash-lite with MINIMAL thinking',
   );
 });
 

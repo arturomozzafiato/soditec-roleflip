@@ -1,5 +1,5 @@
 import { isolatedDemo } from '@/lib/demo-access';
-import { currentUser, isTeacher } from '@/lib/auth';
+import { currentUser, isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { getLesson, listFinished, savedOverview } from '@/lib/store';
 import { sampleCohortFor } from '@/lib/reports';
 import { demo } from '@/lib/demo';
@@ -17,11 +17,12 @@ export default async function ReportPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ sample?: string; session?: string }>;
 }) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  await requireAuthenticatedPage('/teacher/reports/' + encodeURIComponent(id));
   if (!(await isTeacher())) {
     const user = await currentUser();
     return <Login demoEnabled={isolatedDemo()} loggedInStudent={user?.role === 'student' ? user : null} />;
   }
-  const [{ id }, sp] = await Promise.all([params, searchParams]);
   let lesson;
   try {
     lesson = getLesson(id);

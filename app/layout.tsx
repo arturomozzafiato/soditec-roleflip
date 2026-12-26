@@ -1,26 +1,28 @@
 import type { Metadata } from 'next';
+import 'katex/dist/katex.min.css';
 import './globals.css';
 import './studio.css';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import FeinGlobalAssistant from '@/components/FeinGlobalAssistant';
+import { GlassToaster } from '@/components/liquid-glass/glass-toast';
 import { currentUser, isTeacher } from '@/lib/auth';
 import { isolatedDemo } from '@/lib/demo-access';
 
 export const metadata: Metadata = {
   title: {
-    default: 'SoDiTEC × RoleFlip — Học sâu qua đối thoại cùng Fein',
-    template: '%s · SoDiTEC × RoleFlip',
+    default: 'RoleFlip',
+    template: '%s · RoleFlip',
   },
   description:
-    'Nền tảng học tập đối thoại giọng nói trực tiếp cùng Trợ lý AI Fein của CLB SoDiTEC.',
+    'Nền tảng học tập đối thoại giọng nói trực tiếp & bảng trắng 60fps cùng Sâu Fein trên RoleFlip.',
   icons: {
-    icon: '/brand/roleflip-mark.svg',
+    icon: '/fein-avatar/Fein-SoDiTEC.png',
   },
   openGraph: {
-    title: 'SoDiTEC × RoleFlip — Học sâu qua đối thoại cùng Fein',
+    title: 'RoleFlip',
     description: 'Chạm vào Sâu Fein để trò chuyện trực tiếp bằng giọng nói và học sâu bản chất.',
-    images: ['/brand/og-soditec-x-roleflip.png'],
+    images: ['/fein-avatar/Fein-SoDiTEC.png'],
   },
 };
 
@@ -40,6 +42,10 @@ export default async function Layout({ children }: { children: React.ReactNode }
         <Header demo={isolatedDemo()} initialUser={user} initialTeacher={teacher} />
         <div className="sd-main-wrap">{children}</div>
         <FeinGlobalAssistant />
+        <GlassToaster
+          title="RoleFlip"
+          labels={{ less: 'Thu gọn', clear: 'Xoá hết' }}
+        />
         <Footer />
       </body>
     </html>

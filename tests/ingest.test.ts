@@ -272,6 +272,8 @@ test('Gemini STT provides cloud speech fallback and surfaces in capabilities whe
     'ROLEFLIP_VBEE_BRIDGE_URL',
     'VBEE_APP_ID',
     'VBEE_API_TOKEN',
+    'CUSTOM_TTS_URL',
+    'ROLEFLIP_FORCE_LOCAL_TTS',
   ] as const;
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   for (const k of keys) delete process.env[k];
@@ -295,11 +297,15 @@ test('Gemini STT provides cloud speech fallback and surfaces in capabilities whe
     assert.deepEqual(cap, {
       stt: true,
       sttEngine: 'gemini',
-      ttsEngine: 'vbee',
-      tts: true,
+      ttsEngine: null,
+      tts: false,
       gemini: true,
       ollama: false,
     });
+    process.env.CUSTOM_TTS_URL = 'https://voice-engine.test';
+    const withGpu = await (await getCapabilities()).json();
+    assert.equal(withGpu.tts, true);
+    assert.equal(withGpu.ttsEngine, 'custom');
     const transcript = await geminiSpeechTranscript(
       new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm;codecs=opus' }),
       'audio/webm;codecs=opus',

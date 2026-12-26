@@ -80,6 +80,14 @@ export function parseLesson(input: Record<string, unknown>, id?: string): Lesson
         );
         if (typeof c.correctIndex === 'number' && Number.isInteger(c.correctIndex) && c.correctIndex >= 0)
           activity.correctIndex = c.correctIndex;
+        if (Array.isArray(c.choiceExplanations)) {
+          const exps = c.choiceExplanations
+            .slice(0, activity.choices.length)
+            .map((x) => field(x ?? '', 600, 'giải thích phương án', true));
+          if (exps.some((x) => x.length > 0)) {
+            activity.choiceExplanations = exps;
+          }
+        }
         activity.explanation = field(c.explanation ?? '', 1500, 'lời giải', true);
         if (input.published === true && (
           activity.choices.length < 2 || activity.choices.some((x) => !x) ||

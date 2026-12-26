@@ -87,6 +87,12 @@ export const latexDemo: Lesson = {
         '\\documentclass[thiết lập][loại tài liệu]',
       ],
       correctIndex: 2,
+      choiceExplanations: [
+        'đã đảo ngược thứ tự hai cặp ngoặc: loại tài liệu (như article) phải nằm trong ngoặc nhọn { }, còn thiết lập (12pt) nằm trong ngoặc vuông [ ].',
+        'dùng sai hai cặp ngoặc vuông liền nhau; LaTeX bắt buộc đối số loại tài liệu phải đặt trong ngoặc nhọn { }.',
+        'đúng chuẩn cú pháp LaTeX: tham số tuỳ chọn [thiết lập] đứng trước trong ngoặc vuông, đối số bắt buộc {loại tài liệu} đứng sau trong ngoặc nhọn.',
+        'thiếu cặp ngoặc nhọn { } cho đối số bắt buộc {loại tài liệu} nên trình biên dịch LaTeX sẽ báo lỗi.',
+      ],
       explanation:
         'Trong LaTeX, tham số tuỳ chọn [thiết lập] (như 12pt, a4paper) luôn đặt trong ngoặc vuông đứng trước, còn đối số bắt buộc {loại tài liệu} (như article, report) đặt trong ngoặc nhọn.',
       note: '',

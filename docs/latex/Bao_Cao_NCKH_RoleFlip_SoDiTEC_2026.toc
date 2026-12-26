@@ -1,0 +1,24 @@
+\babel@toc {vietnamese}{}\relax 
+\contentsline {section}{Lời mở đầu và tóm tắt}{2}{Doc-Start}%
+\contentsline {section}{\numberline {1}Bài toán, cơ sở khoa học sư phạm và kiến trúc RoleFlip}{3}{section.1}%
+\contentsline {subsection}{\numberline {1.1}Bằng chứng thực tiễn và bốn yêu cầu cốt lõi}{3}{subsection.1.1}%
+\contentsline {subsection}{\numberline {1.2}Cơ sở khoa học sư phạm: học bằng cách giảng lại và sức mạnh của việc báo trước}{3}{subsection.1.2}%
+\contentsline {subsubsection}{\numberline {1.2.1}Vì sao việc báo trước sẽ phải giảng lại hiệu quả hơn kiểm tra bất chợt?}{3}{subsubsection.1.2.1}%
+\contentsline {subsubsection}{\numberline {1.2.2}Cơ chế nhận thức khi giảng lại cho nhân vật AI và ba chế độ điểm dừng}{4}{subsubsection.1.2.2}%
+\contentsline {subsection}{\numberline {1.3}Đối chiếu với các công cụ phổ biến}{5}{subsection.1.3}%
+\contentsline {subsection}{\numberline {1.4}Kiến trúc đám mây bốn lớp tối ưu chi phí}{5}{subsection.1.4}%
+\contentsline {section}{\numberline {2}Trải nghiệm sản phẩm, công nghệ lõi và kết quả kiểm thử}{6}{section.2}%
+\contentsline {subsection}{\numberline {2.1}Phân quyền ba nhóm người dùng}{6}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}Trải nghiệm người học: học sâu trên bảng trắng 60fps cùng FEIN}{6}{subsection.2.2}%
+\contentsline {subsection}{\numberline {2.3}Trải nghiệm giảng viên: tạo khóa học từ PDF và quản trị lớp}{8}{subsection.2.3}%
+\contentsline {subsection}{\numberline {2.4}Bốn điểm nhấn công nghệ lõi và quyền riêng tư dữ liệu}{9}{subsection.2.4}%
+\contentsline {subsection}{\numberline {2.5}Kết quả kiểm thử tự động và đo kiểm trực tuyến}{10}{subsection.2.5}%
+\contentsline {section}{\numberline {3}Đánh giá trải nghiệm, chi phí vận hành và lộ trình 2027}{10}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Khảo sát trải nghiệm người học bước đầu}{10}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Chi phí vận hành chính thức theo cấu hình cuối cùng}{10}{subsection.3.2}%
+\contentsline {subsubsection}{\numberline {3.2.1}Chi phí cho một lượt học viên học một bài giảng}{11}{subsubsection.3.2.1}%
+\contentsline {subsubsection}{\numberline {3.2.2}Chi phí tạo trọn gói một khóa học 25 bài và so sánh dịch vụ giọng nói}{11}{subsubsection.3.2.2}%
+\contentsline {subsubsection}{\numberline {3.2.3}Dự toán chi phí duy trì hệ thống hàng tháng (50 học viên/ngày)}{12}{subsubsection.3.2.3}%
+\contentsline {subsection}{\numberline {3.3}Thị trường mục tiêu, cấu trúc giá bán và lộ trình năm 2027}{12}{subsection.3.3}%
+\contentsline {section}{Kết luận và kiến nghị}{13}{table.10}%
+\contentsline {section}{Tài liệu tham khảo}{13}{section*.1}%

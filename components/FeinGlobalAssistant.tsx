@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Loader2,
@@ -14,16 +14,22 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import FeinCaterpillar, { FeinLiveStage, type CaterpillarMood } from './FeinCaterpillar';
-import { SoDiTECxRoleFlipBrand } from './RoleFlipLogo';
+import FeinCaterpillar, { type CaterpillarMood } from './FeinCaterpillar';
 import {
-  DEFAULT_FEIN_VOICE_ID,
-  FEIN_VOICE_PROFILES,
-  normalizeFeinVoiceId,
-  type FeinVoiceId,
-} from '@/lib/fein-voice-profiles';
-import { feinVoiceKey } from '@/lib/fein-voices';
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+} from '@/components/liquid-glass/glass-button-group';
+import { RoleFlipLockup } from './RoleFlipLogo';
+import { MathText } from './MathText';
+import { DEFAULT_FEIN_VOICE_ID } from '@/lib/fein-voice-profiles';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
+import {
+  ProsodyTurnAnalyzer,
+  startMicProsodyMonitor,
+  type MicProsodyMonitor,
+} from '@/lib/speech-prosody-detector';
+import { inferInstantWebActions, type FeinWebAction } from '@/lib/fein-web-agent';
 import {
   ensureFeinGpuAwake,
   getFeinGpuWakeSnapshot,
@@ -58,24 +64,28 @@ const SILENT_UNLOCK_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 const QUICK_PROMPTS = [
-  'Giới thiệu nhanh về SoDiTEC × RoleFlip!',
+  'Giới thiệu nhanh về RoleFlip!',
   'Giải thích nhanh phương trình ax + b = 0.',
   'Gợi ý phương pháp tự học hiệu quả.',
 ];
 
 export default function FeinGlobalAssistant() {
   const pathname = usePathname();
-  const isLessonRoom = pathname.startsWith('/learn/');
+  const isLessonRoom = pathname.startsWith('/learn/') || pathname === '/demo';
 
   const { powerState, wakeProgress } = useFeinGpuWakeState();
   const [open, setOpen] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [handsFreeLoop, setHandsFreeLoop] = useState(true);
-  const [feinVoiceId, setFeinVoiceId] = useState<FeinVoiceId>(DEFAULT_FEIN_VOICE_ID);
+  const router = useRouter();
   const [speaking, setSpeaking] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
+  const [activeSpokenText, setActiveSpokenText] = useState('');
+  const [agentToast, setAgentToast] = useState('');
   const [micHint, setMicHint] = useState('');
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<FeinMessage[]>([
@@ -89,40 +99,41 @@ export default function FeinGlobalAssistant() {
 
   const openRef = useRef(false);
   openRef.current = open;
+  const showChatRef = useRef(false);
+  showChatRef.current = showChat;
+  const isTeacherRef = useRef(false);
+  const authFetchedRef = useRef(false);
+  const prefetchedRoutesRef = useRef(false);
+
+  // Prefetch core pages and check role once when Fein opens so voice navigation feels instantaneous (<20ms)
+  useEffect(() => {
+    if (!open) return;
+    if (!prefetchedRoutesRef.current) {
+      prefetchedRoutesRef.current = true;
+      for (const r of ['/', '/courses', '/my-reports', '/login', '/teacher', '/teacher/ai-course', '/teacher/voice-studio']) {
+        try {
+          router.prefetch(r);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (!authFetchedRef.current) {
+      authFetchedRef.current = true;
+      void fetch('/api/auth/me')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { isTeacher?: boolean } | null) => {
+          if (d && typeof d.isTeacher === 'boolean') {
+            isTeacherRef.current = d.isTeacher;
+          }
+        })
+        .catch(() => {});
+    }
+  }, [open, router]);
   const handsFreeRef = useRef(true);
   handsFreeRef.current = handsFreeLoop;
   const autoSpeakRef = useRef(true);
   autoSpeakRef.current = autoSpeak;
-  const voiceIdRef = useRef<FeinVoiceId>(DEFAULT_FEIN_VOICE_ID);
-  voiceIdRef.current = feinVoiceId;
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(feinVoiceKey);
-      if (saved) setFeinVoiceId(normalizeFeinVoiceId(saved));
-    } catch {
-      // ignore storage restrictions
-    }
-    const onVoiceSync = (ev: Event) => {
-      const next = (ev as CustomEvent<string>).detail;
-      if (next) setFeinVoiceId(normalizeFeinVoiceId(next));
-    };
-    window.addEventListener('rf-voice-change', onVoiceSync);
-    return () => window.removeEventListener('rf-voice-change', onVoiceSync);
-  }, []);
-
-  const changeFeinVoice = useCallback((nextRaw: string) => {
-    const next = normalizeFeinVoiceId(nextRaw);
-    setFeinVoiceId(next);
-    voiceIdRef.current = next;
-    try {
-      localStorage.setItem(feinVoiceKey, next);
-    } catch {
-      // ignore
-    }
-    window.dispatchEvent(new CustomEvent('rf-voice-change', { detail: next }));
-  }, []);
-
   const abortSpeakRef = useRef<AbortController | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const [activeAudioEl, setActiveAudioEl] = useState<HTMLAudioElement | null>(null);
@@ -130,8 +141,10 @@ export default function FeinGlobalAssistant() {
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const silenceTimeoutRef = useRef<number | null>(null);
+  const prosodyMonitorRef = useRef<MicProsodyMonitor | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const startListeningRef = useRef<() => void>(() => {});
+  const pendingListenAfterWakeRef = useRef(false);
 
   const mood: CaterpillarMood = speaking
     ? 'speaking'
@@ -148,6 +161,51 @@ export default function FeinGlobalAssistant() {
   const fabMood: CaterpillarMood =
     powerState === 'waking' ? 'waking' : powerState === 'sleeping' ? 'sleeping' : 'idle';
 
+  const executeFeinActions = useCallback(
+    async (actions?: FeinWebAction[]) => {
+      if (!actions || actions.length === 0) return;
+      for (const act of actions) {
+        if (act.label) {
+          setAgentToast(act.label);
+          window.setTimeout(() => setAgentToast((cur) => (cur === act.label ? '' : cur)), 2200);
+        }
+        if (act.type === 'toggle_chat') {
+          setShowChat(act.open);
+          if (act.open) setHasUnreadReply(false);
+        } else if (act.type === 'back') {
+          router.back();
+          await new Promise((r) => window.setTimeout(r, 200));
+        } else if (act.type === 'scroll_top') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (act.type === 'scroll_bottom') {
+          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+        } else if (act.type === 'navigate') {
+          if (pathname !== act.href) {
+            router.push(act.href);
+            await new Promise((r) => window.setTimeout(r, 220));
+          }
+        } else if (act.type === 'click' || act.type === 'focus' || act.type === 'scroll') {
+          let el: HTMLElement | null = null;
+          for (let i = 0; i < 14; i++) {
+            el = document.querySelector<HTMLElement>(act.selector);
+            if (el) break;
+            await new Promise((r) => window.setTimeout(r, 90));
+          }
+          if (!el) continue;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.add('sd-fein-target-glow');
+          window.setTimeout(() => el?.classList.remove('sd-fein-target-glow'), 1400);
+          if (act.type === 'click') {
+            el.click();
+          } else if (act.type === 'focus') {
+            el.focus();
+          }
+        }
+      }
+    },
+    [pathname, router],
+  );
+
   const unlockBrowserAudio = useCallback(() => {
     try {
       const a = new Audio(SILENT_UNLOCK_WAV);
@@ -163,6 +221,8 @@ export default function FeinGlobalAssistant() {
       window.clearTimeout(silenceTimeoutRef.current);
       silenceTimeoutRef.current = null;
     }
+    prosodyMonitorRef.current?.stop();
+    prosodyMonitorRef.current = null;
     const r = recRef.current;
     recRef.current = null;
     if (r) {
@@ -195,6 +255,7 @@ export default function FeinGlobalAssistant() {
       audioElRef.current = null;
     }
     setActiveAudioEl(null);
+    setActiveSpokenText('');
     setSpeaking(false);
   }, []);
 
@@ -223,7 +284,7 @@ export default function FeinGlobalAssistant() {
               text: fullText,
               clause,
               ttsTicket,
-              voice: voiceIdRef.current,
+              voice: DEFAULT_FEIN_VOICE_ID,
               fast: true,
             }),
             signal: ctrl.signal,
@@ -254,6 +315,7 @@ export default function FeinGlobalAssistant() {
           nextP = i + 1 < clauses.length ? fetchClausePlayer(clauses[i + 1]) : null;
           await new Promise<void>((resolve) => {
             audioElRef.current = player;
+            setActiveSpokenText(clauses[i]);
             setActiveAudioEl(player);
             player.onended = () => resolve();
             player.onerror = () => resolve();
@@ -270,6 +332,7 @@ export default function FeinGlobalAssistant() {
         if (abortSpeakRef.current === ctrl) {
           setSpeaking(false);
           setActiveAudioEl(null);
+          setActiveSpokenText('');
           abortSpeakRef.current = null;
           if (completedCleanly && autoResumeMicAfter && openRef.current && handsFreeRef.current) {
             window.setTimeout(() => {
@@ -293,6 +356,16 @@ export default function FeinGlobalAssistant() {
       setInput('');
       setMicHint('');
 
+      // Instant (<20ms) client-side navigation & UI actions BEFORE waiting for Gemini!
+      const instantActions = inferInstantWebActions(q, isTeacherRef.current, pathname);
+      const executedKeys = new Set<string>();
+      if (instantActions.length > 0) {
+        for (const a of instantActions) {
+          executedKeys.add(`${a.type}:${'href' in a ? a.href : 'selector' in a ? a.selector : ''}`);
+        }
+        void executeFeinActions(instantActions);
+      }
+
       const userMsg: FeinMessage = {
         id: `u-${Date.now()}`,
         role: 'user',
@@ -311,21 +384,27 @@ export default function FeinGlobalAssistant() {
       const createdAudioUrls: string[] = [];
 
       // Promise resolved once Line 2 (`done`) delivers any follow-up sentence players
-      let resolveFollowUpPlayers: (players: Array<Promise<HTMLAudioElement | null>>) => void = () => {};
-      const followUpPlayersReady = new Promise<Array<Promise<HTMLAudioElement | null>>>((r) => {
+      let resolveFollowUpPlayers: (
+        players: Array<Promise<{ player: HTMLAudioElement; text: string } | null>>,
+      ) => void = () => {};
+      const followUpPlayersReady = new Promise<
+        Array<Promise<{ player: HTMLAudioElement; text: string } | null>>
+      >((r) => {
         resolveFollowUpPlayers = r;
       });
 
-      if (autoSpeakRef.current && getFeinGpuWakeSnapshot().powerState !== 'awake') {
-        await ensureFeinGpuAwake();
-      }
+      const wakeP =
+        autoSpeakRef.current && getFeinGpuWakeSnapshot().powerState !== 'awake'
+          ? ensureFeinGpuAwake()
+          : Promise.resolve(true);
 
       const fetchPreloadedPlayer = async (
         fullTextForTicket: string,
         clauseText: string,
         ticket: string,
-      ): Promise<HTMLAudioElement | null> => {
+      ): Promise<{ player: HTMLAudioElement; text: string } | null> => {
         try {
+          await wakeP;
           const r = await fetch('/api/fein/global/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -333,7 +412,7 @@ export default function FeinGlobalAssistant() {
               text: fullTextForTicket,
               clause: clauseText,
               ttsTicket: ticket,
-              voice: voiceIdRef.current,
+              voice: DEFAULT_FEIN_VOICE_ID,
               fast: true,
             }),
             signal: speakCtrl.signal,
@@ -351,27 +430,30 @@ export default function FeinGlobalAssistant() {
           } catch {
             // ignore
           }
-          return player;
+          return { player, text: clauseText };
         } catch {
           return null;
         }
       };
 
-      const playSingleElement = (player: HTMLAudioElement) =>
+      const playSingleElement = (item: { player: HTMLAudioElement; text: string }) =>
         new Promise<void>((resolve) => {
           if (speakCtrl.signal.aborted) {
             resolve();
             return;
           }
-          audioElRef.current = player;
-          setActiveAudioEl(player);
-          player.onended = () => resolve();
-          player.onerror = () => resolve();
-          void player.play().catch(() => resolve());
+          audioElRef.current = item.player;
+          setActiveSpokenText(item.text);
+          setActiveAudioEl(item.player);
+          item.player.onended = () => resolve();
+          item.player.onerror = () => resolve();
+          void item.player.play().catch(() => resolve());
         });
 
       let audioRunnerStarted = false;
-      const startStreamingAudioRunner = (leadPlayerPromise: Promise<HTMLAudioElement | null>) => {
+      const startStreamingAudioRunner = (
+        leadPlayerPromise: Promise<{ player: HTMLAudioElement; text: string } | null>,
+      ) => {
         if (audioRunnerStarted || !autoSpeakRef.current) return;
         audioRunnerStarted = true;
         abortSpeakRef.current = speakCtrl;
@@ -380,16 +462,16 @@ export default function FeinGlobalAssistant() {
         void (async () => {
           let completedCleanly = false;
           try {
-            const leadPlayer = await leadPlayerPromise;
-            if (!speakCtrl.signal.aborted && leadPlayer) {
-              await playSingleElement(leadPlayer);
+            const leadItem = await leadPlayerPromise;
+            if (!speakCtrl.signal.aborted && leadItem) {
+              await playSingleElement(leadItem);
             }
             const restPromises = await followUpPlayersReady;
             for (const p of restPromises) {
               if (speakCtrl.signal.aborted) break;
-              const nextPlayer = await p;
-              if (!speakCtrl.signal.aborted && nextPlayer) {
-                await playSingleElement(nextPlayer);
+              const nextItem = await p;
+              if (!speakCtrl.signal.aborted && nextItem) {
+                await playSingleElement(nextItem);
               }
             }
             if (!speakCtrl.signal.aborted) {
@@ -400,6 +482,7 @@ export default function FeinGlobalAssistant() {
             if (abortSpeakRef.current === speakCtrl) {
               setSpeaking(false);
               setActiveAudioEl(null);
+              setActiveSpokenText('');
               abortSpeakRef.current = null;
               if (completedCleanly && fromVoice && openRef.current && handsFreeRef.current) {
                 window.setTimeout(() => {
@@ -420,7 +503,7 @@ export default function FeinGlobalAssistant() {
           body: JSON.stringify({
             message: q,
             pathname,
-            voice: voiceIdRef.current,
+            voice: DEFAULT_FEIN_VOICE_ID,
             history: historyPayload,
             stream: true,
           }),
@@ -449,6 +532,7 @@ export default function FeinGlobalAssistant() {
               leadTicket?: string;
               reply?: string;
               clauses?: string[];
+              actions?: FeinWebAction[];
               suggestedLinks?: Array<{ label: string; href: string }>;
               ttsTicket?: string;
               error?: string;
@@ -490,11 +574,25 @@ export default function FeinGlobalAssistant() {
                 ttsTicket: evt.ttsTicket,
                 links: evt.suggestedLinks,
               };
+              if (evt.actions && evt.actions.length > 0) {
+                const remaining = evt.actions.filter(
+                  (a) =>
+                    !executedKeys.has(
+                      `${a.type}:${'href' in a ? a.href : 'selector' in a ? a.selector : ''}`,
+                    ),
+                );
+                if (remaining.length > 0) {
+                  void executeFeinActions(remaining);
+                }
+              }
               if (botInserted) {
                 setMessages((prev) => prev.map((m) => (m.id === botMsgId ? finalBotMsg : m)));
               } else {
                 botInserted = true;
                 setMessages((prev) => [...prev, finalBotMsg]);
+              }
+              if (!showChatRef.current) {
+                setHasUnreadReply(true);
               }
 
               if (autoSpeakRef.current && evt.ttsTicket) {
@@ -543,12 +641,16 @@ export default function FeinGlobalAssistant() {
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
           clauses?: string[];
+          actions?: FeinWebAction[];
           suggestedLinks?: Array<{ label: string; href: string }>;
           ttsTicket?: string;
           error?: string;
         };
         if (!data.reply) {
           throw new Error(data.error || 'Fein đang bận một chút, bạn nói lại giúp mình nhé.');
+        }
+        if (data.actions && data.actions.length > 0) {
+          void executeFeinActions(data.actions);
         }
         const botMsg: FeinMessage = {
           id: botMsgId,
@@ -600,6 +702,13 @@ export default function FeinGlobalAssistant() {
         rec.interimResults = true;
         let latestTranscript = '';
         let submitted = false;
+        void startMicProsodyMonitor().then((mon) => {
+          if (submitted || recRef.current !== rec) {
+            mon.stop();
+            return;
+          }
+          prosodyMonitorRef.current = mon;
+        });
 
         const finishAndSend = () => {
           if (submitted) return;
@@ -634,7 +743,10 @@ export default function FeinGlobalAssistant() {
           // Check ONLY whether the LAST speech segment is finalized (never `arr.some`, which caused mid-sentence cutoffs!)
           // and apply Vietnamese clause-completion detection so natural pauses after "và", "nhưng mà", "thì"... never cut off!
           const lastSegmentIsFinal = arr.length > 0 && arr[arr.length - 1].isFinal;
-          const waitMs = computeSpeechEndWaitMs(latestTranscript, lastSegmentIsFinal);
+          const baseWaitMs = computeSpeechEndWaitMs(latestTranscript, lastSegmentIsFinal);
+          const waitMs = prosodyMonitorRef.current
+            ? prosodyMonitorRef.current.analyzer.adjustWaitMs(baseWaitMs, lastSegmentIsFinal)
+            : baseWaitMs;
           silenceTimeoutRef.current = window.setTimeout(finishAndSend, waitMs);
         };
 
@@ -672,21 +784,34 @@ export default function FeinGlobalAssistant() {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           mediaStreamRef.current = stream;
           const mime = ['audio/webm;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
-          const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+          let recorder: MediaRecorder;
+          try {
+            recorder = new MediaRecorder(
+              stream,
+              mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 },
+            );
+          } catch {
+            recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+          }
+          const mr = recorder;
           const chunks: Blob[] = [];
           mr.ondataavailable = (e) => {
             if (e.data.size > 0) chunks.push(e.data);
           };
 
-          // Fast WebAudio RMS silence detector (1.05s silence after speech -> auto-submit)
+          // Fast WebAudio RMS silence detector (calibrated ambient floor + 600ms silence -> auto-submit)
           try {
             const ctx = new AudioContext();
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 1024;
             ctx.createMediaStreamSource(stream).connect(analyser);
             const buf = new Float32Array(analyser.fftSize);
+            const prosody = new ProsodyTurnAnalyzer();
             let heardSpeechFrames = 0;
             let lastVoiceAt = performance.now();
+            let ambientSum = 0;
+            let ambientFrames = 0;
+            let threshold = 0.022;
             const pollId = window.setInterval(() => {
               if (mr.state === 'inactive') {
                 window.clearInterval(pollId);
@@ -694,21 +819,32 @@ export default function FeinGlobalAssistant() {
                 return;
               }
               analyser.getFloatTimeDomainData(buf);
-              let sq = 0;
-              for (let i = 0; i < buf.length; i++) sq += buf[i] * buf[i];
-              if (Math.sqrt(sq / buf.length) > 0.022) {
-                heardSpeechFrames++;
-                lastVoiceAt = performance.now();
-              } else if (heardSpeechFrames >= 6 && performance.now() - lastVoiceAt >= 950) {
-                window.clearInterval(pollId);
-                void ctx.close().catch(() => {});
-                try {
-                  mr.stop();
-                } catch {
-                  // ignore
+              const now = performance.now();
+              const pf = prosody.pushPcmFrame(buf, ctx.sampleRate, now);
+              const rms = pf.rms;
+              if (ambientFrames < 3) {
+                ambientSum += rms;
+                ambientFrames++;
+                if (ambientFrames === 3) {
+                  threshold = Math.max(0.016, Math.min(0.036, (ambientSum / 3) * 2.4));
                 }
               }
-            }, 50);
+              if (rms > threshold) {
+                heardSpeechFrames++;
+                lastVoiceAt = now;
+              } else if (heardSpeechFrames >= 4) {
+                const requiredSilence = prosody.adjustWaitMs(600, true);
+                if (now - lastVoiceAt >= requiredSilence) {
+                  window.clearInterval(pollId);
+                  void ctx.close().catch(() => {});
+                  try {
+                    mr.stop();
+                  } catch {
+                    // ignore
+                  }
+                }
+              }
+            }, 45);
           } catch {
             // manual stop still works
           }
@@ -746,29 +882,31 @@ export default function FeinGlobalAssistant() {
     }
   }, [sendQuestion, stopListening, stopSpeaking]);
 
-  // Wake Sâu Fein if sleeping (~12-15s animation synchronized with L4 GPU cold boot), then open mic immediately!
+  // Gate microphone while Fein is waking up: show animation and ONLY open mic once Fein is awake.
   const wakeIfNeededAndListen = useCallback(() => {
     stopSpeaking();
     stopListening();
     setMicHint('');
+
     if (getFeinGpuWakeSnapshot().powerState === 'awake') {
-      // Fast synchronous mic activation when Fein is already awake!
+      pendingListenAfterWakeRef.current = false;
       startListeningImmediate();
-      // Background re-verify if idle > 3.5 min
-      void ensureFeinGpuAwake();
       return;
     }
-    void (async () => {
-      await ensureFeinGpuAwake();
-      if (openRef.current) {
-        startListeningImmediate();
-      }
-    })();
+
+    pendingListenAfterWakeRef.current = true;
+    setMicHint('🌅 Fein đang thức dậy… chờ xíu rồi hãy nói nhé.');
+    void ensureFeinGpuAwake().then(() => {
+      if (!pendingListenAfterWakeRef.current || !openRef.current) return;
+      pendingListenAfterWakeRef.current = false;
+      setMicHint('');
+      startListeningImmediate();
+    });
   }, [startListeningImmediate, stopListening, stopSpeaking]);
 
   startListeningRef.current = wakeIfNeededAndListen;
 
-  // Open Fein dock AND wake Fein (if sleeping) or start listening immediately (if awake)!
+  // Expand Fein companion AND wake/listen immediately (chat bubble stays hidden until user taps it!)
   const activateWormAndListen = useCallback(() => {
     unlockBrowserAudio();
     setOpen(true);
@@ -778,10 +916,14 @@ export default function FeinGlobalAssistant() {
 
   useEffect(() => {
     const onOpenFein = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
+      const detail = (ev as CustomEvent<{ prompt?: string; showChat?: boolean }>).detail;
       unlockBrowserAudio();
       setOpen(true);
       openRef.current = true;
+      if (detail?.showChat) {
+        setShowChat(true);
+        setHasUnreadReply(false);
+      }
       if (detail?.prompt) {
         void sendQuestion(detail.prompt, false);
       } else {
@@ -797,6 +939,11 @@ export default function FeinGlobalAssistant() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (showChatRef.current) {
+          setShowChat(false);
+          return;
+        }
+        pendingListenAfterWakeRef.current = false;
         stopListening();
         stopSpeaking();
         setOpen(false);
@@ -821,24 +968,29 @@ export default function FeinGlobalAssistant() {
     }
   }, [messages, liveTranscript, thinking]);
 
+  // When entering a video lesson room, collapse global Fein silently so only the tiny corner badge remains until clicked
+  useEffect(() => {
+    if (!isLessonRoom) return;
+    pendingListenAfterWakeRef.current = false;
+    stopListening();
+    stopSpeaking();
+    setShowChat(false);
+    setOpen(false);
+  }, [isLessonRoom, stopListening, stopSpeaking]);
+
   return (
     <>
-      {/* Enlarged Official 3D Ocean-Blue Fein Caterpillar — Signature Breakthrough Launcher */}
+      {agentToast && (
+        <div className="sd-fein-action-toast" role="status" aria-live="polite">
+          <span>⚡ Fein:</span>
+          <span>{agentToast}</span>
+        </div>
+      )}
+      {/* Compact Floating Fein Caterpillar Launcher Button (ultra-mini on lesson pages) */}
       {!open && (
         <button
           type="button"
-          className="sd-fein-worm-fab"
-          style={
-            isLessonRoom
-              ? {
-                  right: 'auto',
-                  left: 18,
-                  bottom: 18,
-                  width: 78,
-                  height: 78,
-                }
-              : undefined
-          }
+          className={isLessonRoom ? 'sd-fein-worm-fab is-mini' : 'sd-fein-worm-fab'}
           onClick={activateWormAndListen}
           aria-label={
             fabMood === 'sleeping'
@@ -847,352 +999,360 @@ export default function FeinGlobalAssistant() {
           }
         >
           <FeinCaterpillar
-            size={isLessonRoom ? 68 : 86}
+            size={isLessonRoom ? 28 : 58}
             mood={fabMood}
             wakeProgress={wakeProgress}
           />
           {!isLessonRoom && (
             <span className="sd-fein-worm-fab-tip">
               {fabMood === 'waking'
-                ? '🌅 Sâu Fein đang thức dậy…'
+                ? 'Fein đang chuẩn bị giọng…'
                 : fabMood === 'sleeping'
-                  ? '💤 Fein đang ngủ · Chạm để gọi dậy'
-                  : '🎙️ Chạm vào Fein để nói ngay'}
+                  ? 'Chạm để trò chuyện với Fein'
+                  : 'Chạm vào Fein để nói ngay'}
             </span>
           )}
         </button>
       )}
 
-      {/* Apple Liquid Glass Right-Side Chat Dock ONLY (Main Webpage stays 100% crisp & unblurred!) */}
+      {/* Expanded Floating Fein Companion (NO dark backdrop! Optional Liquid Glass Chat Bubble) */}
       {open && (
-        <aside
-          className="sd-fein-liquid-panel"
-          role="dialog"
-          aria-label="Trò chuyện giọng nói cùng Sâu Fein — SoDiTEC × RoleFlip"
-        >
-          {/* Clean Co-Brand Header (Fein himself sits large right above the text box!) */}
-          <div className="sd-fein-liquid-header">
-            <div style={{ display: 'grid', gap: 4 }}>
-              <SoDiTECxRoleFlipBrand height={20} compact />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <select
-                  aria-label="Chọn giọng nói của Fein"
-                  value={feinVoiceId}
-                  onChange={(e) => changeFeinVoice(e.target.value)}
-                  style={{
-                    fontSize: '0.73rem',
-                    fontWeight: 600,
-                    color: '#0b3b66',
-                    background: 'rgba(255, 255, 255, 0.85)',
-                    border: '1px solid rgba(37, 99, 235, 0.28)',
-                    borderRadius: 999,
-                    padding: '2px 9px',
-                    cursor: 'pointer',
-                    outline: 'none',
-                  }}
-                >
-                  {FEIN_VOICE_PROFILES.map((vp) => (
-                    <option key={vp.id} value={vp.id}>
-                      🎙️ {vp.pickerLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  type="button"
-                  className="sd-fein-glass-icon-btn"
-                  title={handsFreeLoop ? 'Đang bật tự động nghe tiếp sau khi Fein nói xong' : 'Chế độ bấm Mic thủ công'}
-                  onClick={() => setHandsFreeLoop((v) => !v)}
-                  style={
-                    handsFreeLoop
-                      ? {
-                          background: 'rgba(219, 234, 254, 0.85)',
-                          color: '#0b3b66',
-                          borderColor: 'rgba(59, 130, 246, 0.5)',
-                        }
-                      : undefined
-                  }
-                >
-                  <Radio size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="sd-fein-glass-icon-btn"
-                  title={autoSpeak ? 'Đang bật giọng nói Fein' : 'Đang tắt tiếng Fein'}
-                  onClick={() => {
-                    if (autoSpeak) stopSpeaking();
-                    setAutoSpeak((v) => !v);
-                  }}
-                  style={
-                    autoSpeak
-                      ? {
-                          background: 'rgba(219, 234, 254, 0.85)',
-                          color: '#0b3b66',
-                          borderColor: 'rgba(59, 130, 246, 0.5)',
-                        }
-                      : undefined
-                  }
-                >
-                  {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                </button>
-                <button
-                  type="button"
-                  className="sd-fein-glass-icon-btn"
-                  aria-label="Đóng cửa sổ Fein"
-                  onClick={() => {
-                    stopListening();
-                    stopSpeaking();
-                    setOpen(false);
-                  }}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Liquid Glass Conversation Stream */}
-            <div
-              ref={scrollRef}
-              style={{
-                padding: '16px 16px',
-                overflowY: 'auto',
-                display: 'grid',
-                alignContent: 'start',
-                gap: 11,
-              }}
+        <div className="sd-fein-companion-root">
+          {showChat && (
+            <aside
+              className="sd-fein-liquid-panel"
+              role="dialog"
+              aria-label="Hội thoại cùng Sâu Fein — RoleFlip"
             >
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={m.role === 'user' ? 'sd-fein-bubble-user' : 'sd-fein-bubble-bot'}
-                >
-                  <div>{m.text}</div>
+              {/* Liquid Glass Header */}
+              <div className="sd-fein-liquid-header">
+                <div style={{ display: 'grid', gap: 4 }}>
+                  <RoleFlipLockup height={20} />
+                </div>
 
-                  {m.role === 'assistant' && (m.ttsTicket || (m.links && m.links.length > 0)) && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                      {m.ttsTicket && (
-                        <button
-                          type="button"
-                          onClick={() => void speakMessage(m.text, m.ttsTicket, m.clauses, false)}
-                          style={{
-                            fontSize: '0.74rem',
-                            padding: '4px 10px',
-                            borderRadius: 999,
-                            border: '1px solid rgba(11, 59, 102, 0.22)',
-                            background: 'rgba(255, 255, 255, 0.86)',
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="sd-fein-glass-icon-btn"
+                    title={handsFreeLoop ? 'Đang bật tự động nghe tiếp sau khi Fein nói xong' : 'Chế độ bấm Mic thủ công'}
+                    onClick={() => setHandsFreeLoop((v) => !v)}
+                    style={
+                      handsFreeLoop
+                        ? {
+                            background: 'rgba(219, 234, 254, 0.78)',
                             color: '#0b3b66',
-                            fontWeight: 600,
+                            borderColor: 'rgba(59, 130, 246, 0.48)',
+                          }
+                        : undefined
+                    }
+                  >
+                    <Radio size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="sd-fein-glass-icon-btn"
+                    aria-label="Ẩn khung hội thoại"
+                    title="Ẩn khung hội thoại (giữ Fein)"
+                    onClick={() => setShowChat(false)}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Liquid Glass Conversation Stream */}
+              <div
+                ref={scrollRef}
+                className="sd-fein-liquid-messages"
+              >
+                {messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={m.role === 'user' ? 'sd-fein-bubble-user' : 'sd-fein-bubble-bot'}
+                  >
+                    <div><MathText text={m.text} /></div>
+
+                    {m.role === 'assistant' && (m.ttsTicket || (m.links && m.links.length > 0)) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        {m.ttsTicket && (
+                          <button
+                            type="button"
+                            onClick={() => void speakMessage(m.text, m.ttsTicket, m.clauses, false)}
+                            style={{
+                              fontSize: '0.73rem',
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              border: '1px solid rgba(11, 59, 102, 0.2)',
+                              background: 'rgba(255, 255, 255, 0.78)',
+                              color: '#0b3b66',
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Volume2 size={12} /> Nghe lại
+                          </button>
+                        )}
+                        {m.links?.map((lnk) => (
+                          <Link
+                            key={lnk.href + lnk.label}
+                            href={lnk.href}
+                            style={{
+                              fontSize: '0.73rem',
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              background: 'rgba(219, 234, 254, 0.74)',
+                              border: '1px solid rgba(37, 99, 235, 0.3)',
+                              color: '#0b3b66',
+                              fontWeight: 600,
+                              textDecoration: 'none',
+                            }}
+                          >
+                            {lnk.label} →
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {listening && (
+                  <div
+                    className="sd-fein-bubble-user"
+                    style={{
+                      opacity: 0.92,
+                      background: 'linear-gradient(135deg, rgba(11, 59, 102, 0.82) 0%, rgba(2, 132, 199, 0.82) 100%)',
+                    }}
+                  >
+                    {liveTranscript ? `🎙️ ${liveTranscript}…` : '🎙️ Đang nghe bạn nói…'}
+                  </div>
+                )}
+
+                {thinking && (
+                  <div
+                    className="sd-fein-bubble-bot"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#0b3b66', fontWeight: 500 }}
+                  >
+                    <Loader2 size={14} /> Fein đang trả lời ngay…
+                  </div>
+                )}
+
+                {micHint && (
+                  <div
+                    className="sd-fein-bubble-bot"
+                    style={{ fontSize: '0.8rem', color: '#b45309', borderColor: 'rgba(245, 158, 11, 0.4)' }}
+                  >
+                    {micHint}
+                  </div>
+                )}
+
+                {messages.length <= 1 && !thinking && (
+                  <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', paddingLeft: 2 }}>
+                      Hoặc chạm hỏi nhanh:
+                    </span>
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      {QUICK_PROMPTS.map((qp) => (
+                        <button
+                          key={qp}
+                          type="button"
+                          onClick={() => void sendQuestion(qp, false)}
+                          style={{
+                            textAlign: 'left',
+                            fontSize: '0.78rem',
+                            padding: '8px 12px',
+                            borderRadius: 14,
+                            border: '1px solid rgba(255, 255, 255, 0.86)',
+                            background: 'rgba(255, 255, 255, 0.72)',
+                            boxShadow: '0 2px 10px rgba(11, 59, 102, 0.05)',
+                            color: '#0f172a',
+                            fontWeight: 500,
+                            cursor: 'pointer',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: 4,
-                            cursor: 'pointer',
+                            gap: 8,
                           }}
                         >
-                          <Volume2 size={12} /> Nghe lại
+                          <MessageCircle size={13} style={{ flexShrink: 0, color: '#0b3b66' }} />
+                          <span>{qp}</span>
                         </button>
-                      )}
-                      {m.links?.map((lnk) => (
-                        <Link
-                          key={lnk.href + lnk.label}
-                          href={lnk.href}
-                          onClick={() => {
-                            stopListening();
-                            stopSpeaking();
-                            setOpen(false);
-                          }}
-                          style={{
-                            fontSize: '0.74rem',
-                            padding: '4px 10px',
-                            borderRadius: 999,
-                            background: 'rgba(219, 234, 254, 0.82)',
-                            border: '1px solid rgba(37, 99, 235, 0.35)',
-                            color: '#0b3b66',
-                            fontWeight: 600,
-                            textDecoration: 'none',
-                          }}
-                        >
-                          {lnk.label} →
-                        </Link>
                       ))}
                     </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                )}
+              </div>
 
-              {/* Real-time live speech transcript bubble while user is talking! */}
-              {listening && (
-                <div
-                  className="sd-fein-bubble-user"
+              {/* Liquid Glass Text Composer */}
+              <form
+                className="sd-fein-liquid-composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendQuestion(input, false);
+                }}
+              >
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder={listening ? 'Đang nghe giọng nói của bạn…' : 'Nhập câu hỏi cho Fein…'}
                   style={{
-                    opacity: 0.92,
-                    background: 'linear-gradient(135deg, rgba(11, 59, 102, 0.78) 0%, rgba(2, 132, 199, 0.78) 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.88)',
+                    background: 'rgba(255, 255, 255, 0.68)',
+                    boxShadow: 'inset 0 1px 3px rgba(15, 23, 42, 0.06)',
+                    borderRadius: 999,
+                    padding: '9px 15px',
+                    fontSize: '0.86rem',
+                    color: '#0f172a',
+                    outline: 'none',
+                    width: '100%',
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={!input.trim() || thinking}
+                  aria-label="Gửi tin nhắn cho Fein"
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: '50%',
+                    border: '1px solid rgba(255,255,255,0.45)',
+                    background: input.trim()
+                      ? 'linear-gradient(135deg, #003366 0%, #0284c7 100%)'
+                      : 'rgba(148, 163, 184, 0.45)',
+                    color: '#ffffff',
+                    boxShadow: input.trim() ? '0 6px 16px rgba(11, 59, 102, 0.24)' : 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: input.trim() ? 'pointer' : 'default',
                   }}
                 >
-                  {liveTranscript
-                    ? `🎙️ ${liveTranscript}…`
-                    : '🎙️ Đang nghe bạn nói…'}
-                </div>
-              )}
+                  <Send size={14} />
+                </button>
+              </form>
+            </aside>
+          )}
 
-              {thinking && (
-                <div
-                  className="sd-fein-bubble-bot"
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#0b3b66', fontWeight: 500 }}
-                >
-                  <Loader2 size={14} /> Fein đang trả lời ngay…
-                </div>
-              )}
-
-              {micHint && (
-                <div
-                  className="sd-fein-bubble-bot"
-                  style={{ fontSize: '0.8rem', color: '#b45309', borderColor: 'rgba(245, 158, 11, 0.4)' }}
-                >
-                  {micHint}
-                </div>
-              )}
-
-              {messages.length <= 1 && !thinking && (
-                <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', paddingLeft: 2 }}>
-                    Hoặc chạm hỏi nhanh:
-                  </span>
-                  <div style={{ display: 'grid', gap: 6 }}>
-                    {QUICK_PROMPTS.map((qp) => (
-                      <button
-                        key={qp}
-                        type="button"
-                        onClick={() => void sendQuestion(qp, false)}
-                        style={{
-                          textAlign: 'left',
-                          fontSize: '0.79rem',
-                          padding: '8px 12px',
-                          borderRadius: 14,
-                          border: '1px solid rgba(255, 255, 255, 0.9)',
-                          background: 'rgba(255, 255, 255, 0.65)',
-                          backdropFilter: 'blur(12px)',
-                          boxShadow: '0 2px 10px rgba(11, 59, 102, 0.05)',
-                          color: '#0f172a',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <MessageCircle size={12} style={{ marginRight: 6, verticalAlign: 'middle', color: '#0b3b66' }} />
-                        {qp}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Largest Centerpiece Fein Stage — Immediately Above the Text Input Box! */}
-            <FeinLiveStage
-              mood={mood}
-              audioElement={activeAudioEl}
-              size={164}
-              wakeProgress={wakeProgress}
-              onPressFein={() => {
+          {/* Always-Mounted Expanded Fein Companion (stays uninterrupted when toggling chat!) */}
+          <div className="sd-fein-companion-dock" role="region" aria-label="Trợ lý giọng nói Sâu Fein">
+            <button
+              type="button"
+              className="sd-fein-companion-actor"
+              onClick={() => {
                 unlockBrowserAudio();
                 if (powerState === 'waking') return;
                 if (listening) stopListening();
                 else wakeIfNeededAndListen();
               }}
-            />
-
-            {/* Bottom Liquid Glass Voice + Text Bar */}
-            <form
-              className="sd-fein-liquid-composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendQuestion(input, false);
-              }}
+              aria-label={
+                listening
+                  ? 'Fein đang nghe — chạm để dừng micro'
+                  : 'Chạm vào Fein để bật micro nói chuyện'
+              }
             >
-              <button
-                type="button"
+              {(mood === 'speaking' || mood === 'listening' || mood === 'waking') && (
+                <span
+                  className={`sd-fein-companion-halo ${mood === 'waking' ? 'is-sunrise' : mood === 'listening' ? 'is-listening' : ''}`}
+                  aria-hidden="true"
+                />
+              )}
+              <FeinCaterpillar
+                size={172}
+                mood={mood}
+                audioElement={activeAudioEl}
+                spokenText={activeSpokenText}
+                wakeProgress={wakeProgress}
+              />
+            </button>
+
+            <span className={`sd-fein-chat-stage-pill is-${mood}`} role="status" aria-live="polite">
+              {listening && liveTranscript
+                ? `🎙️ ${liveTranscript.slice(-42)}`
+                : mood === 'waking'
+                  ? `🌅 Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`.trim()
+                  : mood === 'speaking'
+                    ? '🔊 Fein đang nói…'
+                    : mood === 'listening'
+                      ? '🎙️ Fein đang nghe bạn…'
+                      : mood === 'thinking'
+                        ? '💭 Fein đang suy nghĩ…'
+                        : 'Chạm Fein để nói'}
+            </span>
+
+            {/* Unified WebGL2 Liquid Glass Companion Toolbar */}
+            <GlassButtonGroup aria-label="Điều khiển Sâu Fein" size="md" material="clear">
+              <GlassButtonGroupItem
                 disabled={powerState === 'waking'}
                 onClick={() => {
                   unlockBrowserAudio();
-                  if (listening) stopListening();
-                  else wakeIfNeededAndListen();
+                  if (powerState === 'waking') return;
+                  if (listening) {
+                    pendingListenAfterWakeRef.current = false;
+                    stopListening();
+                  } else {
+                    wakeIfNeededAndListen();
+                  }
                 }}
-                title={
+                aria-label={
                   powerState === 'waking'
-                    ? 'Sâu Fein đang thức dậy…'
+                    ? 'Fein đang thức dậy, vui lòng chờ'
                     : listening
                       ? 'Dừng nghe'
-                      : 'Bật Mic nói chuyện với Sâu Fein'
+                      : 'Bật micro nói chuyện với Fein'
                 }
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: '50%',
-                  border: '1px solid rgba(255,255,255,0.9)',
-                  background: listening ? '#e11d48' : 'linear-gradient(135deg, #0b3b66 0%, #0284c7 100%)',
-                  color: '#ffffff',
-                  boxShadow: listening
-                    ? '0 0 0 4px rgba(225, 29, 72, 0.22)'
-                    : '0 6px 16px rgba(11, 59, 102, 0.25)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                }}
+                className={listening ? 'text-rose-600' : 'text-[#0b3b66]'}
               >
-                {listening ? <Square size={15} fill="currentColor" /> : <Mic size={17} />}
-              </button>
+                {listening ? <Square fill="currentColor" /> : <Mic />}
+              </GlassButtonGroupItem>
 
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={
-                  powerState === 'waking'
-                    ? 'Sâu Fein đang thức dậy…'
-                    : listening
-                      ? 'Đang nghe…'
-                      : 'Nhập tin nhắn…'
-                }
-                style={{
-                  border: '1px solid rgba(255, 255, 255, 0.92)',
-                  background: 'rgba(255, 255, 255, 0.78)',
-                  backdropFilter: 'blur(12px)',
-                  boxShadow: 'inset 0 1px 3px rgba(15, 23, 42, 0.06)',
-                  borderRadius: 999,
-                  padding: '9px 15px',
-                  fontSize: '0.87rem',
-                  color: '#0f172a',
-                  outline: 'none',
-                  width: '100%',
-                }}
-              />
+              <GlassButtonGroupSeparator />
 
-              <button
-                type="submit"
-                disabled={!input.trim() || thinking}
-                aria-label="Gửi tin nhắn cho Fein"
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: '50%',
-                  border: '1px solid rgba(255,255,255,0.4)',
-                  background: input.trim()
-                    ? 'linear-gradient(135deg, #003366 0%, #0284c7 100%)'
-                    : 'rgba(148, 163, 184, 0.45)',
-                  color: '#ffffff',
-                  boxShadow: input.trim() ? '0 6px 16px rgba(11, 59, 102, 0.24)' : 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: input.trim() ? 'pointer' : 'default',
+              <GlassButtonGroupItem
+                onClick={() => {
+                  setShowChat((v) => !v);
+                  setHasUnreadReply(false);
                 }}
+                aria-expanded={showChat}
+                aria-label={showChat ? 'Ẩn hội thoại' : 'Hiện hội thoại'}
+                className={`sd-fein-ctrl-pill-item ${showChat ? 'text-[#1267d6]' : 'text-[#0b3b66]'}`}
               >
-                <Send size={15} />
-              </button>
-            </form>
-          </aside>
+                <span className="inline-flex items-center gap-1.5">
+                  <MessageCircle />
+                  <span className="text-[13px] font-semibold">{showChat ? 'Ẩn chat' : 'Hội thoại'}</span>
+                  {!showChat && hasUnreadReply && <i className="sd-fein-unread-dot" aria-hidden="true" />}
+                </span>
+              </GlassButtonGroupItem>
+
+              <GlassButtonGroupSeparator />
+
+              <GlassButtonGroupItem
+                aria-label={autoSpeak ? 'Tắt tiếng Fein' : 'Bật tiếng Fein'}
+                onClick={() => {
+                  if (autoSpeak) stopSpeaking();
+                  setAutoSpeak((v) => !v);
+                }}
+                className="text-[#0b3b66]"
+              >
+                {autoSpeak ? <Volume2 /> : <VolumeX />}
+              </GlassButtonGroupItem>
+
+              <GlassButtonGroupItem
+                aria-label="Thu gọn Fein"
+                onClick={() => {
+                  pendingListenAfterWakeRef.current = false;
+                  stopListening();
+                  stopSpeaking();
+                  setShowChat(false);
+                  setOpen(false);
+                }}
+                className="text-[#0b3b66]"
+              >
+                <X />
+              </GlassButtonGroupItem>
+            </GlassButtonGroup>
+          </div>
+        </div>
       )}
     </>
   );

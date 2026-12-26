@@ -219,6 +219,7 @@ function buildSeededWhiteboardLesson(input: {
     explanation?: string;
     choices?: string[];
     correctIndex?: number;
+    choiceExplanations?: string[];
   }>;
 }): Lesson {
   const voiced = SEEDED_VOICE_TIMINGS[input.id];
@@ -272,6 +273,7 @@ function buildSeededWhiteboardLesson(input: {
       ...(cp.explanation ? { explanation: cp.explanation } : {}),
       ...(cp.choices ? { choices: cp.choices } : {}),
       ...(cp.correctIndex !== undefined ? { correctIndex: cp.correctIndex } : {}),
+      ...(cp.choiceExplanations ? { choiceExplanations: cp.choiceExplanations } : {}),
     };
   });
 
@@ -395,6 +397,12 @@ export const dsaLessons: Lesson[] = [
         note: 'Chọn O(log n).',
         choices: ['O(1)', 'O(log n)', 'O(n)', 'O(n^2)'],
         correctIndex: 1,
+        choiceExplanations: [
+          '$O(1)$ là thời gian hằng số (số bước không đổi theo $n$), trong khi chia đôi vẫn cần số bước tăng dần theo $\\log_2 n$.',
+          'mỗi bước giảm kích thước bài toán đi một nửa nên số bước đến khi còn 1 phần tử đúng bằng $\\log_2 n$, tức $O(\\log n)$.',
+          '$O(n)$ xảy ra khi mỗi bước chỉ loại bỏ được 1 phần tử cố định (duyệt tuyến tính), chậm hơn rất nhiều so với chia đôi.',
+          '$O(n^2)$ thường đến từ hai vòng lặp lồng nhau duyệt qua mọi cặp phần tử, hoàn toàn không phải chia đôi.',
+        ],
         explanation: 'Chia đôi liên tiếp kích thước n xuống còn 1 mất log2(n) bước nên độ phức tạp là O(log n).',
       },
     ],
@@ -682,6 +690,12 @@ export const dsaLessons: Lesson[] = [
           'Không cần lưu các kết quả trung gian trước đó',
         ],
         correctIndex: 1,
+        choiceExplanations: [
+          'Bottom-Up vẫn bắt buộc phải khởi tạo các bài toán cơ sở (base cases) trong bảng DP trước khi chạy vòng lặp.',
+          'vì Bottom-Up dùng vòng lặp điền bảng tuần tự thay cho lời gọi đệ quy nên loại bỏ hoàn toàn chi phí bộ nhớ Call Stack và rủi ro Stack Overflow.',
+          'độ phức tạp thời gian thường vẫn giữ nguyên theo số trạng thái và chuyển trạng thái (chỉ giảm hằng số gọi hàm), không tự biến thành $O(1)$.',
+          'bản chất của Quy hoạch động chính là lưu lại kết quả bài toán con trung gian để tái sử dụng; không lưu sẽ quay lại vét cạn lũy thừa.',
+        ],
         explanation: 'Bottom-Up dùng vòng lặp điền bảng tuần tự từ nhỏ đến lớn nên tránh hoàn toàn chi phí đẩy hàm vào Call Stack.',
       },
     ],

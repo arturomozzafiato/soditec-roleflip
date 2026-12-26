@@ -62,6 +62,21 @@ export async function r2PutObject(
   contentType: string,
   cacheControl = 'public, max-age=31536000, immutable',
 ): Promise<string> {
+  await r2UploadObject(objectKey, body, contentType, cacheControl);
+  const publicBaseUrl = getR2Config()?.publicBaseUrl;
+  if (publicBaseUrl) return `${publicBaseUrl}/${objectKey.replace(/^\/+/, '')}`;
+  return `/api/media/${path.posix.basename(objectKey)}`;
+}
+
+export class R2PreconditionError extends Error {}
+
+export async function r2UploadObject(
+  objectKey: string,
+  body: Buffer,
+  contentType: string,
+  cacheControl: string,
+  condition?: { etag: string | null; writeId: string },
+): Promise<string | null> {
   const cfg = getR2Config();
   if (!cfg) throw new Error('Cloudflare R2 chưa được cấu hình.');
 
@@ -77,6 +92,11 @@ export async function r2PutObject(
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': amzDate,
   };
+  if (condition) {
+    if (condition.etag === null) headers['if-none-match'] = '*';
+    else headers['if-match'] = condition.etag;
+    headers['x-amz-meta-write-id'] = condition.writeId;
+  }
   const signedHeaderNames = Object.keys(headers).sort();
   const canonicalHeaders = signedHeaderNames.map((k) => `${k}:${headers[k]}\n`).join('');
   const signedHeaders = signedHeaderNames.join(';');
@@ -116,20 +136,96 @@ export async function r2PutObject(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (condition && res.status === 412) throw new R2PreconditionError('R2 object changed before upload');
     throw new Error(`R2 upload failed (${res.status}): ${errText.slice(0, 240)}`);
   }
+  return res.headers.get('etag');
+}
 
-  if (cfg.publicBaseUrl) {
-    return `${cfg.publicBaseUrl}/${objectKey.replace(/^\/+/, '')}`;
+const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+async function r2SignedEmptyRequest(
+  method: 'PUT' | 'DELETE',
+  objectKey: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<void> {
+  const cfg = getR2Config();
+  if (!cfg) throw new Error('Cloudflare R2 chưa được cấu hình.');
+
+  const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
+  const canonicalUri = canonicalKeyPath(cfg.bucketName, objectKey);
+  const { amzDate, dateStamp } = amzDates();
+
+  const headers: Record<string, string> = {
+    ...extraHeaders,
+    host,
+    'x-amz-content-sha256': EMPTY_SHA256,
+    'x-amz-date': amzDate,
+  };
+  const signedHeaderNames = Object.keys(headers).sort();
+  const canonicalHeaders = signedHeaderNames.map((k) => `${k}:${headers[k]}\n`).join('');
+  const signedHeaders = signedHeaderNames.join(';');
+
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    EMPTY_SHA256,
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signature = createHmac('sha256', signingKey(cfg.secretAccessKey, dateStamp))
+    .update(stringToSign, 'utf8')
+    .digest('hex');
+
+  const authHeader = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const res = await fetch(`https://${host}${canonicalUri}`, {
+    method,
+    headers: {
+      ...headers,
+      Authorization: authHeader,
+    },
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`R2 ${method} failed (${res.status}): ${errText.slice(0, 240)}`);
   }
-  return `/api/media/${path.posix.basename(objectKey)}`;
+}
+
+/** Server-side copy of an object within the configured Cloudflare R2 bucket. */
+export async function r2CopyObject(sourceKey: string, destKey: string): Promise<void> {
+  const cfg = getR2Config();
+  if (!cfg) throw new Error('Cloudflare R2 chưa được cấu hình.');
+  const copySource = canonicalKeyPath(cfg.bucketName, sourceKey);
+  await r2SignedEmptyRequest('PUT', destKey, { 'x-amz-copy-source': copySource });
+}
+
+/** Delete an object from the configured Cloudflare R2 bucket. */
+export async function r2DeleteObject(objectKey: string): Promise<void> {
+  await r2SignedEmptyRequest('DELETE', objectKey);
 }
 
 /** Generate a presigned GET URL for Cloudflare R2 (used when R2_PUBLIC_BASE_URL is not set). */
-export function r2PresignedGetUrl(objectKey: string, expiresSeconds = 3600): string | null {
+export function r2PresignedGetUrl(
+  objectKey: string,
+  expiresSeconds = 3600,
+  options?: { direct: true; method?: 'GET' | 'HEAD' },
+): string | null {
   const cfg = getR2Config();
   if (!cfg) return null;
-  if (cfg.publicBaseUrl) {
+  if (cfg.publicBaseUrl && !options?.direct) {
     return `${cfg.publicBaseUrl}/${objectKey.replace(/^\/+/, '')}`;
   }
 
@@ -151,7 +247,7 @@ export function r2PresignedGetUrl(objectKey: string, expiresSeconds = 3600): str
     .join('&');
 
   const canonicalRequest = [
-    'GET',
+    options?.method ?? 'GET',
     canonicalUri,
     canonicalQuery,
     `host:${host}\n`,
@@ -185,8 +281,10 @@ export async function r2GetObjectBuffer(objectKey: string): Promise<Buffer | nul
   }
 }
 
+export class CloudMediaUploadError extends Error {}
+
 /**
- * Store a lesson media asset (MP3 narration or MP4 video).
+ * Store a media asset and return a stable URL.
  * Automatically uploads to Cloudflare R2 in production (returning CDN URL or /api/media/<fileName>),
  * and also caches locally for instant local dev / fallback.
  */
@@ -194,7 +292,15 @@ export async function storeLessonMedia(
   fileName: string,
   bytes: Buffer,
   contentType: string,
+  opts: { requireCloud?: boolean } = {},
 ): Promise<string> {
+  if (opts.requireCloud) {
+    try {
+      return await r2PutObject(`media/${fileName}`, bytes, contentType);
+    } catch (cause) {
+      throw new CloudMediaUploadError('Chưa lưu được tệp lên kho cloud.', { cause });
+    }
+  }
   await mkdir(mediaDirectory(), { recursive: true });
   await writeFile(path.join(mediaDirectory(), fileName), bytes);
 

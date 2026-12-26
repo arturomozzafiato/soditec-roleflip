@@ -20,7 +20,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
-  DEFAULT_FEIN_VOICE_ID,
+  DEFAULT_VOICE_STUDIO_ID,
   FEIN_VOICE_PROFILES,
   getFeinVoiceProfile,
   type FeinVoiceId,
@@ -107,7 +107,7 @@ class StudioPcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor('studio-pcm-capture', StudioPcmCaptureProcessor);
 `;
 
-function openVoiceDb(voiceId: FeinVoiceId = DEFAULT_FEIN_VOICE_ID): Promise<IDBDatabase> {
+function openVoiceDb(voiceId: FeinVoiceId = DEFAULT_VOICE_STUDIO_ID): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(dbNameForVoice(voiceId), 1);
     req.onupgradeneeded = () => {
@@ -295,7 +295,7 @@ interface ProfileSummaryDTO {
 }
 
 export default function VoiceStudioClient({
-  initialVoiceId = DEFAULT_FEIN_VOICE_ID,
+  initialVoiceId = DEFAULT_VOICE_STUDIO_ID,
 }: {
   initialVoiceId?: FeinVoiceId;
 }) {

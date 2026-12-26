@@ -11,26 +11,68 @@ env:
     value: https://roleflip.trinhnhatminh.id.vn
   - variable: ROLEFLIP_DATA_DIR
     value: /tmp/roleflip-data
+  - variable: ROLEFLIP_R2_DB_SYNC
+    value: "1"
+    availability:
+      - RUNTIME
+  - variable: ROLEFLIP_R2_DB_KEY
+    value: state/production/roleflip.sqlite.enc
+    availability:
+      - RUNTIME
+  - variable: ROLEFLIP_DB_SNAPSHOT_SECRET
+    secret: ROLEFLIP_DB_SNAPSHOT_SECRET
+    availability:
+      - RUNTIME
   - variable: ROLEFLIP_AUDIENCE
     value: adults
+  - variable: ROLEFLIP_LOCAL_WHISPER
+    value: "0"
   - variable: ROLEFLIP_SECURE_COOKIES
     value: "1"
+  - variable: ROLEFLIP_TEACHER_CODE
+    secret: ROLEFLIP_TEACHER_CODE
+    availability:
+      - RUNTIME
   - variable: GEMINI_MODEL
     value: gemini-3.5-flash-lite
   - variable: GEMINI_STUDENT_THINKING
     value: MINIMAL
+  - variable: GEMINI_SCRIPT_THINKING_LEVEL
+    value: HIGH
   - variable: GEMINI_AUTHOR_MODEL
-    value: gemini-3.5-flash
+    value: gemini-3.5-flash-lite
   - variable: GEMINI_SYLLABUS_MODEL
-    value: gemini-3.5-flash
+    value: gemini-3.5-flash-lite
+  - variable: GEMINI_API_KEY
+    secret: GEMINI_API_KEY
+    availability:
+      - RUNTIME
+  - variable: GEMINI_IMAGE_MODEL
+    value: gemini-3.1-flash-image
   - variable: VBEE_REALTIME_VOICE_CODE
     value: hn_female_ngochuyen_full_48k-fhg
+  - variable: VBEE_APP_ID
+    secret: VBEE_APP_ID
+    availability:
+      - RUNTIME
+  - variable: VBEE_API_TOKEN
+    secret: VBEE_API_TOKEN
+    availability:
+      - RUNTIME
   - variable: CUSTOM_TTS_URL
     value: https://roleflip-voice-2xdvhaiuxq-as.a.run.app
+  - variable: CUSTOM_TTS_CONCURRENCY
+    value: "30"
   - variable: CUSTOM_TTS_BILINGUAL
     value: "1"
   - variable: CUSTOM_TTS_VERSION
     value: v3-unified-265ep
+  - variable: CUSTOM_TTS_API_KEY
+    secret: CUSTOM_TTS_API_KEY
+    availability:
+      - RUNTIME
+  - variable: COURSE_TASKS_QUEUE
+    value: projects/roleflip-a4e00/locations/asia-southeast1/queues/roleflip-course-generation
   - variable: MICROSOFT_TENANT_ID
     value: organizations
   - variable: R2_ACCOUNT_ID

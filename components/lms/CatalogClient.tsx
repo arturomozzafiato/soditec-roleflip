@@ -18,6 +18,8 @@ import {
   Workflow,
 } from 'lucide-react';
 import type { EnrollmentTrack, LMSCourse } from '@/lib/lms-types';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 
 function trackLabelVi(track: EnrollmentTrack): string {
   if (track === 'honor') return 'Chứng nhận hoàn thành';
@@ -158,21 +160,32 @@ export default function CatalogClient({
 
   if (courses.length === 0) {
     return (
-      <div className="sd-catalog-empty" role="status" style={{ padding: '44px 24px' }}>
-        <div className="sd-catalog-empty-icon">
+      <div className="sd-catalog-empty" style={{ padding: '44px 24px' }}>
+        <div className="sd-catalog-empty-icon" aria-hidden="true">
           <BookOpen size={22} />
         </div>
-        <h3>Chưa có khoá học nào</h3>
+        <h3>Chưa có khoá học được mở</h3>
         <p style={{ maxWidth: '42ch', marginInline: 'auto' }}>
           {isTeacher
             ? 'Bắt đầu tạo khoá học mới từ đề cương PDF hoặc trong Studio.'
-            : 'Các khoá học mới sẽ xuất hiện tại đây ngay khi được mở.'}
+            : 'Bạn có thể thử bảng trắng, điểm dừng và truy vết trong bài học mẫu.'}
         </p>
-        {isTeacher && (
-          <Link href="/teacher/ai-course" className="sd-btn-primary" style={{ marginTop: 6 }}>
-            <Sparkles size={14} /> Tạo khoá học mới
-          </Link>
-        )}
+        <div className="mt-2 flex flex-wrap justify-center gap-3">
+          <GlassButton asChild size="md" material="tinted" className="bg-[#0b3b66] text-white">
+            <Link href="/demo">Thử bài học mẫu</Link>
+          </GlassButton>
+          {isTeacher && (
+            <GlassButton
+              asChild
+              size="md"
+              material="clear"
+              icon={<Sparkles />}
+              iconPosition="start"
+            >
+              <Link href="/teacher/ai-course">Tạo khoá học mới</Link>
+            </GlassButton>
+          )}
+        </div>
       </div>
     );
   }
@@ -225,15 +238,18 @@ export default function CatalogClient({
           </select>
 
           {enrolledIds.length > 0 && (
-            <button
-              type="button"
-              aria-pressed={enrolledOnly}
-              onClick={() => setEnrolledOnly((v) => !v)}
-              className={enrolledOnly ? 'sd-btn-primary' : 'sd-btn-outline'}
-              style={{ minHeight: 42 }}
-            >
-              Khoá học của tôi ({enrolledIds.length})
-            </button>
+            <GlassTabs<'all' | 'enrolled'>
+              aria-label="Lọc khoá học đã ghi danh"
+              size="md"
+              value={enrolledOnly ? 'enrolled' : 'all'}
+              onValueChange={(v) => setEnrolledOnly(v === 'enrolled')}
+              options={[
+                { value: 'all', label: 'Tất cả' },
+                { value: 'enrolled', label: `Của tôi (${enrolledIds.length})` },
+              ]}
+              className="!bg-[#0b3b66]/[0.07]"
+              highlightClassName="bg-white/95 shadow-sm"
+            />
           )}
         </div>
       </div>
@@ -268,37 +284,61 @@ export default function CatalogClient({
             Không có khoá học nào khớp với tiêu chí lọc hiện tại
             {query.trim() ? ` («${query.trim()}»)` : ''}. Hãy thử từ khoá khác hoặc đặt lại bộ lọc.
           </p>
-          <button type="button" className="sd-btn-primary" onClick={resetFilters}>
-            <RotateCcw size={14} /> Xoá bộ lọc &amp; Xem tất cả ({courses.length})
-          </button>
+          <GlassButton
+            size="md"
+            material="tinted"
+            icon={<RotateCcw />}
+            iconPosition="start"
+            className="bg-[#0b3b66] text-white"
+            onClick={resetFilters}
+          >
+            Xoá bộ lọc &amp; Xem tất cả ({courses.length})
+          </GlassButton>
         </div>
       ) : (
-        <div className="sd-course-grid">
-          {filtered.map((course) => {
+        <div
+          className="sd-course-grid"
+          style={
+            filtered.length === 1
+              ? { gridTemplateColumns: 'minmax(0, 680px)' }
+              : filtered.length === 2
+                ? { gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 460px))' }
+                : undefined
+          }
+        >
+          {filtered.map((course, idx) => {
             const isEnrolled = enrolledIds.includes(course.id);
             const { units, roleflip } = countCourseUnits(course);
             const visual = coverVisualForCourse(course);
             const VisualIcon = visual.Icon;
 
             return (
-              <article className="sd-course-card" key={course.id}>
-                <div className="sd-course-thumb">
+              <article
+                className="sd-course-card sd-stagger-item"
+                style={{ ['--stagger-i' as string]: Math.min(idx, 8) }}
+                key={course.id}
+              >
+                <div className={course.bannerSource ? 'sd-course-thumb sd-course-thumb--generated' : 'sd-course-thumb'}>
                   {course.bannerUrl ? (
                     <>
-                      <img src={course.bannerUrl} alt={course.title} />
-                      <div className="sd-course-thumb-scrim" aria-hidden="true" />
+                      <img src={course.bannerUrl} alt={course.title} loading="lazy" />
+                      {!course.bannerSource && <div className="sd-course-thumb-scrim" aria-hidden="true" />}
                     </>
                   ) : (
                     <div className="sd-course-thumb-art" style={{ background: visual.gradient }}>
-                      <div className="sd-course-art-top">
-                        <span className="sd-course-art-domain">
+                      <div className="sd-course-art-top" style={{ gap: 8 }}>
+                        <span className="sd-course-art-domain" title={visual.domain}>
                           <VisualIcon size={13} /> {visual.domain}
                         </span>
-                        <span className="sd-course-art-units">
+                        <span className="sd-course-art-units" style={{ flexShrink: 0 }}>
                           {roleflip > 0 ? `${roleflip} bài Fein AI` : `${Math.max(1, units)} chuyên đề`}
                         </span>
                       </div>
-                      <div className="sd-course-art-watermark" aria-hidden="true">
+                      <div
+                        className="sd-course-art-watermark"
+                        aria-hidden="true"
+                        style={{ opacity: 0.14, bottom: 38 }}
+                      >
                         {course.number}
                       </div>
                     </div>
@@ -326,7 +366,7 @@ export default function CatalogClient({
                     </span>
                     <span className="sd-course-meta-date">
                       <Calendar size={12} />
-                      {new Date(course.startDate).toLocaleDateString('vi-VN')}
+                      {new Date(course.startDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
                     </span>
                   </div>
 
@@ -335,35 +375,39 @@ export default function CatalogClient({
                   </h3>
                   <p className="sd-course-desc">{course.shortDescription}</p>
 
-                  <div className="sd-course-foot">
-                    <Link
-                      href={'/courses/' + encodeURIComponent(course.id) + '/about'}
-                      className="sd-btn-outline"
-                    >
-                      Chi tiết
-                    </Link>
+                  <div className="sd-course-foot gap-2">
+                    <GlassButton asChild size="md" material="clear" className="text-[#0b3b66]">
+                      <Link href={'/courses/' + encodeURIComponent(course.id) + '/about'}>Chi tiết</Link>
+                    </GlassButton>
                     {isEnrolled ? (
-                      <Link
-                        href={'/courses/' + encodeURIComponent(course.id)}
-                        className="sd-btn-primary"
+                      <GlassButton
+                        asChild
+                        size="md"
+                        material="tinted"
+                        icon={<CheckCircle2 />}
+                        iconPosition="start"
+                        className="bg-[#0b3b66] text-white"
                       >
-                        <CheckCircle2 size={15} /> Đã ghi danh · Vào học
-                      </Link>
+                        <Link href={'/courses/' + encodeURIComponent(course.id)}>Vào học</Link>
+                      </GlassButton>
                     ) : course.invitationOnly ? (
                       <span className="sd-chip amber">
                         <Lock size={12} /> Chỉ theo thư mời
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        className="sd-btn-primary"
+                      <GlassButton
+                        size="md"
+                        material="tinted"
+                        icon={<Sparkles />}
+                        iconPosition="start"
+                        className="bg-[#1267d6] text-white"
                         disabled={busyId === course.id}
                         onClick={() =>
                           void enroll(course, course.enrollmentTracks.includes('honor') ? 'honor' : 'audit')
                         }
                       >
-                        <Sparkles size={14} /> {busyId === course.id ? 'Đang ghi danh...' : 'Ghi danh ngay'}
-                      </button>
+                        {busyId === course.id ? 'Đang ghi danh…' : 'Ghi danh ngay'}
+                      </GlassButton>
                     )}
                   </div>
                 </div>

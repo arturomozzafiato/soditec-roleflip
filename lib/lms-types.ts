@@ -39,6 +39,7 @@ export interface ProblemData {
   promptHtml: string;
   choices?: string[];
   correctIndex?: number;
+  choiceExplanations?: string[];
   correctIndices?: number[];
   dropdownOptions?: { label: string; options: string[]; correct: string }[];
   expectedText?: string;
@@ -197,6 +198,7 @@ export interface LMSCourse {
   shortDescription: string;
   overviewHtml: string;
   bannerUrl: string;
+  bannerSource?: 'gemini' | 'imagegen';
   introVideoId: string;
   pacing: CoursePacing;
   startDate: string;

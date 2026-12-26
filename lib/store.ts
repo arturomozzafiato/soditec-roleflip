@@ -19,43 +19,55 @@ export class AppError extends Error {
   }
 }
 
-let connection: DatabaseSync | undefined;
-let resolvedDataDir: string | undefined;
+type StoreGlobalState = {
+  connection?: DatabaseSync;
+  resolvedDataDir?: string;
+  snapshotRestorePending?: boolean;
+  lessonParseCache: Map<string, { raw: string; parsed: Lesson }>;
+};
+const gStore = globalThis as typeof globalThis & { __rfStore?: StoreGlobalState };
+const storeState: StoreGlobalState = (gStore.__rfStore ??= {
+  lessonParseCache: new Map(),
+});
 
 export function getDataDirectory(): string {
-  if (resolvedDataDir) return resolvedDataDir;
+  if (storeState.resolvedDataDir) return storeState.resolvedDataDir;
   const preferred = resolve(
     process.env.ROLEFLIP_DATA_DIR ||
       (process.env.K_SERVICE ? resolve(tmpdir(), 'roleflip-data') : '.roleflip-data'),
   );
   try {
     mkdirSync(preferred, { recursive: true });
-    resolvedDataDir = preferred;
+    storeState.resolvedDataDir = preferred;
   } catch {
     const fallback = resolve(tmpdir(), 'roleflip-data');
     mkdirSync(fallback, { recursive: true });
-    resolvedDataDir = fallback;
+    storeState.resolvedDataDir = fallback;
   }
-  return resolvedDataDir;
-}
-
-export function isDbOpen(): boolean {
-  return Boolean(connection);
+  return storeState.resolvedDataDir;
 }
 
 export function closeDbForRestore() {
-  if (connection) {
+  storeState.lessonParseCache.clear();
+  if (storeState.connection) {
     try {
-      connection.close();
+      storeState.connection.close();
     } catch {
       // ignore
     }
-    connection = undefined;
+    storeState.connection = undefined;
   }
 }
 
+export function setSnapshotRestorePending(pending: boolean): void {
+  storeState.snapshotRestorePending = pending;
+}
+
 export function db() {
-  if (connection) return connection;
+  if (storeState.snapshotRestorePending) {
+    throw new AppError('Kho dữ liệu khóa học tạm thời chưa sẵn sàng. Vui lòng thử lại sau.', 503);
+  }
+  if (storeState.connection) return storeState.connection;
   const folder = getDataDirectory();
   const d = new DatabaseSync(resolve(folder, 'roleflip.sqlite'));
   d.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
@@ -87,7 +99,7 @@ export function db() {
       }
     }
   }
-  connection = d;
+  storeState.connection = d;
   return d;
 }
 
@@ -97,10 +109,44 @@ export function secret(key: string) {
   return String(d.prepare('SELECT v FROM config WHERE k=?').get(key)?.v);
 }
 
+const SEEDED_LESSON_BY_ID = new Map<string, Lesson>([
+  [demo.id, demo],
+  [latexDemo.id, latexDemo],
+  ...dsaLessons.map((l): [string, Lesson] => [l.id, l]),
+]);
+
+function parseLessonCached(id: string, rawData: string): Lesson {
+  const cached = storeState.lessonParseCache.get(id);
+  if (cached && cached.raw === rawData) return structuredClone(cached.parsed);
+  const parsed = JSON.parse(rawData) as Lesson;
+  // Backfill pre-authored 4-option MCQ choiceExplanations for seeded lessons cached in older SQLite snapshots
+  const seeded = SEEDED_LESSON_BY_ID.get(id);
+  if (seeded && Array.isArray(parsed.checkpoints)) {
+    for (const cp of parsed.checkpoints) {
+      if (cp.mode === 'apply' && (!cp.choiceExplanations || cp.choiceExplanations.length === 0)) {
+        const ref = seeded.checkpoints.find((s) => s.id === cp.id);
+        if (
+          ref?.choiceExplanations?.length &&
+          ref.choices?.length === cp.choices?.length &&
+          ref.correctIndex === cp.correctIndex
+        ) {
+          cp.choiceExplanations = [...ref.choiceExplanations];
+        }
+      }
+    }
+  }
+  if (storeState.lessonParseCache.size > 200) {
+    const oldest = storeState.lessonParseCache.keys().next().value;
+    if (oldest) storeState.lessonParseCache.delete(oldest);
+  }
+  storeState.lessonParseCache.set(id, { raw: rawData, parsed });
+  return structuredClone(parsed);
+}
+
 export function getLesson(id: string): Lesson {
   const row = db().prepare('SELECT data FROM lessons WHERE id=?').get(id);
   if (!row) throw new AppError('Không tìm thấy bài học.', 404);
-  return JSON.parse(String(row.data));
+  return parseLessonCached(id, String(row.data));
 }
 export function publicLesson(lesson: Lesson): StudentLesson {
   const {
@@ -141,9 +187,9 @@ export function publicLesson(lesson: Lesson): StudentLesson {
 }
 export function listLessons() {
   return db()
-    .prepare('SELECT data FROM lessons ORDER BY rowid DESC')
+    .prepare('SELECT id, data FROM lessons ORDER BY rowid DESC')
     .all()
-    .map((r) => JSON.parse(String(r.data)) as Lesson);
+    .map((r) => parseLessonCached(String(r.id), String(r.data)));
 }
 export function saveLesson(lesson: Lesson, isNew: boolean) {
   if (isNew) {
@@ -225,7 +271,45 @@ export function startSession(
   db()
     .prepare('INSERT INTO sessions VALUES (?,?,?,?)')
     .run(session.id, lessonId, owner, JSON.stringify(session));
+  import('./db-cloud-sync').then((m) => m.scheduleDatabaseCloudSync()).catch(() => {});
   return session;
+}
+
+export function findLatestSessionForLesson(
+  lessonId: string,
+  owner?: string,
+  userId?: string,
+): StudentSession | null {
+  if (!owner && !userId) return null;
+  const rows = db()
+    .prepare('SELECT owner,data FROM sessions WHERE lesson_id=? ORDER BY rowid DESC LIMIT 30')
+    .all(lessonId) as Array<{ owner: string; data: string }>;
+  let fallbackFinished: StudentSession | null = null;
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(String(row.data)) as StudentSession;
+      const matches = (owner && row.owner === owner) || (userId && parsed.userId === userId);
+      if (!matches) continue;
+      if (!parsed.finishedAt) return parsed;
+      if (!fallbackFinished) fallbackFinished = parsed;
+    } catch {
+      // skip malformed row
+    }
+  }
+  return fallbackFinished;
+}
+
+export function updateSessionPosition(
+  id: string,
+  second: number,
+  owner?: string,
+  userId?: string,
+): StudentSession {
+  return transaction(() => {
+    const s = getSession(id, owner, userId);
+    s.lastPositionSec = Math.max(0, Number(second.toFixed(2)));
+    return update(s);
+  });
 }
 export function getSession(id: string, owner?: string, userId?: string): StudentSession {
   const row = db().prepare('SELECT owner,data FROM sessions WHERE id=?').get(id);
@@ -248,7 +332,7 @@ export function listRecentSessions(owner: string, limit = 3): StudentSession[] {
     .all(owner, Math.min(20, Math.max(0, Math.trunc(limit))))
     .map((row) => JSON.parse(String(row.data)) as StudentSession);
 }
-function transaction<T>(fn: () => T) {
+export function transaction<T>(fn: () => T) {
   const d = db();
   d.exec('BEGIN IMMEDIATE');
   try {
@@ -279,25 +363,34 @@ export function requireNext(session: StudentSession, lesson: Lesson, checkpointI
     throw new AppError('Hãy tiếp tục từ điểm dừng hiện tại.', 409);
   return cp;
 }
-export function recordTurn(owner: string, id: string, key: string, turn: Turn, priorCount: number) {
+export function recordTurn(
+  owner: string,
+  id: string,
+  key: string,
+  turn: Turn,
+  priorCount: number,
+  userId?: string,
+) {
   return transaction(() => {
-    const s = getSession(id, owner);
+    const s = getSession(id, owner, userId);
     if (isReplay(id, key, turn.checkpointId, turn.answer)) return s;
     const cp = requireNext(s, getLesson(s.lessonId), turn.checkpointId);
     if (s.turns.length !== priorCount)
       throw new AppError('Một câu trả lời khác vừa được ghi. Hãy mở lại lượt học.', 409);
     s.turns.push(turn);
-    if (turn.evaluation.status === 'understood')
+    if (turn.evaluation.status === 'understood') {
       s.completed.push(turn.checkpointId);
+      s.lastPositionSec = Math.max(s.lastPositionSec ?? 0, Number((cp.at + 0.25).toFixed(2)));
+    }
     db()
       .prepare('INSERT INTO submissions VALUES (?,?,?,?)')
       .run(id, key, turn.checkpointId, turn.answer);
     return update(s);
   });
 }
-export function finishSession(id: string, owner: string) {
+export function finishSession(id: string, owner: string, userId?: string) {
   return transaction(() => {
-    const s = getSession(id, owner);
+    const s = getSession(id, owner, userId);
     if (s.finishedAt) return s;
     if (s.completed.length !== getLesson(s.lessonId).checkpoints.length)
       throw new AppError('Hãy hoàn thành các điểm dừng trước khi kết thúc.', 409);

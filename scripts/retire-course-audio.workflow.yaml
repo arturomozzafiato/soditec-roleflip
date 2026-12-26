@@ -1,0 +1,56 @@
+main:
+  params: [args]
+  steps:
+    - start:
+        assign:
+          - pending: ${args.taskUrls}
+    - check:
+        assign:
+          - active: []
+    - inspectTasks:
+        for:
+          value: taskUrl
+          in: ${pending}
+          steps:
+            - inspect:
+                try:
+                  call: http.get
+                  args:
+                    url: ${taskUrl}
+                    auth:
+                      type: OAuth2
+                retry: ${http.default_retry}
+                except:
+                  as: problem
+                  steps:
+                    - verifyTaskWasRemoved:
+                        switch:
+                          - condition: ${problem.code != 404}
+                            raise: ${problem}
+                    - skipRemovedTask:
+                        next: continue
+            - keepActive:
+                assign:
+                  - active: ${list.concat(active, taskUrl)}
+    - waitForCourses:
+        switch:
+          - condition: ${len(active) > 0}
+            next: pause
+    - checkAndRetire:
+        call: googleapis.run.v2.projects.locations.jobs.run
+        args:
+          name: ${args.cleanupJob}
+          body: {}
+          connector_params:
+            timeout: 1800
+        result: execution
+    - completed:
+        return: ${execution}
+    - pause:
+        call: sys.sleep
+        args:
+          seconds: 300
+    - repeat:
+        assign:
+          - pending: ${active}
+        next: check

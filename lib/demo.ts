@@ -86,6 +86,12 @@ export const demo: Lesson = {
       prompt: 'Năm bạn đọc 2, 4, 6, 8 và 40 trang. Trung vị của nhóm là bao nhiêu trang?',
       choices: ['4 trang', '6 trang', '8 trang', '12 trang'],
       correctIndex: 1,
+      choiceExplanations: [
+        '4 trang là giá trị đứng thứ hai trong dãy đã sắp xếp, không phải vị trí chính giữa của 5 số.',
+        'dãy 2, 4, 6, 8, 40 đã được sắp xếp tăng dần nên số đứng giữa (vị trí thứ ba) là 6 trang.',
+        '8 trang là giá trị đứng thứ tư, chỉ bị nhầm thành trung vị khi đếm sai vị trí hoặc bỏ sót số.',
+        '12 trang là số trung bình cộng (60 chia 5), bị giá trị ngoại lệ 40 kéo tăng lên chứ không phải trung vị.',
+      ],
       explanation: 'Năm số đã được sắp xếp. Số thứ ba là 6 trang. Giá trị 40 làm trung bình tăng lên 12, còn trung vị vẫn bằng 6.',
       note: '',
     },

@@ -1,0 +1,18 @@
+﻿[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Segoe UI,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+Style: Step,Segoe UI,34,&H00C6E97B,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.50,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  1/4
+Dialogue: 0,0:00:00.00,0:00:04.50,Main,,0,0,0,,{\pos(377,1020)}Vào phòng giảng viên để xem bài nộp.
+Dialogue: 0,0:00:04.50,0:00:09.00,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  2/4
+Dialogue: 0,0:00:04.50,0:00:09.00,Main,,0,0,0,,{\pos(377,1020)}Mở hộp thư báo cáo của lớp.
+Dialogue: 0,0:00:09.00,0:00:13.50,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  3/4
+Dialogue: 0,0:00:09.00,0:00:13.50,Main,,0,0,0,,{\pos(377,1020)}Chọn Báo cáo ở bài cần xem.
+Dialogue: 0,0:00:13.50,0:00:18.00,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  4/4
+Dialogue: 0,0:00:13.50,0:00:18.00,Main,,0,0,0,,{\pos(377,1020)}Lớp mẫu chưa có bài nộp nào.

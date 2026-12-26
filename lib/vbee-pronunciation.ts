@@ -694,27 +694,23 @@ export function fallbackEnglishToVi(rawWord: string): string {
 /**
  * Clean math-symbol & LaTeX expansion specifically for our Bilingual Custom Voice Engine (`F5-TTS Vi+En`),
  * keeping 100% of English words & technical terms in native English while expanding raw math symbols cleanly.
+ * Note: `$...$` / `\(...\)` / `\frac{...}` / derivatives are handled inside `verbalizeSpecialTokens`
+ * so explicit math boundaries are preserved for contiguous-letter splitting (`du` -> `đê u`, `uv` -> `u vê`).
  */
 export function normalizeBilingualCustomSpeech(text: string): string {
   const expandedMath = text
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, ' $1 trên $2 ')
-    .replace(/\\sqrt\{([^{}]+)\}/g, ' căn bậc hai của $1 ')
-    .replace(/\\det\b/g, ' định thức ')
-    .replace(/\\rank\b/g, ' rank ')
-    .replace(/\\dim\b/g, ' dimension ')
     .replace(/\\alpha\b|α/g, ' alpha ')
     .replace(/\\beta\b|β/g, ' beta ')
     .replace(/\\gamma\b|γ/g, ' gamma ')
     .replace(/\\delta\b|[δΔ]/g, ' delta ')
-    .replace(/\\epsilon\b|ε/g, ' epsilon ')
-    .replace(/\\theta\b|θ/g, ' theta ')
+    .replace(/\\epsilon\b|\\varepsilon\b|ε/g, ' epsilon ')
+    .replace(/\\theta\b|\\vartheta\b|θ/g, ' theta ')
     .replace(/\\lambda\b|λ/g, ' lambda ')
     .replace(/\\mu\b|μ/g, ' mu ')
     .replace(/\\pi\b|π/g, ' pi ')
     .replace(/\\sigma\b|σ/g, ' sigma ')
     .replace(/\\Sigma\b|Σ/g, ' tổng sigma ')
     .replace(/\\omega\b|[ωΩ]/g, ' omega ')
-    .replace(/\\[A-Za-z]+/g, ' ')
     .replace(/\bO\(\s*1\s*\)/g, ' O of one ')
     .replace(/\bO\(\s*n\s*\)/gi, ' O of n ')
     .replace(/\bO\(\s*log\s*n\s*\)/gi, ' O of log n ')
@@ -742,10 +738,15 @@ export function normalizeBilingualCustomSpeech(text: string): string {
     .replace(/∧/g, ' và ')
     .replace(/∨/g, ' hoặc ')
     .replace(/¬/g, ' phủ định ')
-    .replace(/∞/g, ' vô cùng ')
-    .replace(/[{}[\]]/g, ' ');
+    .replace(/∞/g, ' vô cùng ');
 
-  return verbalizeSpecialTokens(expandedMath);
+  // Let verbalizeSpecialTokens process `$...$`, `\frac{...}`, `\sqrt{...}`, derivatives, etc. FIRST,
+  // then clean any stray LaTeX braces/brackets that weren't inside math blocks.
+  return verbalizeSpecialTokens(expandedMath)
+    .replace(/\\[A-Za-z]+/g, ' ')
+    .replace(/[{}[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Convert LaTeX commands, Big-O math notation, file extensions, and symbols into speakable Vietnamese. */

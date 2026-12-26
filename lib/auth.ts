@@ -1,8 +1,10 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { cache } from 'react';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { restoreDatabaseFromR2IfNeeded } from './db-cloud-sync';
 import {
-  DEFAULT_FEIN_VOICE_ID,
+  DEFAULT_VOICE_STUDIO_ID,
   findAdminVoiceProfileByEmail,
   isFeinVoiceId,
   type FeinVoiceId,
@@ -49,7 +51,7 @@ export async function grantUserSession(user: PublicUser) {
   const adminProfile = findAdminVoiceProfileByEmail(user.email);
   if (user.role === 'admin' || adminProfile) {
     await grant('rf_admin', 'admin', 30);
-    await grant('rf_admin_profile', adminProfile?.id || DEFAULT_FEIN_VOICE_ID, 30);
+    await grant('rf_admin_profile', adminProfile?.id || DEFAULT_VOICE_STUDIO_ID, 30);
     await grant('rf_teacher', 'teacher', 30);
   } else if (user.role === 'teacher') {
     await grant('rf_teacher', 'teacher', 30);
@@ -67,12 +69,12 @@ export async function clearUserSession() {
   store.delete('rf_admin_profile');
 }
 
-export async function currentUser(): Promise<PublicUser | null> {
+export const currentUser = cache(async (): Promise<PublicUser | null> => {
   await restoreDatabaseFromR2IfNeeded();
   const userId = await read('rf_user');
   if (!userId) return null;
   return getUserById(userId);
-}
+});
 
 export async function lmsStudentIdentity(): Promise<string> {
   const user = await currentUser();
@@ -153,10 +155,10 @@ export async function currentAdminProfileId(): Promise<FeinVoiceId | null> {
   if (user) {
     const byEmail = findAdminVoiceProfileByEmail(user.email);
     if (byEmail) return byEmail.id;
-    if (user.role === 'admin') return DEFAULT_FEIN_VOICE_ID;
+    if (user.role === 'admin') return DEFAULT_VOICE_STUDIO_ID;
   }
   if ((await read('rf_admin')) === 'admin') {
-    return DEFAULT_FEIN_VOICE_ID;
+    return DEFAULT_VOICE_STUDIO_ID;
   }
   return null;
 }
@@ -203,6 +205,14 @@ export async function requireTeacher() {
   if (!(await isTeacher()))
     throw new AppError('Vui lòng đăng nhập tài khoản giảng viên hoặc nhập mã truy cập.', 403);
 }
+export async function requireAuthenticatedPage(nextPath: string): Promise<void> {
+  const [user, teacher] = await Promise.all([currentUser(), isTeacher()]);
+  if (!user && !teacher) {
+    const safeNext = nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
+    redirect('/login?next=' + encodeURIComponent(safeNext));
+  }
+}
+
 export async function learnerIdentity() {
   const user = await currentUser();
   if (user) return `user:${user.id}`;

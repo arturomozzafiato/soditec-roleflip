@@ -1,0 +1,19 @@
+2 12.75 demo
+2 16.18 2. Tính trung bình
+2 20.46 2 20.5 end
+3 16.37 teacher
+3 20.37 studio
+3 38.96 end
+4 11.38 teacher
+4 15.6 library
+4 19.45 inbox
+4 24.06 refresh
+4 26.72 scroll
+4 30.73 detail
+4 34.32 end
+1 10.58 home
+1 16.15 dock
+1 21.29 chat
+1 29.46 typed
+1 30.83 send
+1 40.49 end

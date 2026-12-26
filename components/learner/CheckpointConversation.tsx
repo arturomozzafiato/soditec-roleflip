@@ -3,10 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  AudioLines,
   Check,
   CheckCircle2,
-  Keyboard,
   ListChecks,
   Maximize2,
   MessageCircle,
@@ -15,6 +13,7 @@ import {
   Send,
   Volume2,
 } from 'lucide-react';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import {
   modeNames,
   stamp,
@@ -27,7 +26,7 @@ import { type AudioServices, type InputMode, useSpeech } from './useSpeech';
 import { assessmentSource } from './assessment';
 import FeinCaterpillar, { FeinLiveStage } from '@/components/FeinCaterpillar';
 import { PrerequisiteBridgeCard } from './PrerequisiteBridgeCard';
-import audioMap from '@/lib/sample-audio.json';
+import { MathText } from '@/components/MathText';
 
 export const inputChoices: { mode: InputMode; label: string }[] = [
   { mode: 'voice', label: 'Giọng nói' },
@@ -81,6 +80,7 @@ export function CheckpointConversation({
   const submission = useRef<{ answer: string; id: string } | null>(null);
   const turns = session.turns.filter((turn) => turn.checkpointId === checkpoint.id);
   const complete = session.completed.includes(checkpoint.id);
+  const wasCompleteOnMount = useRef(complete);
   const choices = checkpoint.mode === 'apply' ? checkpoint.choices ?? [] : [];
   const isChoice = choices.length > 1;
   const speech = useSpeech(
@@ -92,7 +92,6 @@ export function CheckpointConversation({
   );
   const latestText =
     followUps.at(-1)?.reply || turns.at(-1)?.evaluation.feedback || checkpoint.prompt;
-  const sample = followUps.length ? undefined : (audioMap as Record<string, string>)[latestText];
   const commands = useRef({
     start: speech.start,
     speak: speech.speak,
@@ -104,6 +103,7 @@ export function CheckpointConversation({
     sending,
     mode,
     lastFollowTicket,
+    onContinue,
   });
   commands.current = {
     start: speech.start,
@@ -116,6 +116,7 @@ export function CheckpointConversation({
     sending,
     mode,
     lastFollowTicket,
+    onContinue,
   };
 
   useEffect(() => {
@@ -132,8 +133,18 @@ export function CheckpointConversation({
     let expired = false;
     const timer = window.setTimeout(async () => {
       const first = commands.current;
-      if (sample || first.canRead) await first.speak(latestText, sample, first.lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket);
+      if (first.canRead) await first.speak(latestText, first.lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket);
       const latest = commands.current;
+      if (
+        !expired &&
+        latest.complete &&
+        !wasCompleteOnMount.current &&
+        !latest.chattingMore &&
+        !pending.current
+      ) {
+        latest.onContinue();
+        return;
+      }
       if (
         !expired &&
         latest.mode === 'voice' &&
@@ -144,12 +155,12 @@ export function CheckpointConversation({
       ) {
         void latest.start();
       }
-    }, 60);
+    }, 0);
     return () => {
       expired = true;
       window.clearTimeout(timer);
     };
-  }, [mode, latestText, sample, turns.length, followUps.length, services.sttEngine]);
+  }, [mode, latestText, turns.length, followUps.length, services.sttEngine]);
 
   async function submit(value: string) {
     const answer = value.trim();
@@ -293,12 +304,12 @@ export function CheckpointConversation({
               </span>
             </div>
             <div className="rf-banner-actions">
-              {mode === 'voice' && (sample || speech.canRead) && (
+              {mode === 'voice' && (speech.canRead) && (
                 <button
                   type="button"
                   className="rf-replay"
                   disabled={sending || speech.phase !== 'idle' || speech.speaking}
-                  onClick={() => void speech.speak(latestText, sample, lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket)}
+                  onClick={() => void speech.speak(latestText, lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket)}
                   aria-label="Nghe lại lời Fein"
                   title="Nghe lại lời Fein"
                 >
@@ -321,12 +332,12 @@ export function CheckpointConversation({
             <div className="rf-conversation" ref={threadRef} aria-live="polite">
               <p className="rf-fein-message">
                 <strong>Fein</strong>
-                {checkpoint.prompt}
+                <MathText text={checkpoint.prompt} />
               </p>
               {checkpoint.note && (
                 <p className="rf-teacher-note">
                   <strong>Lời nhắn của giảng viên</strong>
-                  {checkpoint.note}
+                  <MathText text={checkpoint.note} />
                 </p>
               )}
               {turns.map((turn, i) => (
@@ -384,7 +395,7 @@ export function CheckpointConversation({
                         </span>
                       )}
                     </strong>
-                    {turn.evaluation.feedback}
+                    <MathText text={turn.evaluation.feedback} />
                     <small className="rf-engine">{assessmentSource(turn.evaluation)}</small>
                   </p>
                   {turn.evaluation.prerequisite && i === turns.length - 1 && !complete && (
@@ -406,7 +417,7 @@ export function CheckpointConversation({
                   </p>
                   <p className="rf-fein-message">
                     <strong>Fein</strong>
-                    {item.reply}
+                    <MathText text={item.reply} />
                   </p>
                   {item.prerequisite && (
                     <PrerequisiteBridgeCard
@@ -434,7 +445,7 @@ export function CheckpointConversation({
                 }
                 audioElement={speech.activeAudio}
                 audioLevel={speech.level}
-                size={148}
+                size={108}
                 onPressFein={() => {
                   setChattingMore(true);
                   if (mode === 'chat') setMode('voice');
@@ -448,36 +459,9 @@ export function CheckpointConversation({
                 <p>
                   <CheckCircle2 size={17} />
                   <span>
-                    Bạn đã vượt qua điểm dừng này! Bạn có thể tiếp tục bài học hoặc thử thêm câu hỏi đào sâu với Fein.
+                    Bạn đã vượt qua điểm dừng này!
                   </span>
                 </p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, marginBottom: 8 }}>
-                  {[
-                    'Cho mình thêm 1 ví dụ nâng cao hơn về ý này nhé?',
-                    'Lỗi sai phổ biến nhất khi áp dụng phần này là gì?',
-                  ].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={sending}
-                      onClick={() => {
-                        setChattingMore(true);
-                        void submitFollowUp(q);
-                      }}
-                      style={{
-                        fontSize: '0.75rem',
-                        padding: '4px 10px',
-                        borderRadius: 999,
-                        border: '1px solid rgba(18, 103, 214, 0.24)',
-                        background: '#f0f7ff',
-                        color: '#0b3b66',
-                        fontWeight: 500,
-                      }}
-                    >
-                      + {q}
-                    </button>
-                  ))}
-                </div>
                 <div className="rf-pass-actions">
                   <button type="button" className="rf-primary rf-continue" onClick={onContinue}>
                     Tiếp tục bài học <ArrowRight size={16} />
@@ -488,7 +472,7 @@ export function CheckpointConversation({
                     onClick={() => setChattingMore((v) => !v)}
                   >
                     <MessageCircle size={15} />
-                    {chattingMore ? 'Ẩn khung chat thêm' : 'Nói chuyện tiếp với Fein'}
+                    {chattingMore ? 'Ẩn khung chat' : 'Hỏi thêm Fein'}
                   </button>
                 </div>
               </div>
@@ -514,7 +498,7 @@ export function CheckpointConversation({
                     audioElement={speech.activeAudio}
                     audioLevel={speech.level}
                     wakeProgress={speech.wakeProgress}
-                    size={148}
+                    size={108}
                     onPressFein={() => {
                       if (speech.waking) return;
                       if (mode === 'chat') setMode('voice');
@@ -543,7 +527,7 @@ export function CheckpointConversation({
                           onChange={() => setDraft(choice)}
                         />
                         <span className="rf-choice-letter">{String.fromCharCode(65 + i)}</span>
-                        <span>{choice}</span>
+                        <span><MathText text={choice} /></span>
                         {draft === choice && <Check size={16} />}
                       </label>
                     ))}
@@ -569,54 +553,15 @@ export function CheckpointConversation({
                 </>
               ) : (
                 <>
-                  <div className="rf-modes" role="group" aria-label="Cách trò chuyện với Fein">
-                    {inputChoices.map(({ mode: value, label }) => {
-                      const Icon = value === 'voice' ? AudioLines : value === 'dictation' ? Mic : Keyboard;
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={mode === value}
-                          onClick={() => setMode(value)}
-                        >
-                          <Icon size={15} />
-                          {label}
-                        </button>
-                      );
-                    })}
+                  <div className="min-w-0 max-w-full overflow-x-auto">
+                    <GlassTabs
+                      aria-label="Cách trò chuyện với Fein"
+                      size="sm"
+                      value={mode}
+                      onValueChange={(next) => setMode(next as InputMode)}
+                      options={inputChoices.map((c) => ({ value: c.mode, label: c.label }))}
+                    />
                   </div>
-                  {mode !== 'chat' && (
-                    <div className="rf-microphone">
-                      <button
-                        className="rf-secondary"
-                        type="button"
-                        disabled={
-                          sending ||
-                          speech.speaking ||
-                          speech.phase === 'requesting' ||
-                          speech.phase === 'transcribing'
-                        }
-                        onClick={toggleMicrophone}
-                      >
-                        <Mic size={15} />
-                        {speech.phase === 'listening'
-                          ? 'Dừng micro'
-                          : speech.speaking
-                            ? 'Nói với Fein'
-                            : 'Bật micro'}
-                      </button>
-                      <small>
-                        {mode === 'dictation'
-                          ? 'Kiểm tra bản chép trước khi gửi.'
-                          : 'Tự động gửi ngay khi bạn dứt lời.'}
-                      </small>
-                      {speech.heard && (
-                        <p className="rf-interim" aria-live="polite">
-                          {speech.heard}
-                        </p>
-                      )}
-                    </div>
-                  )}
                   <FeinLiveStage
                     mood={
                       speech.speaking
@@ -634,14 +579,39 @@ export function CheckpointConversation({
                     audioElement={speech.activeAudio}
                     audioLevel={speech.level}
                     wakeProgress={speech.wakeProgress}
-                    size={152}
+                    size={108}
                     onPressFein={() => {
                       if (speech.waking) return;
                       if (mode === 'chat') setMode('voice');
                       toggleMicrophone();
                     }}
                   />
+                  {mode !== 'chat' && (
+                    <div className="flex min-w-0 max-w-full items-center justify-between gap-2 overflow-hidden rounded-xl bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
+                      <span className="min-w-0 flex-1 truncate">
+                        {speech.heard ||
+                          (mode === 'dictation'
+                            ? 'Chạm Fein để đọc chính tả…'
+                            : 'Chạm Fein hoặc nói trực tiếp…')}
+                      </span>
+                      <button
+                        type="button"
+                        className="shrink-0 font-semibold text-[#0b3b66] hover:underline disabled:opacity-40"
+                        disabled={
+                          sending ||
+                          speech.speaking ||
+                          speech.phase === 'requesting' ||
+                          speech.phase === 'transcribing'
+                        }
+                        onClick={toggleMicrophone}
+                      >
+                        <Mic size={13} className="mr-1 inline" />
+                        {speech.phase === 'listening' ? 'Dừng' : 'Bật mic'}
+                      </button>
+                    </div>
+                  )}
                   <form
+                    className="min-w-0 max-w-full"
                     onSubmit={(ev) => {
                       ev.preventDefault();
                       void submit(draft);
@@ -656,6 +626,7 @@ export function CheckpointConversation({
                     </label>
                     <textarea
                       id="rf-answer"
+                      className="w-full min-w-0"
                       rows={2}
                       maxLength={3000}
                       placeholder={

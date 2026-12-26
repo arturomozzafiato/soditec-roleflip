@@ -1,6 +1,10 @@
 'use client';
 
+import { Mic } from 'lucide-react';
 import FeinCaterpillar from './FeinCaterpillar';
+import { GlassBadge } from '@/components/liquid-glass/glass-badge';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { useFeinGpuWakeState } from '@/lib/use-fein-gpu-wake';
 
 export default function OpenFeinHeroButton({ variant = 'button' }: { variant?: 'button' | 'stage' }) {
@@ -10,68 +14,64 @@ export default function OpenFeinHeroButton({ variant = 'button' }: { variant?: '
 
   if (variant === 'stage') {
     return (
-      <button
-        type="button"
-        onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
-        aria-label="Chạm vào Sâu Fein để đánh thức hoặc bật micro nói chuyện ngay"
+      <div
+        className="relative w-full rounded-[34px] p-3"
         style={{
-          border: '1px solid rgba(255, 255, 255, 0.92)',
-          borderRadius: 34,
-          padding: '28px 24px 22px',
           background:
-            'radial-gradient(circle at 50% 38%, rgba(224, 242, 254, 0.85) 0%, rgba(255, 255, 255, 0.92) 72%)',
-          boxShadow: '0 22px 54px rgba(11, 59, 102, 0.10), inset 0 1.5px 0 #ffffff',
-          display: 'grid',
-          justifyItems: 'center',
-          gap: 12,
-          cursor: 'pointer',
-          width: '100%',
-          transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease',
+            'radial-gradient(circle at 22% 20%, rgba(56, 163, 241, 0.42) 0%, transparent 55%), radial-gradient(circle at 82% 80%, rgba(242, 183, 5, 0.34) 0%, transparent 52%), linear-gradient(135deg, rgba(11, 59, 102, 0.14) 0%, rgba(18, 103, 214, 0.24) 100%)',
         }}
       >
-        <FeinCaterpillar size={148} mood={heroMood} wakeProgress={wakeProgress} />
-        <span
-          style={{
-            fontSize: '0.86rem',
-            fontWeight: 600,
-            color: heroMood === 'waking' ? '#92400e' : '#0b3b66',
-            background:
-              heroMood === 'waking'
-                ? 'rgba(254, 243, 199, 0.88)'
-                : 'rgba(219, 234, 254, 0.72)',
-            padding: '6px 14px',
-            borderRadius: 999,
-          }}
-        >
-          {heroMood === 'waking'
-            ? `🌅 Sâu Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`
-            : heroMood === 'sleeping'
-              ? '💤 Sâu Fein đang ngủ · Chạm để đánh thức Fein'
-              : '🎙️ Chạm vào Fein để nói chuyện ngay'}
-        </span>
-      </button>
+        <GlassCard tint={0.62} blur={4} className="relative w-full p-6">
+          <GlassBadge className="absolute top-4 right-4 !bg-[#1267d6] text-white">
+            Live
+          </GlassBadge>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
+            aria-label="Chạm vào Sâu Fein để đánh thức hoặc bật micro nói chuyện ngay"
+            className="grid w-full cursor-pointer justify-items-center gap-3 border-0 bg-transparent p-0"
+          >
+            <FeinCaterpillar size={156} mood={heroMood} wakeProgress={wakeProgress} />
+            <span
+              style={{
+                fontSize: '0.86rem',
+                fontWeight: 600,
+                color: heroMood === 'waking' ? '#92400e' : '#0b3b66',
+                background:
+                  heroMood === 'waking'
+                    ? 'rgba(254, 243, 199, 0.88)'
+                    : 'rgba(255, 255, 255, 0.72)',
+                padding: '6px 15px',
+                borderRadius: 999,
+                border: '1px solid rgba(255, 255, 255, 0.85)',
+              }}
+            >
+              {heroMood === 'waking'
+                ? `🌅 Sâu Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`
+                : heroMood === 'sleeping'
+                  ? '💤 Sâu Fein đang ngủ · Chạm để đánh thức Fein'
+                  : '🎙️ Chạm vào Fein để nói chuyện ngay'}
+            </span>
+          </button>
+        </GlassCard>
+      </div>
     );
   }
 
   return (
-    <button
-      type="button"
+    <GlassButton
+      size="lg"
+      material="tinted"
+      className="bg-[#0b3b66] text-white"
+      icon={<Mic size={18} />}
+      iconPosition="start"
       onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
-      className="sd-btn-primary"
-      style={{
-        minHeight: 44,
-        padding: '6px 18px 6px 10px',
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 8,
-      }}
     >
-      <FeinCaterpillar size={30} mood={heroMood} wakeProgress={wakeProgress} />
       {heroMood === 'waking'
         ? 'Sâu Fein đang thức dậy…'
         : heroMood === 'sleeping'
           ? 'Đánh thức & Trò chuyện với Fein'
           : 'Trò chuyện với Fein'}
-    </button>
+    </GlassButton>
   );
 }

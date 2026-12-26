@@ -4,11 +4,19 @@ import {
   signGlobalFeinTicket,
   splitFastSpokenClauses,
 } from '@/lib/fein-global-ticket';
-import { normalizeFeinVoiceId, type FeinVoiceId } from '@/lib/fein-voice-profiles';
+import { DEFAULT_FEIN_VOICE_ID, type FeinVoiceId } from '@/lib/fein-voice-profiles';
+import {
+  FEIN_SITE_MAP_PROMPT,
+  inferInstantWebActions,
+  sanitizeFeinActions,
+  type FeinWebAction,
+} from '@/lib/fein-web-agent';
 import { body, route } from '@/lib/http';
 import { listPublishedLMSCourses } from '@/lib/lms-store';
 import { AppError } from '@/lib/store';
-import { vbeeAudio, warmupCustomVoiceServer } from '@/lib/vbee';
+import { warmupCustomVoiceServer } from '@/lib/vbee';
+import { feinGpuSpeech } from '@/lib/fein-gpu-tts';
+import { recordLatencyEvent } from '@/lib/latency-telemetry';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,7 +28,7 @@ interface ChatHistoryTurn {
 
 function cleanSpokenSentence(raw: string, ensurePeriod = true): string {
   let clean = String(raw || '')
-    .replace(/[*#`\\]+/g, '')
+    .replace(/[*#`]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return '';
@@ -33,19 +41,17 @@ function cleanSpokenSentence(raw: string, ensurePeriod = true): string {
 function prewarmSentenceOnGpu(sentence: string, voiceId: FeinVoiceId): void {
   const target = sentence.replace(/\s+/g, ' ').trim();
   if (!target) return;
-  const p = vbeeAudio(target, AbortSignal.timeout(45_000), voiceId, {
-    stream: false,
-    skipAiPronunciation: true,
-    nfeStep: 32,
-  })
-    .then(async (r) => (r.ok ? Buffer.from(await r.arrayBuffer()) : null))
-    .catch(() => null);
+  const p = feinGpuSpeech(target, { nfeStep: 16, format: 'wav' }).catch(() => null);
   setPrewarmedClauseAudio(target, p, voiceId);
 }
 
 export function GET() {
   return route(async () => {
     void warmupCustomVoiceServer().catch(() => {});
+    prewarmSentenceOnGpu(
+      'Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.',
+      DEFAULT_FEIN_VOICE_ID,
+    );
     return {
       ok: true,
       ready: true,
@@ -63,7 +69,7 @@ export async function POST(req: Request) {
     }
 
     const wantStream = data.stream === true;
-    const voiceId = normalizeFeinVoiceId(data.voice);
+    const voiceId = DEFAULT_FEIN_VOICE_ID;
     const pathname = String(data.pathname || '/').slice(0, 160);
     const rawHistory = Array.isArray(data.history) ? (data.history as unknown[]) : [];
     const history: ChatHistoryTurn[] = rawHistory
@@ -102,25 +108,43 @@ export async function POST(req: Request) {
       let leadOut = '';
       let detailOut = '';
       let suggestedLinks: Array<{ label: string; href: string }> = [];
+      let actions: FeinWebAction[] = [];
       let leadDispatched = false;
 
       if (geminiKey) {
-        const systemInstruction = `Bạn là Fein (chú sâu xanh SoDiTEC) — Trợ lý AI Giọng nói Song ngữ (Việt – Anh) phản xạ tức thì của SoDiTEC × RoleFlip.
+        const systemInstruction = `Bạn là Fein (chú sâu xanh) — Trợ lý AI Giọng nói Song ngữ (Việt – Anh) phản xạ tức thì của RoleFlip.
 QUY TẮC TRẢ LỜI 2 TẦNG TỨC THÌ (lead + detail):
 - "lead": BẮT BUỘC là 1 câu mở đầu ĐỘC LẬP, HOÀN CHỈNH, thật gọn (chỉ 5 đến 9 chữ, kết thúc bằng dấu chấm "." hoặc chấm than "!"), đi thẳng vào trọng tâm câu trả lời để GPU phát tiếng ngay lập tức (VD: "Phương trình này có một nghiệm duy nhất." hoặc "Mình giải thích cực dễ hiểu ngay nhé!").
 - "detail": 1 câu giải thích trọn vẹn, mượt mà nối tiếp theo sau (10 đến 24 chữ, kết thúc bằng dấu chấm "."). Để chuỗi rỗng "" nếu câu "lead" đã trả lời đủ ý.
-- Giữ nguyên thuật ngữ chuyên ngành tiếng Anh tự nhiên (Code-switching Việt – Anh), KHÔNG dùng ký tự markdown (*, #, \\), KHÔNG dùng dấu ngoặc đơn.
-- QUY TẮC PHIÊN ÂM TOÁN & CHỈ SỐ BẮT BUỘC: Mọi biến số có chỉ số như x1, x2, X1, X2, x₁, x₂, v1, v2, a1, a2 và công thức toán (như f(x1) = f(x2), ax + b) BẮT BUỘC viết thẳng thành chữ tiếng Việt tự nhiên: "ích một", "ích hai", "ép ích một bằng ép ích hai", "a ích cộng bê" — TUYỆT ĐỐI KHÔNG viết thô "x1", "x2", "X1", "X2"!
+- Giữ nguyên thuật ngữ chuyên ngành tiếng Anh tự nhiên (Code-switching Việt – Anh), KHÔNG dùng markdown định dạng chữ (*, #), KHÔNG dùng dấu ngoặc đơn cho chú thích văn xuôi.
+- QUY TẮC KÝ HIỆU TOÁN CHUẨN LATEX BẮT BUỘC: Mọi biến số, chỉ số, biểu thức, đạo hàm, tích phân và công thức toán (như $x_1, x_2$, $f(x_1) = f(x_2)$, $ax + b = 0$, $\frac{du}{dx}$, $\int u\,dv$) BẮT BUỘC viết bằng LaTeX chuẩn trong cặp dấu \`$...$\` để hiển thị đẹp trên màn hình. TUYỆT ĐỐI KHÔNG tự phiên âm sang chữ tiếng Việt kiểu "ích một", "a ích cộng bê", "đê u" (hệ thống đọc giọng nói sẽ tự động chuyển LaTeX sang phát âm chuẩn!).
 - Trang hiện tại: ${pathname} | Người dùng: ${teacher ? 'Giảng viên' : user ? user.name : 'Sinh viên'}
-- Đường dẫn nội bộ hợp lệ cho suggestedLinks: "/", "/courses", "/my-reports", "/login", "/teacher", "/teacher/ai-course", "/teacher/voice-studio" (để [] nếu không cần chuyển trang).
+- Đường dẫn nội bộ hợp lệ cho suggestedLinks: "/", "/courses", "/my-reports", "/login", "/teacher", "/teacher/ai-course", "/teacher/voice-studio", "/teacher/instructor", "/teacher/studio" (để [] nếu không cần).
 - Khoá học hiện có:
-${courseCatalogSummary}`;
+${courseCatalogSummary || '(Chưa có khoá học nào)'}
+${FEIN_SITE_MAP_PROMPT}`;
 
         const schema = {
           type: 'object',
           properties: {
             lead: { type: 'string' },
             detail: { type: 'string' },
+            actions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    enum: ['navigate', 'click', 'focus', 'scroll', 'back', 'scroll_top', 'scroll_bottom'],
+                  },
+                  href: { type: 'string' },
+                  selector: { type: 'string' },
+                  label: { type: 'string' },
+                },
+                required: ['type', 'label'],
+              },
+            },
             suggestedLinks: {
               type: 'array',
               items: {
@@ -130,8 +154,8 @@ ${courseCatalogSummary}`;
               },
             },
           },
-          required: ['lead', 'detail', 'suggestedLinks'],
-          propertyOrdering: ['lead', 'detail', 'suggestedLinks'],
+          required: ['lead', 'detail', 'actions', 'suggestedLinks'],
+          propertyOrdering: ['lead', 'detail', 'actions', 'suggestedLinks'],
         };
 
         const contents = [
@@ -144,6 +168,7 @@ ${courseCatalogSummary}`;
 
         for (const model of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash']) {
           try {
+            const tReqStart = Date.now();
             const thinkingLevel = model.includes('lite') ? 'MINIMAL' : 'LOW';
             const res = await fetch(
               `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
@@ -156,8 +181,8 @@ ${courseCatalogSummary}`;
                   generationConfig: {
                     responseMimeType: 'application/json',
                     responseJsonSchema: schema,
-                    temperature: 0.3,
-                    maxOutputTokens: 160,
+                    temperature: 0.25,
+                    maxOutputTokens: 200,
                     thinkingConfig: { thinkingLevel },
                   },
                 }),
@@ -197,6 +222,10 @@ ${courseCatalogSummary}`;
                     if (cleanedLead.length >= 3) {
                       leadDispatched = true;
                       leadOut = cleanedLead;
+                      recordLatencyEvent({
+                        route: 'fein-global-lead',
+                        llmTtftMs: Date.now() - tReqStart,
+                      });
                       prewarmSentenceOnGpu(leadOut, voiceId);
                       onLeadReady?.(leadOut);
                     }
@@ -227,6 +256,7 @@ ${courseCatalogSummary}`;
               lead?: string;
               detail?: string;
               reply?: string;
+              actions?: unknown;
               suggestedLinks?: Array<{ label?: string; href?: string }>;
             };
 
@@ -253,8 +283,11 @@ ${courseCatalogSummary}`;
 
             if (leadOut) {
               if (detailOut) {
-                prewarmSentenceOnGpu(detailOut, voiceId);
+                for (const dc of splitFastSpokenClauses(detailOut)) {
+                  prewarmSentenceOnGpu(dc, voiceId);
+                }
               }
+              actions = sanitizeFeinActions(parsed.actions, validCourseHrefs);
               suggestedLinks = (parsed.suggestedLinks || [])
                 .filter(
                   (l) =>
@@ -279,7 +312,13 @@ ${courseCatalogSummary}`;
         suggestedLinks = [{ label: 'Mở danh mục Khoá học', href: '/courses' }];
         prewarmSentenceOnGpu(leadOut, voiceId);
         onLeadReady?.(leadOut);
-        prewarmSentenceOnGpu(detailOut, voiceId);
+        for (const dc of splitFastSpokenClauses(detailOut)) {
+          prewarmSentenceOnGpu(dc, voiceId);
+        }
+      }
+
+      if (actions.length === 0) {
+        actions = inferInstantWebActions(message, teacher, pathname);
       }
 
       const detailClauses = detailOut ? splitFastSpokenClauses(detailOut) : [];
@@ -289,6 +328,7 @@ ${courseCatalogSummary}`;
         reply,
         clauses,
         voiceId,
+        actions,
         suggestedLinks,
         ttsTicket: signGlobalFeinTicket(reply),
       };

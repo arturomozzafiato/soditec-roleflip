@@ -79,6 +79,7 @@ type PlayerProps = {
   whiteboard?: WhiteboardScript;
   stepTimings?: { start: number; end: number }[];
   lessonDuration?: number;
+  startAt?: number;
   captions: string;
   title: string;
   blocked: boolean;
@@ -229,6 +230,7 @@ export const LessonPlayer = forwardRef<Playback, PlayerProps>(function LessonPla
           script={props.whiteboard}
           stepTimings={props.stepTimings}
           duration={props.lessonDuration || 60}
+          startAt={props.startAt}
           title={props.title}
           blocked={props.blocked}
           controlsLocked={props.controlsLocked}

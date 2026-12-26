@@ -101,7 +101,7 @@ export function StudyReport({
         </div>
       </div>
 
-      <dl className="rf-report-stats" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }}>
+      <dl className="rf-report-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
         <div>
           <dt>
             <Award size={15} /> Mức độ nắm bài
@@ -113,37 +113,19 @@ export function StudyReport({
         </div>
         <div>
           <dt>
-            <ChartNoAxesColumnIncreasing size={15} /> Hoàn thành
-          </dt>
-          <dd>
-            {rows.length}
-            <small> điểm dừng</small>
-          </dd>
-        </div>
-        <div>
-          <dt>
             <CheckCheck size={15} /> Đạt mục tiêu
           </dt>
           <dd>
             {passedCount}
-            <small> điểm dừng</small>
+            <small>/{rows.length} điểm dừng</small>
           </dd>
         </div>
         <div>
           <dt>
-            <ShieldCheck size={15} /> Chống học vẹt
+            <ShieldCheck size={15} /> Diễn đạt độc lập
           </dt>
           <dd style={{ fontSize: '1.02rem' }}>
             {roteFlags === 0 ? 'Tự diễn đạt' : `${roteFlags} lượt nhắc`}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            <Repeat2 size={15} /> Cần xem lại
-          </dt>
-          <dd>
-            {rows.filter((item) => item.status !== 'understood').length}
-            <small> điểm dừng</small>
           </dd>
         </div>
       </dl>
@@ -239,11 +221,7 @@ export function StudyReport({
                   <div key={i}>
                     <p>
                       <b style={{ display: 'block', fontSize: '0.76rem', color: '#0b3b66', marginBottom: 2 }}>
-                        Bạn (Lượt {i + 1}
-                        {typeof turn.evaluation.transcriptSimilarity === 'number'
-                          ? ` · Tương đồng lời giảng: ${turn.evaluation.transcriptSimilarity}%`
-                          : ''}
-                        ):{' '}
+                        Bạn (Lượt {i + 1}):{' '}
                       </b>
                       {turn.answer}
                     </p>
@@ -253,7 +231,6 @@ export function StudyReport({
                     </p>
                   </div>
                 ))}
-                {result && <small>Nguồn nhận xét tự động · {assessmentSource(result)}</small>}
               </div>
             </details>
           </div>

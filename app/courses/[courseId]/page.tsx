@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { isTeacher, lmsStudentIdentity } from '@/lib/auth';
+import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
 import {
   computeStudentProgress,
   getEnrollment,
@@ -19,7 +19,13 @@ export default async function CoursewarePage({
 }) {
   const { courseId } = await params;
   const id = decodeURIComponent(courseId);
-  const course = getLMSCourse(id);
+  await requireAuthenticatedPage('/courses/' + encodeURIComponent(id));
+  let course;
+  try {
+    course = getLMSCourse(id);
+  } catch {
+    notFound();
+  }
   const [teacher, studentId] = await Promise.all([isTeacher(), lmsStudentIdentity()]);
   if (!teacher && !isCoursePublic(course)) notFound();
   const enrollment = getEnrollment(id, studentId);

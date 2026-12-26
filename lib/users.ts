@@ -38,7 +38,7 @@ type UserRow = {
   created_at: string;
 };
 
-let usersInitialized = false;
+let usersInitializedDb: ReturnType<typeof db> | undefined;
 
 function hashPassword(password: string, salt: string) {
   return scryptSync(password, salt, 64).toString('base64url');
@@ -46,7 +46,7 @@ function hashPassword(password: string, salt: string) {
 
 function usersDb() {
   const d = db();
-  if (usersInitialized) return d;
+  if (usersInitializedDb === d) return d;
   d.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -72,35 +72,11 @@ function usersDb() {
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
   `);
 
-  const seedSalt = 'roleflip-hust-seed-salt';
-  const seedHash = hashPassword('Hust@2026', seedSalt);
   const now = '2026-01-15T08:00:00.000Z';
   const ins = d.prepare(
     'INSERT OR IGNORE INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
-  ins.run(
-    'user-hust-lecturer',
-    'giangvien@hust.edu.vn',
-    'TS. Nguyễn Văn Giảng',
-    'teacher',
-    'hust_sso',
-    null,
-    seedHash,
-    seedSalt,
-    now,
-  );
-  ins.run(
-    'user-sis-student',
-    'minh.tn2614819@sis.hust.edu.vn',
-    'Trần Nhật Minh',
-    'student',
-    'sis_sso',
-    '202614819',
-    seedHash,
-    seedSalt,
-    now,
-  );
-  // Seed the 4 official SoDiTEC × RoleFlip Admin Voice Profile accounts so email/Gmail sign-in maps automatically
+  // Always ensure primary admin account exists
   ins.run(
     'user-admin-minh',
     'minhtn.edu@gmail.com',
@@ -112,41 +88,70 @@ function usersDb() {
     null,
     now,
   );
-  ins.run(
-    'user-admin-linh',
-    'buil65690@gmail.com',
-    'Bùi Khánh Linh',
-    'admin',
-    'gmail',
-    null,
-    null,
-    null,
-    now,
-  );
-  ins.run(
-    'user-admin-hoang',
-    'duonghuyhoang810@gmail.com',
-    'Dương Huy Hoàng',
-    'admin',
-    'gmail',
-    null,
-    null,
-    null,
-    now,
-  );
-  ins.run(
-    'user-admin-vy',
-    'ngminhvy08@gmail.com',
-    'Nguyễn Minh Vy',
-    'admin',
-    'gmail',
-    null,
-    null,
-    null,
-    now,
-  );
 
-  usersInitialized = true;
+  const shouldSeedDemoUsers =
+    process.env.ROLEFLIP_SEED_DEMO === '1' || Boolean(process.env.NODE_TEST_CONTEXT);
+  if (shouldSeedDemoUsers) {
+    const seedSalt = 'roleflip-hust-seed-salt';
+    const seedHash = hashPassword('Hust@2026', seedSalt);
+    ins.run(
+      'user-hust-lecturer',
+      'giangvien@hust.edu.vn',
+      'TS. Nguyễn Văn Giảng',
+      'teacher',
+      'hust_sso',
+      null,
+      seedHash,
+      seedSalt,
+      now,
+    );
+    ins.run(
+      'user-sis-student',
+      'minh.tn2614819@sis.hust.edu.vn',
+      'Trần Nhật Minh',
+      'student',
+      'sis_sso',
+      '202614819',
+      seedHash,
+      seedSalt,
+      now,
+    );
+    ins.run(
+      'user-admin-linh',
+      'buil65690@gmail.com',
+      'Bùi Khánh Linh',
+      'admin',
+      'gmail',
+      null,
+      null,
+      null,
+      now,
+    );
+    ins.run(
+      'user-admin-hoang',
+      'duonghuyhoang810@gmail.com',
+      'Dương Huy Hoàng',
+      'admin',
+      'gmail',
+      null,
+      null,
+      null,
+      now,
+    );
+    ins.run(
+      'user-admin-vy',
+      'ngminhvy08@gmail.com',
+      'Nguyễn Minh Vy',
+      'admin',
+      'gmail',
+      null,
+      null,
+      null,
+      now,
+    );
+  }
+
+  usersInitializedDb = d;
   return d;
 }
 

@@ -1,26 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isTeacher } from '@/lib/auth';
+import { isAdmin } from '@/lib/auth';
+import { databaseCloudSyncEnabled, flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { body, route } from '@/lib/http';
 import {
-  getOAuthConfig,
-  resolvePublicOrigin,
+  isLocalOAuthRequest,
+  publicOAuthProviderStatus,
   saveStoredOAuthConfig,
 } from '@/lib/oauth';
 import { AppError } from '@/lib/store';
-
-function isLocalhostRequest(req: Request): boolean {
-  try {
-    const url = new URL(req.url);
-    const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || url.hostname)
-      .split(':')[0]
-      .trim()
-      .toLowerCase();
-    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  } catch {
-    return false;
-  }
-}
 
 function upsertEnvLocalVars(updates: Record<string, string | undefined>) {
   try {
@@ -57,41 +45,14 @@ function upsertEnvLocalVars(updates: Record<string, string | undefined>) {
 }
 
 export function GET(req: Request) {
-  return route(async () => {
-    const cfg = getOAuthConfig();
-    const origin = resolvePublicOrigin(req);
-    const local = isLocalhostRequest(req);
-    const staff = await isTeacher();
-    return {
-      googleRedirectReady: cfg.googleRedirectReady,
-      googlePopupReady: cfg.googlePopupReady,
-      googleClientId: cfg.googleClientId || null,
-      firebaseGoogleReady: cfg.firebaseGoogleReady,
-      firebaseConfig: cfg.firebaseGoogleReady
-        ? {
-            apiKey: cfg.firebaseApiKey,
-            authDomain: cfg.firebaseAuthDomain,
-            projectId: cfg.firebaseProjectId,
-          }
-        : null,
-      hustRedirectReady: cfg.hustRedirectReady,
-      microsoftClientId: cfg.microsoftClientId || null,
-      microsoftTenantId: cfg.microsoftTenantId,
-      canConfigureInUi: local || staff,
-      callbackUrls: {
-        origin,
-        google: `${origin}/api/auth/google/callback`,
-        hust: `${origin}/api/auth/hust/callback`,
-      },
-    };
-  });
+  return route(async () => publicOAuthProviderStatus(req, await isAdmin()));
 }
 
 export function POST(req: Request) {
   return route(async () => {
-    const local = isLocalhostRequest(req);
-    const staff = await isTeacher();
-    if (!local && !staff) {
+    const local = isLocalOAuthRequest(req);
+    const admin = await isAdmin();
+    if (!local && !admin) {
       throw new AppError(
         'Chỉ quản trị viên hoặc môi trường máy trạm cục bộ mới được phép cập nhật cấu hình OAuth.',
         403,
@@ -133,20 +94,7 @@ export function POST(req: Request) {
     }
 
     const cfg = saveStoredOAuthConfig(patch);
-    const origin = resolvePublicOrigin(req);
-    return {
-      ok: true,
-      googleRedirectReady: cfg.googleRedirectReady,
-      googlePopupReady: cfg.googlePopupReady,
-      googleClientId: cfg.googleClientId || null,
-      hustRedirectReady: cfg.hustRedirectReady,
-      microsoftClientId: cfg.microsoftClientId || null,
-      microsoftTenantId: cfg.microsoftTenantId,
-      callbackUrls: {
-        origin,
-        google: `${origin}/api/auth/google/callback`,
-        hust: `${origin}/api/auth/hust/callback`,
-      },
-    };
+    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
+    return publicOAuthProviderStatus(req, admin, cfg);
   });
 }

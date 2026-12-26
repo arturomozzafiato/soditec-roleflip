@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { MathText } from '@/components/MathText';
 import {
   ArrowLeft,
   ArrowRight,
@@ -1024,15 +1025,16 @@ export default function CoursewareClient({
                               color: sub && sub.score >= sub.maxScore ? '#065f46' : '#0b3b66',
                               fontSize: '0.86rem',
                               fontWeight: 500,
+                              whiteSpace: 'pre-line',
                             }}
                           >
-                            {feedback[comp.id] || `Đã ghi nhận bài làm · Điểm hiện tại: ${sub?.score}/${sub?.maxScore}`}
+                            <MathText text={feedback[comp.id] || `Đã ghi nhận bài làm · Điểm hiện tại: ${sub?.score}/${sub?.maxScore}`} />
                           </div>
                         )}
 
                         {showAnswers[comp.id] && p.explanation && (
-                          <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: '0.86rem' }}>
-                            <strong>Giải thích:</strong> {p.explanation}
+                          <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: '0.86rem', whiteSpace: 'pre-line' }}>
+                            <strong>Giải thích:</strong> <MathText text={p.explanation} />
                           </div>
                         )}
 

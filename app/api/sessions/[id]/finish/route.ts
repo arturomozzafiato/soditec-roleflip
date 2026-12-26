@@ -1,4 +1,5 @@
 import { currentUser, lmsStudentIdentity, requireLearner } from '@/lib/auth';
+import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { generatePersonalTakeaway } from '@/lib/fein';
 import { route, type Context } from '@/lib/http';
 import { getEnrollment, listLMSCourses, saveEnrollment } from '@/lib/lms-store';
@@ -18,7 +19,7 @@ export function POST(_: Request, { params }: Context) {
       currentUser(),
       lmsStudentIdentity(),
     ]);
-    let session = finishSession(id, owner);
+    let session = finishSession(id, owner, user?.id);
 
     if (!session.personalReport) {
       const lesson = getLesson(session.lessonId);
@@ -83,6 +84,7 @@ export function POST(_: Request, { params }: Context) {
       }
     }
 
+    await flushDatabaseCloudSyncNow().catch(() => {});
     return { session };
   });
 }

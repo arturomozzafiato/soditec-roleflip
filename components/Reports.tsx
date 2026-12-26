@@ -1,22 +1,32 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChartNoAxesColumnIncreasing,
-  RefreshCw,
-  ChevronLeft,
+  Award,
   BookOpen,
-  Flag, Search, UsersRound, CircleCheck, PlayCircle, ClipboardList,
+  ChartNoAxesColumnIncreasing,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  ClipboardList,
+  Flag,
+  PlayCircle,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  UsersRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { api, json, message } from './api';
 import { WhiteboardStage } from './WhiteboardStage';
 import {
-  statusNames,
-  stamp,
   modeNames,
+  stamp,
+  statusNames,
   type Checkpoint,
-  type Status,
   type Lesson,
+  type Status,
   type StudentSession,
 } from '@/lib/types';
 
@@ -32,6 +42,8 @@ type Row = {
   counts: Record<Status, number>;
 };
 type Overview = { rows: Row[]; count: number; generatedAt: string; aiInsight?: string };
+type RosterFilter = 'all' | 'unreviewed' | 'rote' | 'low';
+
 export default function Reports({
   lesson,
   initial,
@@ -57,7 +69,9 @@ export default function Reports({
       <div className="page-intro">
         <div>
           <h1>Báo cáo học tập</h1>
-          <p>{lesson.title} · {lesson.checkpoints.length} điểm dừng</p>
+          <p>
+            {lesson.title} · {lesson.checkpoints.length} điểm dừng
+          </p>
         </div>
         <Link href={'/learn/' + lesson.id} className="btn">
           <BookOpen size={16} />
@@ -85,6 +99,17 @@ export default function Reports({
     </main>
   );
 }
+
+function sessionMastery(s: StudentSession, totalCheckpoints: number): number {
+  if (typeof s.personalReport?.masteryScore === 'number') return s.personalReport.masteryScore;
+  return Math.round((s.completed.length / Math.max(1, totalCheckpoints)) * 100);
+}
+
+function sessionRoteCount(s: StudentSession): number {
+  if (typeof s.personalReport?.roteFlagsCount === 'number') return s.personalReport.roteFlagsCount;
+  return s.turns.filter((t) => t.evaluation.roteSuspected || t.evaluation.status === 'rephrase').length;
+}
+
 function ReportView({
   lesson,
   initial,
@@ -98,34 +123,43 @@ function ReportView({
   focusSessionId?: string;
   sample: boolean;
 }) {
-  const [sessions, setSessions] = useState(initial),
-    [overview, setOverview] = useState<Overview | null>(initialOverview);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [loading, setLoading] = useState(false);
-  const [query, setQuery] = useState('');
-  const visible = sessions.filter(s => s.name.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi')));
-  const totalResponses = sessions.reduce((sum,s) => sum+s.turns.length,0);
-  useEffect(() => {
-    if (!focusSessionId) return;
-    const el = document.getElementById('session-' + focusSessionId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [focusSessionId, sessions.length]);
+  const [sessions, setSessions] = useState<StudentSession[]>(initial);
+  const [overview, setOverview] = useState<Overview | null>(initialOverview);
+  const [filter, setFilter] = useState('');
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
+  const [selectedId, setSelectedId] = useState<string>(
+    focusSessionId && initial.some((s) => s.id === focusSessionId)
+      ? focusSessionId
+      : initial[0]?.id || '',
+  );
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [overviewOpen, setOverviewOpen] = useState(Boolean(initialOverview));
 
+  const totalResponses = sessions.reduce((total, s) => total + s.turns.length, 0);
   const uniqueLearners = new Set(sessions.map((s) => s.userId || s.userEmail || s.name)).size;
-  const url = '/api/teacher/reports/' + lesson.id,
-    live = useRef(true),
-    sequence = useRef(0);
+  const url = '/api/teacher/reports/' + lesson.id;
+  const live = useRef(true);
+  const sequence = useRef(0);
+
   async function refresh() {
     const requestId = ++sequence.current;
     setLoading(true);
     try {
-      const data = await api<{ sessions: StudentSession[]; overview: Overview | null }>(url + (sample ? '?sample=1' : ''));
+      const data = await api<{ sessions: StudentSession[]; overview: Overview | null }>(
+        url + (sample ? '?sample=1' : ''),
+      );
       if (live.current && requestId === sequence.current) {
         setSessions(data.sessions);
-        setOverview(data.overview);
+        if (data.overview) setOverview(data.overview);
+        setSelectedId((prev) =>
+          prev && data.sessions.some((s) => s.id === prev)
+            ? prev
+            : focusSessionId && data.sessions.some((s) => s.id === focusSessionId)
+              ? focusSessionId
+              : data.sessions[0]?.id || '',
+        );
         setError('');
       }
     } catch (e) {
@@ -134,6 +168,7 @@ function ReportView({
       if (live.current && requestId === sequence.current) setLoading(false);
     }
   }
+
   useEffect(() => {
     live.current = true;
     void refresh();
@@ -141,13 +176,14 @@ function ReportView({
       ? undefined
       : setInterval(() => {
           if (document.visibilityState === 'visible') void refresh();
-        }, 10000);
+        }, 30_000);
     return () => {
       clearInterval(timer);
       live.current = false;
       sequence.current++;
     };
   }, [url, sample]);
+
   async function generate() {
     setBusy(true);
     setError('');
@@ -157,6 +193,7 @@ function ReportView({
         sequence.current++;
         setLoading(false);
         setOverview(data.overview);
+        setOverviewOpen(true);
       }
     } catch (e) {
       if (live.current) setError(message(e));
@@ -164,22 +201,62 @@ function ReportView({
       if (live.current) setBusy(false);
     }
   }
+
   function updated(s: StudentSession) {
     sequence.current++;
     setSessions((list) => list.map((old) => (old.id === s.id ? s : old)));
-    setOverview(null);
   }
+
+  const visibleSessions = useMemo(() => {
+    const q = filter.trim().toLocaleLowerCase('vi');
+    return sessions.filter((s) => {
+      if (q) {
+        const hay = `${s.name} ${s.userEmail || ''}`.toLocaleLowerCase('vi');
+        if (!hay.includes(q)) return false;
+      }
+      if (rosterFilter === 'unreviewed') return Object.keys(s.reviews || {}).length === 0;
+      if (rosterFilter === 'rote') return sessionRoteCount(s) > 0;
+      if (rosterFilter === 'low') return sessionMastery(s, lesson.checkpoints.length) < 70;
+      return true;
+    });
+  }, [sessions, filter, rosterFilter, lesson.checkpoints.length]);
+
+  const selectedIndex = visibleSessions.findIndex((s) => s.id === selectedId);
+  const selectedSession =
+    (selectedIndex >= 0 ? visibleSessions[selectedIndex] : visibleSessions[0]) || null;
+
+  const goNextStudent = () => {
+    if (visibleSessions.length <= 1) return;
+    const idx = selectedIndex >= 0 ? selectedIndex : 0;
+    const next = visibleSessions[(idx + 1) % visibleSessions.length];
+    if (next) setSelectedId(next.id);
+  };
+
+  const goPrevStudent = () => {
+    if (visibleSessions.length <= 1) return;
+    const idx = selectedIndex >= 0 ? selectedIndex : 0;
+    const prev = visibleSessions[(idx - 1 + visibleSessions.length) % visibleSessions.length];
+    if (prev) setSelectedId(prev.id);
+  };
+
   return (
     <div className="fields padded">
-      {sample && <p className="notice">Đây là {lesson.id === 'latex-1-gioi-thieu' ? 20 : 25} lượt học giả lập dùng cho trình diễn.</p>}
+      {sample && (
+        <p className="notice">
+          Đây là {lesson.id === 'latex-1-gioi-thieu' ? 20 : 25} lượt học giả lập dùng cho trình diễn.
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
+
       <div className="studio-stats report-stats">
         <div>
-          <span className="stat-icon moss"><UsersRound size={21}/></span>
+          <span className="stat-icon moss">
+            <UsersRound size={21} />
+          </span>
           <span>
             <b>{sessions.length}</b>
             <small>
@@ -191,299 +268,560 @@ function ReportView({
             </small>
           </span>
         </div>
-        <div><span className="stat-icon sky"><Flag size={21}/></span><span><b>{lesson.checkpoints.length}</b><small>Điểm dừng trong bài</small></span></div>
-        <div><span className="stat-icon marigold"><CircleCheck size={21}/></span><span><b>{totalResponses}</b><small>Câu trả lời đã lưu</small></span></div>
+        <div>
+          <span className="stat-icon sky">
+            <Flag size={21} />
+          </span>
+          <span>
+            <b>{lesson.checkpoints.length}</b>
+            <small>Điểm dừng trong bài</small>
+          </span>
+        </div>
+        <div>
+          <span className="stat-icon marigold">
+            <CircleCheck size={21} />
+          </span>
+          <span>
+            <b>{totalResponses}</b>
+            <small>Câu trả lời đã lưu</small>
+          </span>
+        </div>
       </div>
+
+      {/* Collapsible Class AI Overview */}
       <section className="panel fields">
         <div className="split">
           <div>
-            <h2>Tổng quan kiến thức</h2>
-            <p className="fine">Dùng lượt hoàn thành gần nhất trên mỗi trình duyệt để tổng hợp theo điểm dừng.</p>
+            <h2>Tổng quan kiến thức cả lớp</h2>
+            <p className="fine">Tổng hợp lỗ hổng theo từng điểm dừng và gợi ý ôn tập chung.</p>
           </div>
-          <button
-            className="btn primary"
-            disabled={busy || !sessions.length}
-            onClick={() => void generate()}
-          >
-            <ChartNoAxesColumnIncreasing size={17} />
-            {busy ? 'Đang tổng hợp…' : overview ? 'Cập nhật báo cáo tổng quan' : 'Tạo báo cáo tổng quan'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {overview && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setOverviewOpen((v) => !v)}
+              >
+                {overviewOpen ? 'Thu gọn tổng quan' : 'Mở tổng quan'}
+              </button>
+            )}
+            <button
+              className="btn primary small"
+              disabled={busy || !sessions.length}
+              onClick={() => void generate()}
+            >
+              <ChartNoAxesColumnIncreasing size={15} />
+              {busy ? 'Đang tổng hợp…' : overview ? 'Cập nhật tổng quan' : 'Tạo báo cáo tổng quan'}
+            </button>
+          </div>
         </div>
-        {!overview ? (
-          <p className="fine">
-            {sessions.length
-              ? 'Đã có ' + sessions.length + ' báo cáo cá nhân. Có thể tổng hợp các lượt gần nhất của lớp.'
-              : 'Tổng quan sẽ sẵn sàng khi có học viên hoàn thành bài.'}
-          </p>
-        ) : (
-          <div className="workspace-note teacher-summary" aria-live="polite">
-            <h3>
-              {overview.rows[0]?.gaps
-                ? 'Ưu tiên ôn lại · ' + overview.rows[0].title
-                : 'Lớp đã giải thích được các ý chính'}
-            </h3>
-            <p className="fine">
-              Từ {overview.count} học viên (lượt mới nhất mỗi trình duyệt) · Cập nhật lúc{' '}
-              {new Date(overview.generatedAt).toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </p>
+
+        {overview && overviewOpen && (
+          <div className="fields" style={{ marginTop: 6 }}>
             {overview.aiInsight && (
-              <p className="notice" style={{ marginTop: 10 }}>
-                <strong>AI Phân tích lớp học (Gemini):</strong> {overview.aiInsight}
+              <p className="notice" style={{ margin: 0 }}>
+                <strong>Fein tổng hợp:</strong> {overview.aiInsight}
               </p>
             )}
-            {overview.rows.map((r) => (
-              <article key={r.id}>
-                <div className="split">
-                  <b>{r.title}</b>
-                  <span className="time-chip">
-                    {stamp(r.reviewStart)} – {stamp(r.at)}
-                  </span>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {overview.rows.map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: '#f8fafc',
+                    border: '1px solid rgba(11, 59, 102, 0.08)',
+                    display: 'grid',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '0.9rem', color: '#0b3b66' }}>{r.title}</strong>
+                    <span className="fine">
+                      Đã hiểu {r.counts.understood} · Cần củng cố {r.counts.developing} · Nhắc diễn đạt{' '}
+                      {r.counts.rephrase}
+                    </span>
+                  </div>
+                  {r.examples.length > 0 && (
+                    <div className="fine" style={{ fontSize: '0.8rem' }}>
+                      Mẫu câu trả lời cần chú ý: “{r.examples[0]}”
+                    </div>
+                  )}
                 </div>
-                <div className="bar">
-                  <i style={{ width: (100 * r.gaps) / Math.max(1, overview.count) + '%' }} />
-                </div>
-                <div className="fine">
-                  <b>
-                    {r.gaps}/{overview.count} cần ôn lại
-                  </b>{' '}
-                  · {r.counts.developing} cần củng cố · {r.counts.rephrase} cần diễn đạt lại ·{' '}
-                  {r.counts.understood} đã giải thích được
-                  {typeof r.multiTurn === 'number' && r.multiTurn > 0 ? ` · ${r.multiTurn} bạn cần ≥2 lượt` : ''}
-                </div>
-                {r.examples.length > 0 && <details className="reading padded"><summary>Ví dụ từ các câu trả lời cần ôn</summary>{r.examples.map(text=><blockquote key={text} className="quote">{text}</blockquote>)}</details>}
-              </article>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </section>
-      <section className="panel fields studio-result-panel">
+
+      {/* Master-Detail Grading Workspace */}
+      <section className="panel fields" aria-label="Chấm bài theo học viên">
         <div className="split">
           <div>
-            <h2>Kết quả từng sinh viên</h2>
-            <p className="fine">
-              {sample
-                ? `${lesson.id === 'latex-1-gioi-thieu' ? 20 : 25} hồ sơ minh họa.`
-                : 'Mỗi lượt hoàn thành có một báo cáo riêng. Danh sách tự cập nhật mỗi 10 giây.'}
-            </p>
+            <h2>Chấm bài &amp; Nhận xét từng học viên</h2>
+            <p className="fine">Chọn một học viên bên trái để xem chi tiết câu trả lời và chấm nhanh 1 chạm.</p>
           </div>
-          <button className="btn small" disabled={loading} onClick={() => void refresh()}>
-            <RefreshCw size={15} />
-            {loading ? 'Đang tải…' : 'Làm mới'}
+          <button type="button" className="btn small" disabled={loading} onClick={() => void refresh()}>
+            <RefreshCw size={14} /> {loading ? 'Đang cập nhật…' : 'Làm mới'}
           </button>
         </div>
-        {!sessions.length && (
-          <div className="empty studio-empty">
-            <ClipboardList size={30} />
-            <p>{loading ? 'Đang tải kết quả…' : 'Chưa có học viên hoàn thành bài giảng.'}</p>
+
+        {!sessions.length ? (
+          <div className="empty">
+            <ClipboardList size={36} strokeWidth={1.5} />
+            <strong>Chưa có bài nộp</strong>
+            <p>Khi học viên hoàn thành bài giảng này, bài nộp sẽ hiển thị tại đây.</p>
           </div>
-        )}
-        {sessions.length > 0 && <label className="studio-search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm theo tên sinh viên" aria-label="Tìm theo tên sinh viên"/></label>}
-        {sessions.length>0 && !visible.length && <p className="fine">Chưa có sinh viên khớp với tên đang tìm.</p>}
-        {visible.map((s) => {
-          const isFocused = focusSessionId === s.id;
-          return (
-          <details
-            key={s.id}
-            id={'session-' + s.id}
-            open={isFocused || undefined}
-            className="student-detail reading"
-            style={
-              isFocused
-                ? { border: '1.5px solid #1267d6', background: '#f8fbff', borderRadius: 14 }
-                : undefined
-            }
-          >
-            <summary>
-              <span className="student-avatar" aria-hidden="true">{s.name.trim().split(/\s+/).map(n=>n[0]).slice(-2).join('').toUpperCase()}</span>
-              <span className="studio-student-name">
-                {s.name}{' '}
-                <span className="fine">
-                  {' '}
-                  · {s.completed.length} điểm dừng · {s.turns.length} lượt trả lời
-                  {s.personalReport ? ` · Nắm bài ${s.personalReport.masteryScore}%` : ''}
-                  {s.personalReport?.roteFlagsCount
-                    ? ` · ${s.personalReport.roteFlagsCount} lần nhắc học vẹt`
-                    : ''}
-                  {s.finishedAt &&
-                    !sample &&
-                    ' · ' +
-                      new Date(s.finishedAt).toLocaleString('vi-VN', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                </span>
-              </span>
-            </summary>
-            {s.personalReport?.aiTakeaway && (
-              <p className="notice" style={{ margin: '8px 0 12px' }}>
-                <strong>Tổng kết cá nhân từ Fein:</strong> {s.personalReport.aiTakeaway}
-              </p>
-            )}
-            {lesson.checkpoints.map((cp) => (
-              <CheckpointReview key={cp.id} cp={cp} lesson={lesson} session={s} sample={sample} onUpdate={updated} />
-            ))}
-          </details>
-          );
-        })}
-      </section>
-    </div>
-  );
-}
-function CheckpointReview({
-  cp,
-  lesson,
-  session,
-  sample,
-  onUpdate,
-}: {
-  cp: Checkpoint;
-  lesson: Lesson;
-  session: StudentSession;
-  sample: boolean;
-  onUpdate: (s: StudentSession) => void;
-}) {
-  const turns = session.turns.filter((t) => t.checkpointId === cp.id),
-    review = session.reviews?.[cp.id],
-    last = turns.at(-1)?.evaluation;
-  const [replay, setReplay] = useState(false);
-  const current = review?.status || last?.status || 'developing';
-  const [status, setStatus] = useState<Status>(current),
-    [note, setNote] = useState(review?.note || ''),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  return (
-    <div className="editor-cp padded">
-      <div className="split">
-        <h3>{cp.title}</h3>
-        <span className={'badge ' + (current === 'understood' ? 'green' : 'amber')}>
-          {statusNames[current]}
-        </span>
-      </div>
-      <p className="fine">
-        {modeNames[cp.mode]} · {stamp(cp.at)}
-      </p>
-      <p>
-        <b>Fein</b> · {cp.prompt}
-      </p>
-      {turns.map((t, i) => (
-        <div key={i}>
-          <blockquote className="quote">
-            <b>{session.name} (Lượt {i + 1})</b> · {t.answer}
-            {typeof t.evaluation.transcriptSimilarity === 'number' && (
-              <span
-                className="fine"
-                style={{
-                  marginLeft: 8,
-                  padding: '1px 7px',
-                  borderRadius: 999,
-                  background:
-                    t.evaluation.roteSuspected && t.evaluation.transcriptSimilarity >= 75
-                      ? '#fef3c7'
-                      : '#f1f5f9',
-                  color:
-                    t.evaluation.roteSuspected && t.evaluation.transcriptSimilarity >= 75
-                      ? '#92400e'
-                      : '#475569',
-                  fontSize: '0.73rem',
-                }}
-              >
-                {t.evaluation.roteSuspected && t.evaluation.transcriptSimilarity >= 75
-                  ? `Nghi học vẹt (${t.evaluation.transcriptSimilarity}% trùng lời giảng)`
-                  : `Tương đồng transcript: ${t.evaluation.transcriptSimilarity}%`}
-              </span>
-            )}
-          </blockquote>
-          <p className="fine">
-            <b>Fein</b> · {t.evaluation.feedback}
-          </p>
-        </div>
-      ))}
-      {last && (
-        <p className="fine">
-          {sample ? 'Câu trả lời minh họa' : 'Căn cứ từ học liệu'} · {last.evidence}
-        </p>
-      )}
-      <div className="studio-evidence">
-        <button type="button" className="btn small" aria-expanded={replay} onClick={()=>setReplay(!replay)}><PlayCircle size={15}/>{replay?'Đóng đoạn ôn':'Xem đoạn ôn'} · {stamp(cp.reviewStart)}–{stamp(cp.at)}</button>
-        {replay && (lesson.video.kind==='whiteboard' && lesson.whiteboard ? (
-          <WhiteboardStage
-            audioSrc={lesson.video.src}
-            script={lesson.whiteboard}
-            stepTimings={lesson.stepTimings}
-            duration={lesson.duration}
-            title={cp.title}
-            autoPlay
-            startAt={cp.reviewStart}
-            stopAt={cp.at}
-          />
-        ) : lesson.video.kind==='mp4'?<video controls autoPlay preload="metadata" src={lesson.video.src}
-          style={{ width: '100%', maxWidth: 620, borderRadius: 12, background: '#0f172a', border: '1px solid #1e293b' }}
-          onLoadedMetadata={e=>{e.currentTarget.currentTime=cp.reviewStart;}}
-          onTimeUpdate={e=>{const video=e.currentTarget; if(video.currentTime>=cp.at && !video.paused) video.pause();}} />:
-          <iframe allowFullScreen allow="autoplay" title={'Đoạn ôn '+cp.title} src={'https://www.youtube-nocookie.com/embed/'+lesson.video.src+'?start='+Math.floor(cp.reviewStart)+'&end='+Math.ceil(cp.at)+'&autoplay=1'} />)}
-      </div>
-      {review && <p className="notice">Nhận xét của giảng viên · {review.note}</p>}
-      {!sample && (
-        <details className="reading">
-          <summary>Điều chỉnh nhận xét</summary>
-          <form
-            className="fields"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setError('');
-              setBusy(true);
-              try {
-                const r = await api<{ session: StudentSession }>(
-                  '/api/teacher/review/' + session.id,
-                  json('POST', { checkpointId: cp.id, status, note }),
-                );
-                onUpdate(r.session);
-              } catch (e) {
-                setError(message(e));
-              } finally {
-                setBusy(false);
-              }
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+              gap: 16,
+              alignItems: 'start',
             }}
           >
-            <label className="field">
-              Mức độ hiểu
-              <select value={status} onChange={(e) => setStatus(e.target.value as Status)}>
-                {Object.entries(statusNames).map(([value, label]) => (
-                  <option value={value} key={value}>
+            {/* Left Roster Column */}
+            <div
+              style={{
+                display: 'grid',
+                gap: 10,
+                maxWidth: 420,
+              }}
+            >
+              <label className="studio-search" style={{ width: '100%', maxWidth: 'none', margin: 0 }}>
+                <Search size={15} />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Tìm tên hoặc email học viên…"
+                  aria-label="Tìm học viên"
+                />
+              </label>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['all', `Tất cả (${sessions.length})`],
+                    ['unreviewed', 'Chưa chấm'],
+                    ['rote', 'Học vẹt'],
+                    ['low', '<70%'],
+                  ] as Array<[RosterFilter, string]>
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={rosterFilter === key ? 'btn small primary' : 'btn small'}
+                    onClick={() => setRosterFilter(key)}
+                  >
                     {label}
-                  </option>
+                  </button>
                 ))}
-              </select>
-            </label>
-            <label className="field">
-              Nhận xét cho học viên
-              <textarea
-                value={note}
-                rows={2}
-                maxLength={700}
-                required
-                onChange={(e) => setNote(e.target.value)}
-              />
-            </label>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            <div>
-              <button className="btn small primary" disabled={busy}>
-                {busy ? 'Đang lưu…' : 'Lưu nhận xét'}
-              </button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gap: 6,
+                  maxHeight: 560,
+                  overflowY: 'auto',
+                  paddingRight: 4,
+                }}
+              >
+                {visibleSessions.map((s) => {
+                  const isActive = selectedSession?.id === s.id;
+                  const mastery = sessionMastery(s, lesson.checkpoints.length);
+                  const rote = sessionRoteCount(s);
+                  const reviewedCount = Object.keys(s.reviews || {}).length;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSelectedId(s.id)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        border: isActive
+                          ? '1.5px solid #1267d6'
+                          : '1px solid rgba(11, 59, 102, 0.1)',
+                        background: isActive ? '#eff6ff' : '#ffffff',
+                        display: 'grid',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ fontSize: '0.92rem', color: '#0b3b66' }}>{s.name}</strong>
+                        <span className={'badge ' + (mastery >= 70 ? 'green' : 'amber')}>
+                          {mastery}%
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.76rem', color: '#475569' }}>
+                        <span>{s.turns.length} lượt</span>
+                        {rote > 0 && (
+                          <span style={{ color: '#b45309', fontWeight: 600 }}>
+                            · {rote} học vẹt
+                          </span>
+                        )}
+                        <span style={{ color: reviewedCount > 0 ? '#15803d' : '#64748b' }}>
+                          · {reviewedCount > 0 ? `Đã chấm ${reviewedCount}` : 'Chờ chấm'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+                {visibleSessions.length === 0 && (
+                  <p className="fine" style={{ padding: 12 }}>
+                    Không có học viên nào khớp bộ lọc.
+                  </p>
+                )}
+              </div>
             </div>
-          </form>
-        </details>
-      )}
+
+            {/* Right Selected Student Detail Column */}
+            {selectedSession && (
+              <div
+                style={{
+                  border: '1px solid rgba(11, 59, 102, 0.12)',
+                  borderRadius: 14,
+                  padding: 16,
+                  background: '#ffffff',
+                  display: 'grid',
+                  gap: 14,
+                  gridColumn: 'span 1',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingBottom: 10,
+                    borderBottom: '1px solid rgba(11, 59, 102, 0.08)',
+                  }}
+                >
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#0b3b66' }}>
+                      {selectedSession.name}
+                    </h3>
+                    <p className="fine" style={{ margin: '2px 0 0' }}>
+                      {selectedSession.userEmail ? `${selectedSession.userEmail} · ` : ''}
+                      Nắm bài {sessionMastery(selectedSession, lesson.checkpoints.length)}% ·{' '}
+                      {selectedSession.finishedAt
+                        ? new Date(selectedSession.finishedAt).toLocaleString('vi-VN')
+                        : ''}
+                    </p>
+                  </div>
+
+                  {visibleSessions.length > 1 && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className="btn small" onClick={goPrevStudent}>
+                        <ChevronLeft size={14} /> Trước
+                      </button>
+                      <button type="button" className="btn small" onClick={goNextStudent}>
+                        Tiếp <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {selectedSession.personalReport?.aiTakeaway && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: '#f8fafc',
+                      border: '1px solid rgba(11, 59, 102, 0.08)',
+                      fontSize: '0.85rem',
+                      color: '#1e293b',
+                    }}
+                  >
+                    <strong>Fein nhận xét tổng quan:</strong> {selectedSession.personalReport.aiTakeaway}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gap: 12 }}>
+                  {lesson.checkpoints.map((cp) => (
+                    <CheckpointReviewCard
+                      key={`${selectedSession.id}-${cp.id}`}
+                      lesson={lesson}
+                      session={selectedSession}
+                      cp={cp}
+                      sample={sample}
+                      onSave={updated}
+                      onNextStudent={visibleSessions.length > 1 ? goNextStudent : undefined}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
 
+function CheckpointReviewCard({
+  lesson,
+  session,
+  cp,
+  sample,
+  onSave,
+  onNextStudent,
+}: {
+  lesson: Lesson;
+  session: StudentSession;
+  cp: Checkpoint;
+  sample: boolean;
+  onSave: (s: StudentSession) => void;
+  onNextStudent?: () => void;
+}) {
+  const turns = session.turns.filter((t) => t.checkpointId === cp.id);
+  const last = turns.at(-1)?.evaluation;
+  const review = session.reviews?.[cp.id];
+  const effectiveStatus = review?.status ?? last?.status;
+
+  const [status, setStatus] = useState<Status>(effectiveStatus ?? 'developing');
+  const [note, setNote] = useState(review?.note || '');
+  const [replay, setReplay] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [savedFlag, setSavedFlag] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setStatus(review?.status ?? last?.status ?? 'developing');
+    setNote(review?.note || '');
+    setSavedFlag(false);
+    setError('');
+  }, [session.id, cp.id, review?.status, review?.note, last?.status]);
+
+  async function saveReview(nextStatus: Status, advance: boolean) {
+    if (sample || busy) return;
+    setBusy(true);
+    setError('');
+    setSavedFlag(false);
+    try {
+      const data = await api<{ session: StudentSession }>(
+        '/api/teacher/review/' + session.id,
+        json('POST', { checkpointId: cp.id, status: nextStatus, note }),
+      );
+      onSave(data.session);
+      setStatus(nextStatus);
+      setSavedFlag(true);
+      if (advance) onNextStudent?.();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article
+      style={{
+        border: '1px solid rgba(11, 59, 102, 0.1)',
+        borderRadius: 12,
+        padding: 14,
+        background: '#fafcff',
+        display: 'grid',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div>
+          <strong style={{ fontSize: '0.95rem', color: '#0b3b66' }}>{cp.title}</strong>
+          <div className="fine" style={{ fontSize: '0.78rem' }}>
+            {modeNames[cp.mode]} · {stamp(cp.reviewStart)}–{stamp(cp.at)}
+          </div>
+        </div>
+        {effectiveStatus && (
+          <span className={'badge ' + (effectiveStatus === 'understood' ? 'green' : 'amber')}>
+            <Award size={12} /> {statusNames[effectiveStatus]}
+          </span>
+        )}
+      </div>
+
+      <p style={{ margin: 0, fontSize: '0.84rem', color: '#334155' }}>
+        <strong>Câu hỏi Fein:</strong> {cp.prompt}
+      </p>
+
+      {turns.length === 0 ? (
+        <p className="fine" style={{ margin: 0 }}>
+          Học viên chưa trả lời tại điểm dừng này.
+        </p>
+      ) : (
+        <div style={{ display: 'grid', gap: 8 }}>
+          {turns.map((t, i) => (
+            <div
+              key={i}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: '#ffffff',
+                border: '1px solid rgba(11, 59, 102, 0.08)',
+                display: 'grid',
+                gap: 4,
+              }}
+            >
+              <div style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                <strong>Học viên (Lượt {i + 1}):</strong> {t.answer}
+                {t.evaluation.roteSuspected && (
+                  <span className="badge amber" style={{ marginLeft: 8, fontSize: '0.7rem' }}>
+                    <ShieldAlert size={11} /> Nghi học vẹt ({t.evaluation.transcriptSimilarity ?? 0}%)
+                  </span>
+                )}
+              </div>
+              <div className="fine" style={{ fontSize: '0.81rem' }}>
+                <strong>Fein:</strong> {t.evaluation.feedback}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div>
+        <button
+          type="button"
+          className="btn small"
+          aria-expanded={replay}
+          onClick={() => setReplay((v) => !v)}
+        >
+          <PlayCircle size={14} /> {replay ? 'Đóng đoạn bài giảng' : 'Xem đoạn bài giảng'} ·{' '}
+          {stamp(cp.reviewStart)}–{stamp(cp.at)}
+        </button>
+
+        {replay && (
+          <div style={{ marginTop: 10 }}>
+            {lesson.video.kind === 'whiteboard' && lesson.whiteboard ? (
+              <WhiteboardStage
+                audioSrc={lesson.video.src}
+                script={lesson.whiteboard}
+                stepTimings={lesson.stepTimings}
+                duration={lesson.duration}
+                title={cp.title}
+                autoPlay
+                startAt={cp.reviewStart}
+                stopAt={cp.at}
+              />
+            ) : lesson.video.kind === 'mp4' ? (
+              <video
+                controls
+                autoPlay
+                preload="metadata"
+                src={lesson.video.src}
+                style={{ width: '100%', maxWidth: 620, borderRadius: 10, background: '#0f172a' }}
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.currentTime = cp.reviewStart;
+                }}
+                onTimeUpdate={(e) => {
+                  const video = e.currentTarget;
+                  if (video.currentTime >= cp.at && !video.paused) video.pause();
+                }}
+              />
+            ) : (
+              <iframe
+                allowFullScreen
+                allow="autoplay"
+                title={'Đoạn ôn ' + cp.title}
+                src={
+                  'https://www.youtube-nocookie.com/embed/' +
+                  lesson.video.src +
+                  '?start=' +
+                  Math.floor(cp.reviewStart) +
+                  '&end=' +
+                  Math.ceil(cp.at) +
+                  '&autoplay=1'
+                }
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {!sample && (
+        <div
+          style={{
+            borderTop: '1px solid rgba(11, 59, 102, 0.08)',
+            paddingTop: 10,
+            display: 'grid',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span className="fine" style={{ fontSize: '0.8rem', marginRight: 4 }}>
+              Đánh giá nhanh:
+            </span>
+            {(
+              [
+                ['understood', 'Đã hiểu'],
+                ['developing', 'Cần củng cố'],
+                ['rephrase', 'Nhắc diễn đạt lại'],
+              ] as Array<[Status, string]>
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                disabled={busy}
+                className={status === val ? 'btn small primary' : 'btn small'}
+                onClick={() => void saveReview(val, false)}
+              >
+                {label}
+              </button>
+            ))}
+            {savedFlag && (
+              <span style={{ fontSize: '0.8rem', color: '#15803d', fontWeight: 600 }}>
+                <CheckCircle2 size={13} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                Đã lưu
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Nhận xét thêm cho học viên (không bắt buộc)…"
+              style={{
+                flex: '1 1 240px',
+                padding: '7px 11px',
+                borderRadius: 9,
+                border: '1px solid rgba(11, 59, 102, 0.14)',
+                fontSize: '0.85rem',
+                background: '#ffffff',
+              }}
+            />
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={() => void saveReview(status, false)}
+            >
+              Lưu nhận xét
+            </button>
+            {onNextStudent && (
+              <button
+                type="button"
+                className="btn small primary"
+                disabled={busy}
+                onClick={() => void saveReview(status, true)}
+              >
+                Lưu &amp; Qua học viên tiếp
+              </button>
+            )}
+          </div>
+          {error && (
+            <p className="error" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}

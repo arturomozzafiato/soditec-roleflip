@@ -15,6 +15,7 @@ const env = {
   ...process.env,
   PORT: port,
   ROLEFLIP_DEMO: '1',
+  ROLEFLIP_R2_DB_SYNC: '0',
   ROLEFLIP_AUDIENCE: process.env.ROLEFLIP_AUDIENCE || 'adults',
   GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
   GEMINI_AUTHOR_MODEL: process.env.GEMINI_AUTHOR_MODEL || 'gemini-3.5-flash',

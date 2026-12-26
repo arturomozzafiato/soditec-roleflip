@@ -14,7 +14,7 @@ import {
   UsersRound,
   Video,
 } from 'lucide-react';
-import { currentUser, isTeacher } from '@/lib/auth';
+import { currentUser, isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { isolatedDemo } from '@/lib/demo-access';
 import { listLessons, listFinished, listAllRecentFinishedReports } from '@/lib/store';
 import { stamp } from '@/lib/types';
@@ -26,6 +26,7 @@ import TeacherRecentReports from '@/components/TeacherRecentReports';
 export const dynamic = 'force-dynamic';
 
 export default async function Teacher() {
+  await requireAuthenticatedPage('/teacher');
   if (!(await isTeacher())) {
     const user = await currentUser();
     return <Login demoEnabled={isolatedDemo()} loggedInStudent={user?.role === 'student' ? user : null} />;
@@ -79,6 +80,21 @@ export default async function Teacher() {
             <small>Lượt học hoàn thành</small>
           </span>
         </div>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 8,
+          marginBottom: 16,
+        }}
+      >
+        <a href="#teacher-recent-reports" className="btn small">
+          Hộp thư báo cáo ({recentReports.length})
+        </a>
+        <a href="#studio-lessons-heading" className="btn small">
+          Thư viện bài giảng ({lessons.length})
+        </a>
       </div>
       <TeacherRecentReports initialReports={recentReports} />
       <section className="studio-library" aria-labelledby="studio-lessons-heading">

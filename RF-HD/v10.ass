@@ -1,0 +1,20 @@
+﻿[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Segoe UI,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+Style: Step,Segoe UI,34,&H00C6E97B,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:06.40,Step,,0,0,0,,{\pos(48,1020)}TRANG CHỦ  1/5
+Dialogue: 0,0:00:00.00,0:00:06.40,Main,,0,0,0,,{\pos(377,1020)}Chạm vào Sâu Fein ở góc phải trang chủ.
+Dialogue: 0,0:00:06.40,0:00:12.80,Step,,0,0,0,,{\pos(48,1020)}TRANG CHỦ  2/5
+Dialogue: 0,0:00:06.40,0:00:12.80,Main,,0,0,0,,{\pos(377,1020)}Mở khung hội thoại để nhập câu hỏi.
+Dialogue: 0,0:00:12.80,0:00:19.20,Step,,0,0,0,,{\pos(48,1020)}TRANG CHỦ  3/5
+Dialogue: 0,0:00:12.80,0:00:19.20,Main,,0,0,0,,{\pos(377,1020)}Hỏi Fein cách bắt đầu học trên RoleFlip.
+Dialogue: 0,0:00:19.20,0:00:25.60,Step,,0,0,0,,{\pos(48,1020)}TRANG CHỦ  4/5
+Dialogue: 0,0:00:19.20,0:00:25.60,Main,,0,0,0,,{\pos(377,1020)}Gửi câu hỏi và đợi Fein trả lời.
+Dialogue: 0,0:00:25.60,0:00:32.00,Step,,0,0,0,,{\pos(48,1020)}TRANG CHỦ  5/5
+Dialogue: 0,0:00:25.60,0:00:32.00,Main,,0,0,0,,{\pos(377,1020)}Đọc gợi ý của Fein và tìm liên kết đến danh mục khóa học.

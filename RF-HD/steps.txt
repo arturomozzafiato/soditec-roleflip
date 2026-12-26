@@ -1,0 +1,58 @@
+2 demo http://127.0.0.1:3167/demo
+2 2. Tính trung bình http://127.0.0.1:3167/demo
+2 3. Tìm điểm giữa http://127.0.0.1:3167/demo
+2 6, vì http://127.0.0.1:3167/demo
+2 Kiểm tra http://127.0.0.1:3167/demo
+2 done http://127.0.0.1:3167/demo
+2 end http://127.0.0.1:3167/demo
+3 teacher http://127.0.0.1:3167/teacher
+3 studio http://127.0.0.1:3167/teacher/ai-course
+3 end http://127.0.0.1:3167/teacher/ai-course
+4 teacher http://127.0.0.1:3167/teacher
+4 library http://127.0.0.1:3167/teacher#studio-lessons-heading
+4 inbox http://127.0.0.1:3167/teacher#teacher-recent-reports
+4 refresh http://127.0.0.1:3167/teacher#teacher-recent-reports
+4 scroll http://127.0.0.1:3167/teacher#teacher-recent-reports
+4 detail http://127.0.0.1:3167/teacher/reports/dsa-quy-hoach-dong
+kiến thức cả lớp
+
+Tổng hợp lỗ hổng theo từng điểm dừng và gợi ý ôn tập chung.
+
+Tạo báo cáo tổng quan
+Chấm bài & Nhận xét từng học viên
+
+Chọn một học viên bên trái để xem chi tiết câu trả lời và chấm nhanh 1 chạm.
+
+Làm mới
+Chưa có bài nộp
+
+Khi học viên hoàn thành bài giảng này, bài nộp sẽ hiển thị tại đây.
+
+Chạm vào Fein để nói ngay
+RoleFlip
+Trang chủ
+Khoá học
+Báo cáo
+Giảng viên
+4 end http://127.0.0.1:3167/teacher/reports/dsa-quy-hoach-dong
+1 home https://roleflip.trinhnhatminh.id.vn/
+1 dock https://roleflip.trinhnhatminh.id.vn/
+1 chat https://roleflip.trinhnhatminh.id.vn/
+1 typed https://roleflip.trinhnhatminh.id.vn/
+1 send https://roleflip.trinhnhatminh.id.vn/courses
+lip
+Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.
+Nghe lại
+Mình nên bắt đầu học với RoleFlip thế nào?
+Bắt đầu học với RoleFlip cực kỳ dễ dàng! Bạn hãy khám phá ngay các course hấp dẫn trong danh mục khoá học để bắt đầu hành trình.
+Nghe lại
+Danh mục khoá học →
+Báo cáo học tập →
+🔊 Fein đang nói…
+Ẩn chat
+RoleFlip
+Trang chủ
+Khoá học
+Báo cáo
+Giảng viên
+1 end https://roleflip.trinhnhatminh.id.vn/login?next=%2Fcourses

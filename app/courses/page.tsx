@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { Layers, Plus } from 'lucide-react';
-import { isTeacher, lmsStudentIdentity } from '@/lib/auth';
+import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
 import { listLMSCourses, listPublishedLMSCourses, listStudentEnrollments } from '@/lib/lms-store';
 import CatalogClient from '@/components/lms/CatalogClient';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,8 +12,9 @@ export default async function CoursesCatalogPage({
 }: {
   searchParams: Promise<{ enrolled?: string }>;
 }) {
-  const [{ enrolled }, studentId, teacher] = await Promise.all([
-    searchParams,
+  const { enrolled } = await searchParams;
+  await requireAuthenticatedPage(enrolled === '1' ? '/courses?enrolled=1' : '/courses');
+  const [studentId, teacher] = await Promise.all([
     lmsStudentIdentity(),
     isTeacher(),
   ]);
@@ -36,13 +38,29 @@ export default async function CoursesCatalogPage({
           </h1>
         </div>
         {teacher && (
-          <div className="actions">
-            <Link href="/teacher/ai-course" className="sd-btn-primary">
-              <Plus size={15} /> Tạo khoá học mới
-            </Link>
-            <Link href="/teacher/studio" className="sd-btn-outline">
-              <Layers size={15} /> Studio
-            </Link>
+          <div className="actions gap-2">
+            {courses.length > 0 && (
+              <GlassButton
+                asChild
+                size="md"
+                material="tinted"
+                icon={<Plus />}
+                iconPosition="start"
+                className="bg-[#0b3b66] text-white"
+              >
+                <Link href="/teacher/ai-course">Tạo khoá học mới</Link>
+              </GlassButton>
+            )}
+            <GlassButton
+              asChild
+              size="md"
+              material="clear"
+              icon={<Layers />}
+              iconPosition="start"
+              className="text-[#0b3b66]"
+            >
+              <Link href="/teacher/studio">Studio</Link>
+            </GlassButton>
           </div>
         )}
       </section>

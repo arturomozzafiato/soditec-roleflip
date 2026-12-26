@@ -6,9 +6,12 @@ import {
   Award,
   CheckCircle2,
   Clock3,
+  Copy,
   Download,
+  FileDown,
   Layers,
   RefreshCw,
+  Search,
   ShieldAlert,
   Trash2,
   UserPlus,
@@ -106,6 +109,12 @@ export default function InstructorClient({
   >({});
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [activeTab, setActiveTab] = useState<'roster' | 'grades' | 'exams' | 'export'>('roster');
+  const [studentQuery, setStudentQuery] = useState('');
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [confirmBulkCert, setConfirmBulkCert] = useState(false);
+  const [expandedOraKeys, setExpandedOraKeys] = useState<Record<string, boolean>>({});
+  const [copiedJson, setCopiedJson] = useState(false);
 
   async function refreshClassData() {
     const refreshed = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/instructor');
@@ -285,7 +294,33 @@ export default function InstructorClient({
       )}
       {msg && <p className="notice">{msg}</p>}
 
-      {/* Batch Enrollment & Roster */}
+      {/* 4 Clean Instructor Workspace Tabs */}
+      <div className="tabs" role="tablist" aria-label="Phân khu quản lý lớp học">
+        {(
+          [
+            ['roster', `Danh sách lớp (${students.length})`],
+            ['grades', 'Phổ điểm & Chấm lại'],
+            ['exams', `Thi & Tự luận (${attempts.length + oraSubs.length})`],
+            ['export', 'Chứng chỉ & Xuất eHUST'],
+          ] as Array<['roster' | 'grades' | 'exams' | 'export', string]>
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            data-fein-tab={key}
+            className="tab"
+            aria-selected={activeTab === key}
+            aria-pressed={activeTab === key}
+            onClick={() => setActiveTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab 1: Batch Enrollment & Roster */}
+      {activeTab === 'roster' && (
       <div className="two-col">
         <section className="panel fields" style={{ minWidth: 0 }}>
           <div className="split" style={{ flexWrap: 'wrap' }}>
@@ -299,14 +334,35 @@ export default function InstructorClient({
               <Download size={14} /> Xuất bảng điểm CSV (UTF-8)
             </button>
           </div>
+          {students.length > 0 && (
+            <label className="studio-search" style={{ width: '100%', maxWidth: 340, margin: 0 }}>
+              <Search size={15} />
+              <input
+                type="search"
+                value={studentQuery}
+                onChange={(e) => setStudentQuery(e.target.value)}
+                placeholder="Tìm theo tên, MSSV hoặc email…"
+                aria-label="Tìm sinh viên trong lớp"
+              />
+            </label>
+          )}
           {students.length === 0 ? (
             <p className="fine">
               Chưa có sinh viên nào ghi danh vào học phần <strong>{course.title}</strong>. Bạn có thể ghi danh hàng loạt theo danh sách MSSV ở khung bên phải.
             </p>
           ) : (
             <div style={{ display: 'grid', gap: 8 }}>
-              {students.map(({ enrollment: e, progress: p }) => {
+              {students
+                .filter(({ enrollment: e }) => {
+                  const q = studentQuery.trim().toLocaleLowerCase('vi');
+                  if (!q) return true;
+                  return `${e.studentId} ${e.studentName || ''} ${e.email || ''}`
+                    .toLocaleLowerCase('vi')
+                    .includes(q);
+                })
+                .map(({ enrollment: e, progress: p }) => {
                 const displayLabel = formatStudentLabel(e.studentId, e.studentName);
+                const confirmingRemove = confirmRemoveId === e.studentId;
                 return (
                   <div
                     key={e.studentId}
@@ -335,15 +391,37 @@ export default function InstructorClient({
                       >
                         Hệ: {e.track === 'audit' ? 'Dự thính' : 'Chứng nhận'} (Đổi)
                       </button>
-                      <button
-                        type="button"
-                        className="btn small danger"
-                        title="Xoá khỏi lớp"
-                        aria-label={`Xoá ${displayLabel} khỏi lớp`}
-                        onClick={() => void removeStudent(e.studentId, displayLabel)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {confirmingRemove ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            onClick={() => {
+                              setConfirmRemoveId(null);
+                              void removeStudent(e.studentId, displayLabel);
+                            }}
+                          >
+                            Xác nhận xoá
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => setConfirmRemoveId(null)}
+                          >
+                            Huỷ
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn small danger"
+                          title="Xoá khỏi lớp"
+                          aria-label={`Xoá ${displayLabel} khỏi lớp`}
+                          onClick={() => setConfirmRemoveId(e.studentId)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -375,40 +453,47 @@ export default function InstructorClient({
           </button>
         </aside>
       </div>
+      )}
 
-      {/* Histogram & Rescore & eHUST */}
+      {/* Tab 2: Histogram & Rescore */}
+      {activeTab === 'grades' && (
       <div className="two-col">
         <section className="panel fields" style={{ minWidth: 0 }}>
           <h2>Phổ điểm lớp học</h2>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-              gap: 10,
-              alignItems: 'end',
-              height: 116,
-            }}
-          >
-            {['0–25%', '26–50%', '51–75%', '76–100%'].map((lbl, idx) => (
-              <div key={lbl} style={{ textAlign: 'center', minWidth: 0 }}>
-                <div
-                  style={{
-                    height: Math.min(92, Math.max(20, buckets[idx] * 24)),
-                    background: '#1267d6',
-                    borderRadius: '8px 8px 0 0',
-                    color: '#fff',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    display: 'grid',
-                    placeItems: 'center',
-                  }}
-                >
-                  {buckets[idx]}
-                </div>
-                <small className="fine">{lbl}</small>
+          {(() => {
+            const maxBucket = Math.max(1, ...buckets);
+            return (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 10,
+                  alignItems: 'end',
+                  height: 132,
+                }}
+              >
+                {['0–25%', '26–50%', '51–75%', '76–100%'].map((lbl, idx) => {
+                  const count = buckets[idx];
+                  const barHeight = count === 0 ? 6 : Math.max(18, Math.round((count / maxBucket) * 92));
+                  return (
+                    <div key={lbl} style={{ textAlign: 'center', minWidth: 0, display: 'grid', gap: 4, alignItems: 'end' }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: count === 0 ? '#94a3b8' : '#0b3b66' }}>
+                        {count} SV
+                      </span>
+                      <div
+                        style={{
+                          height: barHeight,
+                          background: count === 0 ? '#e2e8f0' : '#1267d6',
+                          borderRadius: '8px 8px 0 0',
+                        }}
+                      />
+                      <small className="fine">{lbl}</small>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12, display: 'grid', gap: 10 }}>
             <h3>Chấm lại điểm câu hỏi tự động</h3>
@@ -464,67 +549,132 @@ export default function InstructorClient({
             )}
           </div>
         </section>
-
-        <aside className="panel fields" style={{ minWidth: 0 }}>
-          <h3>Đồng bộ QLĐT / eHUST &amp; Chứng chỉ</h3>
-          <label className="field">
-            Phạm vi xuất đề JSON:
-            <select value={exportSubId} onChange={(e) => setExportSubId(e.target.value)}>
-              <option value="all">Toàn bộ học phần</option>
-              {allSubsections.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.shortTitle}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="btn"
-            style={{ width: '100%', whiteSpace: 'normal', textAlign: 'center' }}
-            onClick={async () => {
-              const d = await instructorAction(
-                { action: 'ehust_json', subsectionId: exportSubId },
-                `Đã xuất dữ liệu JSON (${dLabel(exportSubId, allSubsections)}) để đồng bộ QLĐT / eHUST.`,
-              );
-              if (d?.ehustPayload) setEhustJson(JSON.stringify(d.ehustPayload, null, 2));
-            }}
-          >
-            Xuất bộ câu hỏi JSON (eHUST)
-          </button>
-          {ehustJson && (
-            <textarea
-              rows={5}
-              readOnly
-              aria-label="Kết quả JSON đồng bộ eHUST"
-              value={ehustJson}
-              style={{
-                width: '100%',
-                minWidth: 0,
-                fontFamily: 'JetBrains Mono, monospace',
-                fontSize: '0.74rem',
-              }}
-            />
-          )}
-          <button
-            type="button"
-            className="btn primary"
-            style={{ width: '100%', whiteSpace: 'normal', textAlign: 'center' }}
-            disabled={students.length === 0}
-            onClick={async () => {
-              const d = await instructorAction(
-                { action: 'issue_certificates', force: true },
-                'Đã xét duyệt và cấp chứng chỉ hàng loạt cho học viên Hệ Chứng nhận.',
-              );
-              if (d) await refreshClassData();
-            }}
-          >
-            <Award size={15} /> Cấp chứng chỉ hàng loạt
-          </button>
-        </aside>
       </div>
+      )}
 
-      {/* Timed Exam Proctoring & ORA Grading */}
+      {/* Tab 4: Certificates & eHUST Export */}
+      {activeTab === 'export' && (
+      <section className="panel fields" style={{ minWidth: 0 }}>
+        <h2>Đồng bộ QLĐT / eHUST &amp; Cấp chứng chỉ</h2>
+        <div className="two-col">
+          <div className="fields">
+            <h3>Xuất bộ câu hỏi JSON (eHUST)</h3>
+            <label className="field">
+              Phạm vi xuất đề JSON:
+              <select value={exportSubId} onChange={(e) => setExportSubId(e.target.value)}>
+                <option value="all">Toàn bộ học phần</option>
+                {allSubsections.map((sub) => (
+                  <option key={sub.id} value={sub.id}>
+                    {sub.shortTitle}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={async () => {
+                  const d = await instructorAction(
+                    { action: 'ehust_json', subsectionId: exportSubId },
+                    `Đã xuất dữ liệu JSON (${dLabel(exportSubId, allSubsections)}) để đồng bộ QLĐT / eHUST.`,
+                  );
+                  if (d?.ehustPayload) setEhustJson(JSON.stringify(d.ehustPayload, null, 2));
+                }}
+              >
+                Xuất bộ câu hỏi JSON (eHUST)
+              </button>
+              {ehustJson && (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(ehustJson);
+                      setCopiedJson(true);
+                      window.setTimeout(() => setCopiedJson(false), 1800);
+                    }}
+                  >
+                    <Copy size={14} /> {copiedJson ? 'Đã sao chép' : 'Sao chép JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      const blob = new Blob([ehustJson], { type: 'application/json;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `ehust-${course.number}-${exportSubId}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <FileDown size={14} /> Tải tệp .json
+                  </button>
+                </>
+              )}
+            </div>
+            {ehustJson && (
+              <textarea
+                rows={7}
+                readOnly
+                aria-label="Kết quả JSON đồng bộ eHUST"
+                value={ehustJson}
+                style={{
+                  width: '100%',
+                  minWidth: 0,
+                  fontFamily: 'JetBrains Mono, monospace',
+                  fontSize: '0.75rem',
+                }}
+              />
+            )}
+          </div>
+
+          <div className="fields">
+            <h3>Cấp chứng chỉ hoàn thành</h3>
+            <p className="fine">
+              Hệ thống sẽ xét duyệt và cấp chứng chỉ cho các học viên thuộc hệ Chứng nhận trong lớp ({students.length} học viên).
+            </p>
+            {confirmBulkCert ? (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={students.length === 0}
+                  onClick={async () => {
+                    setConfirmBulkCert(false);
+                    const d = await instructorAction(
+                      { action: 'issue_certificates', force: true },
+                      'Đã xét duyệt và cấp chứng chỉ hàng loạt cho học viên Hệ Chứng nhận.',
+                    );
+                    if (d) await refreshClassData();
+                  }}
+                >
+                  <Award size={15} /> Xác nhận cấp hàng loạt
+                </button>
+                <button type="button" className="btn" onClick={() => setConfirmBulkCert(false)}>
+                  Huỷ
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn primary"
+                style={{ width: 'fit-content' }}
+                disabled={students.length === 0}
+                onClick={() => setConfirmBulkCert(true)}
+              >
+                <Award size={15} /> Cấp chứng chỉ hàng loạt
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* Tab 3: Timed Exam Proctoring & ORA Grading */}
+      {activeTab === 'exams' && (
       <section className="panel fields" style={{ minWidth: 0 }}>
         <h2>
           <ShieldAlert size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} />
@@ -626,17 +776,18 @@ export default function InstructorClient({
                 type="button"
                 className="btn small"
                 disabled={!examStudentId}
-                onClick={() =>
+                onClick={() => {
+                  const nextDue = new Date(Date.now() + 7 * 86_400_000);
                   void instructorAction(
                     {
                       action: 'extend_due_date',
                       studentId: examStudentId,
                       subsectionId: examSubsectionId,
-                      newDueDate: '2026-12-31T16:59:00Z',
+                      newDueDate: nextDue.toISOString(),
                     },
-                    `Đã gia hạn hạn nộp đến 23:59 (UTC+7) cho ${selectedStudentLabel}.`,
-                  )
-                }
+                    `Đã gia hạn hạn nộp thêm 7 ngày (đến ${nextDue.toLocaleDateString('vi-VN')}) cho ${selectedStudentLabel}.`,
+                  );
+                }}
               >
                 Gia hạn hạn nộp (+7 ngày)
               </button>
@@ -691,9 +842,25 @@ export default function InstructorClient({
                       Điểm hiện tại: {s.score}/{s.maxScore}
                     </span>
                   </div>
-                  <p className="fine" style={{ overflowWrap: 'anywhere' }}>
-                    {String(s.answer).slice(0, 240)}
-                  </p>
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <p className="fine" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', margin: 0 }}>
+                      {expandedOraKeys[key] || String(s.answer).length <= 240
+                        ? String(s.answer)
+                        : `${String(s.answer).slice(0, 240)}…`}
+                    </p>
+                    {String(s.answer).length > 240 && (
+                      <button
+                        type="button"
+                        className="sd-text-action"
+                        style={{ width: 'fit-content' }}
+                        onClick={() =>
+                          setExpandedOraKeys((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                      >
+                        {expandedOraKeys[key] ? 'Thu gọn bài làm' : 'Mở toàn bộ bài làm'}
+                      </button>
+                    )}
+                  </div>
                   <div className="field-pair">
                     <label className="field">
                       Điểm bố cục (0–5):
@@ -777,6 +944,7 @@ export default function InstructorClient({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

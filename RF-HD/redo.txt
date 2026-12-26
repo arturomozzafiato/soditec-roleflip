@@ -1,0 +1,15 @@
+3 33.7 teacher
+3 38.5 studio
+3 46.31 new
+3 48.95 pdf
+3 51.59 name
+3 55.63 publish
+3 58.26 manual
+3 60.89 end
+2 8.92 demo
+2 11.89 2. Tính trung bình
+2 15.54 3. Tìm điểm giữa
+2 19.26 6, vì
+2 22.89 Kiểm tra
+2 26.11 done
+2 27.65 end

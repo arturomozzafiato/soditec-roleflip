@@ -322,6 +322,64 @@ async function runSuite() {
     'Assessment: Socratic checkpoints, debugging traps, and step-by-step worked examples.',
   ]);
 
+  const localAutoJob = await startSyllabusCourseJob({ file: syllabus, ownerId: hustLecturer.id });
+  await waitForCourseJob(localAutoJob.id);
+  assert.ok(getCourseJob(localAutoJob.id).totalLessons < 10, 'A short syllabus should produce a short local plan');
+
+  const originalFetch = globalThis.fetch;
+  const originalGeminiKey = process.env.GEMINI_API_KEY;
+  const proposedCounts = [7, 29, 37];
+  try {
+    delete process.env.ROLEFLIP_FORCE_LOCAL_COURSE_GEN;
+    process.env.GEMINI_API_KEY = 'mock-course-planner';
+    globalThis.fetch = async (request, init) => {
+      if (!String(request).startsWith('https://generativelanguage.googleapis.com/')) {
+        return originalFetch(request, init);
+      }
+      const count = proposedCounts.shift() ?? 0;
+      const output = {
+        title: 'Cấu trúc dữ liệu',
+        code: 'IT3011',
+        chapters: [{
+          title: 'Kiến thức nền tảng',
+          lessons: Array.from({ length: count }, (_, index) => ({
+            title: `Chủ đề ${index + 1}`,
+            summary: 'Giải thích và thực hành trên bảng trắng.',
+            keyTopics: ['Thuật toán', 'Ví dụ'],
+          })),
+        }],
+      };
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
+    };
+
+    const autoJob = await startSyllabusCourseJob({ file: syllabus, ownerId: hustLecturer.id });
+    await waitForCourseJob(autoJob.id);
+    assert.equal(getCourseJob(autoJob.id).totalLessons, 7);
+
+    const lessonCountRange = { min: 30, max: 40 };
+    const rangedJob = await startSyllabusCourseJob({ file: syllabus, ownerId: hustLecturer.id, lessonCountRange });
+    await waitForCourseJob(rangedJob.id);
+    const rangedPlan = getCourseJob(rangedJob.id);
+    assert.equal(rangedPlan.status, 'plan_review', rangedPlan.error);
+    assert.deepEqual(rangedPlan.lessonCountRange, lessonCountRange);
+    assert.equal(rangedPlan.totalLessons, 37, 'Retry the out-of-range plan and retain every lecture');
+    assert.equal(proposedCounts.length, 0);
+
+    globalThis.fetch = async () => new Response(null, { status: 402 });
+    const quotaJob = await startSyllabusCourseJob({ file: syllabus, ownerId: hustLecturer.id, autonomous: true });
+    await waitForCourseJob(quotaJob.id);
+    const blocked = getCourseJob(quotaJob.id);
+    assert.equal(blocked.status, 'failed');
+    assert.match(blocked.error || '', /402/);
+    assert.equal(blocked.proposedPlan, undefined);
+    assert.deepEqual(getJobDraftScripts(quotaJob.id), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalGeminiKey;
+    process.env.ROLEFLIP_FORCE_LOCAL_COURSE_GEN = '1';
+  }
+
   // GATE 1: Upload Syllabus PDF -> Pauses at `plan_review` with suggested Chapters & Lectures
   const startedJob = await startSyllabusCourseJob({
     file: syllabus,

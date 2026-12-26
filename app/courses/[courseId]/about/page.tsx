@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Award, Calendar, CheckCircle2, Globe, Lock, Play } from 'lucide-react';
-import { isTeacher, lmsStudentIdentity } from '@/lib/auth';
+import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
 import { getEnrollment, getLMSCourse, isCoursePublic } from '@/lib/lms-store';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,14 @@ export default async function CourseAboutPage({
   params: Promise<{ courseId: string }>;
 }) {
   const { courseId } = await params;
-  const course = getLMSCourse(decodeURIComponent(courseId));
+  const id = decodeURIComponent(courseId);
+  await requireAuthenticatedPage('/courses/' + encodeURIComponent(id) + '/about');
+  let course;
+  try {
+    course = getLMSCourse(id);
+  } catch {
+    notFound();
+  }
   const [studentId, teacher] = await Promise.all([lmsStudentIdentity(), isTeacher()]);
   if (!teacher && !isCoursePublic(course)) notFound();
   const enrolled = getEnrollment(course.id, studentId);
@@ -98,11 +105,15 @@ export default async function CourseAboutPage({
         </div>
       </section>
 
-      <section
-        className="panel"
-        style={{ marginTop: 24, lineHeight: 1.7 }}
-        dangerouslySetInnerHTML={{ __html: course.overviewHtml }}
-      />
+      {course.overviewHtml &&
+      course.overviewHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() !==
+        course.shortDescription.replace(/\s+/g, ' ').trim() && (
+        <section
+          className="panel"
+          style={{ marginTop: 24, lineHeight: 1.7 }}
+          dangerouslySetInnerHTML={{ __html: course.overviewHtml }}
+        />
+      )}
     </main>
   );
 }

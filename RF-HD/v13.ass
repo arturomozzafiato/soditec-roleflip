@@ -1,0 +1,20 @@
+﻿[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Segoe UI,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+Style: Step,Segoe UI,34,&H00C6E97B,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:06.40,Step,,0,0,0,,{\pos(48,1020)}BÀI MẪU  1/5
+Dialogue: 0,0:00:00.00,0:00:06.40,Main,,0,0,0,,{\pos(377,1020)}Đọc nhận định của Fein. Trung vị có phải là 28?
+Dialogue: 0,0:00:06.40,0:00:12.80,Step,,0,0,0,,{\pos(48,1020)}BÀI MẪU  2/5
+Dialogue: 0,0:00:06.40,0:00:12.80,Main,,0,0,0,,{\pos(377,1020)}Tính trung bình của năm số. Kết quả là 28.
+Dialogue: 0,0:00:12.80,0:00:19.20,Step,,0,0,0,,{\pos(48,1020)}BÀI MẪU  3/5
+Dialogue: 0,0:00:12.80,0:00:19.20,Main,,0,0,0,,{\pos(377,1020)}Tìm số nằm giữa dãy đã sắp xếp.
+Dialogue: 0,0:00:19.20,0:00:25.60,Step,,0,0,0,,{\pos(48,1020)}BÀI MẪU  4/5
+Dialogue: 0,0:00:19.20,0:00:25.60,Main,,0,0,0,,{\pos(377,1020)}Chọn 6 vì đây là số thứ ba trong dãy.
+Dialogue: 0,0:00:25.60,0:00:32.00,Step,,0,0,0,,{\pos(48,1020)}BÀI MẪU  5/5
+Dialogue: 0,0:00:25.60,0:00:32.00,Main,,0,0,0,,{\pos(377,1020)}Bấm Kiểm tra để xem lời giải soạn sẵn của bài mẫu.

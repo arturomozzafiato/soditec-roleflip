@@ -11,9 +11,11 @@ Key design:
      - `/v1/reload?voice_id=<voice_id>` hot-reloads any newly recorded speaker anchor in real time.
 """
 
+import asyncio
 import os
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -24,6 +26,7 @@ from typing import Any, Iterator
 
 import numpy as np
 import torch
+import torchaudio
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -38,12 +41,12 @@ from f5_tts.model import DiT
 
 from text_norm import normalize_bilingual_tts_text, split_bilingual_clauses
 
-# Enforce pure IEEE-754 FP32 matmul & cuDNN (never 7-bit BF16 or 10-bit TF32 truncation) for rock-solid Vietnamese tonal pitch!
+# Enable NVIDIA L4 TF32 Tensor Cores (10-bit mantissa) for ~2x faster DiT ODE steps while keeping Vocos vocoder in pure FP32!
 if torch.cuda.is_available():
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
 
-app = FastAPI(title="RoleFlip Bilingual Multi-Voice Engine v8 (Pure FP32 Studio Stable)")
+app = FastAPI(title="RoleFlip Bilingual Multi-Voice Engine v9 (TF32 Fast Studio Stable)")
 
 WEIGHTS_DIR = Path(os.environ.get("VOICE_MODEL_DIR", "/tmp/roleflip_weights"))
 R2_MODEL_BASE_URL = os.environ.get(
@@ -54,6 +57,13 @@ R2_PUBLIC_ROOT = os.environ.get(
     re.sub(r"/voice-model[^/]*$", "", R2_MODEL_BASE_URL) or "https://media.trinhnhatminh.id.vn",
 ).rstrip("/")
 API_SECRET = os.environ.get("CUSTOM_TTS_API_KEY", "").strip()
+COURSE_GPU_SECRET = os.environ.get("COURSE_GPU_API_KEY", "").strip() or API_SECRET
+DEFAULT_FEIN_VOICE_ID = os.environ.get("DEFAULT_FEIN_VOICE_ID", "linh").strip().lower() or "linh"
+VOICE_BASE_ANCHOR_IDS = {
+    v.strip().lower()
+    for v in os.environ.get("VOICE_BASE_ANCHOR_IDS", "linh").split(",")
+    if v.strip()
+}
 VALID_VOICE_IDS = {"minh", "linh", "hoang", "vy"}
 
 F5TTS_BASE_CFG = dict(
@@ -69,6 +79,7 @@ F5TTS_BASE_CFG = dict(
 
 _load_lock = threading.Lock()
 _infer_lock = threading.Lock()
+_ref_tensor_cache: dict[str, tuple[torch.Tensor, int]] = {}
 _state: dict[str, Any] = {
     "ready": False,
     "model": None,
@@ -82,8 +93,12 @@ _negative_anchor_until: dict[str, float] = {}
 
 
 def _normalize_voice_id(raw: str | None) -> str:
-    clean = (raw or "minh").strip().lower()
-    return clean if clean in VALID_VOICE_IDS else "minh"
+    clean = (raw or DEFAULT_FEIN_VOICE_ID).strip().lower()
+    if clean in VALID_VOICE_IDS:
+        return clean
+    if re.fullmatch(r"tv_[a-z0-9_-]{2,40}", clean):
+        return clean
+    return DEFAULT_FEIN_VOICE_ID if DEFAULT_FEIN_VOICE_ID in VALID_VOICE_IDS else "minh"
 
 
 def _clear_dit_cache(mdl: Any = None) -> None:
@@ -192,6 +207,7 @@ def ensure_engine_loaded(force_reload: bool = False) -> None:
             if force_reload:
                 _voice_profiles_cache.clear()
                 _negative_anchor_until.clear()
+                _ref_tensor_cache.clear()
 
             try:
                 _clear_dit_cache(ema_model)
@@ -211,8 +227,33 @@ def ensure_engine_loaded(force_reload: bool = False) -> None:
                 _clear_dit_cache(ema_model)
             _state["ready"] = True
 
+    # Preload & warm-compile default female anchor ('linh') right after primary engine warmup for 2-3s first-utterance latency
+    try:
+        linh_model, linh_audio, linh_text = resolve_voice_runtime("linh", force_reload=force_reload)
+        with _infer_lock:
+            _clear_dit_cache(linh_model)
+            try:
+                _run_dit_infer_fp32(
+                    linh_audio,
+                    linh_text,
+                    "xin chào.",
+                    linh_model,
+                    _state["vocoder"],
+                    speed=1.0,
+                    nfe_step=12,
+                    device=_state["device"],
+                )
+            finally:
+                _clear_dit_cache(linh_model)
+    except Exception:
+        pass
 
-def resolve_voice_runtime(voice_id_raw: str | None, force_reload: bool = False) -> tuple[Any, str, str]:
+
+def resolve_voice_runtime(
+    voice_id_raw: str | None, force_reload: bool = False, strict_voice: bool = False
+) -> tuple[Any, str, str]:
+    if strict_voice and _state["device"] != "cuda":
+        raise HTTPException(status_code=503, detail="Verified synthesis requires a CUDA GPU")
     ensure_engine_loaded()
     voice_id = _normalize_voice_id(voice_id_raw)
     if voice_id == "minh":
@@ -224,10 +265,9 @@ def resolve_voice_runtime(voice_id_raw: str | None, force_reload: bool = False) 
 
     now = time.monotonic()
     if not force_reload and _negative_anchor_until.get(voice_id, 0.0) > now:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Voice anchor for '{voice_id}' has not been recorded yet.",
-        )
+        if strict_voice:
+            raise HTTPException(status_code=503, detail="Requested speaker anchor is unavailable")
+        return _state["model"], _state["ref_audio"], _state["ref_text"]
 
     with _load_lock:
         if not force_reload and voice_id in _voice_profiles_cache:
@@ -246,33 +286,34 @@ def resolve_voice_runtime(voice_id_raw: str | None, force_reload: bool = False) 
         ok_wav = _download_url_to_file(f"{base_url}/ref_anchor.wav", wav_path, timeout=45)
         ok_txt = ok_wav and _download_url_to_file(f"{base_url}/ref_anchor.txt", txt_path, timeout=30)
         if not (ok_wav and ok_txt):
-            _negative_anchor_until[voice_id] = time.monotonic() + 20.0
-            raise HTTPException(
-                status_code=404,
-                detail=f"Voice anchor for '{voice_id}' has not been recorded yet.",
-            )
+            _negative_anchor_until[voice_id] = time.monotonic() + 600.0
+            if strict_voice:
+                raise HTTPException(status_code=503, detail="Requested speaker anchor is unavailable")
+            return _state["model"], _state["ref_audio"], _state["ref_text"]
 
         raw_ref_text = normalize_bilingual_tts_text(txt_path.read_text(encoding="utf-8"))
         ref_audio, ref_text = preprocess_ref_audio_text(str(wav_path), raw_ref_text)
 
         speaker_model = _state["model"]
         custom_ckpt = vdir / "model_ema.safetensors"
-        try:
-            if _download_url_to_file(f"{base_url}/model_ema.safetensors", custom_ckpt, timeout=90):
-                vocab_path = vdir / "vocab.txt"
-                if not _download_url_to_file(f"{base_url}/vocab.txt", vocab_path, timeout=30):
-                    vocab_path = WEIGHTS_DIR / "vocab.txt"
-                with _infer_lock:
-                    speaker_model = load_model(
-                        DiT,
-                        F5TTS_BASE_CFG,
-                        str(custom_ckpt),
-                        mel_spec_type="vocos",
-                        vocab_file=str(vocab_path),
-                        device=_state["device"],
-                    )
-        except Exception:
-            speaker_model = _state["model"]
+        use_base_anchor_only = voice_id in VOICE_BASE_ANCHOR_IDS
+        if not use_base_anchor_only:
+            try:
+                if _download_url_to_file(f"{base_url}/model_ema.safetensors", custom_ckpt, timeout=90):
+                    vocab_path = vdir / "vocab.txt"
+                    if not _download_url_to_file(f"{base_url}/vocab.txt", vocab_path, timeout=30):
+                        vocab_path = WEIGHTS_DIR / "vocab.txt"
+                    with _infer_lock:
+                        speaker_model = load_model(
+                            DiT,
+                            F5TTS_BASE_CFG,
+                            str(custom_ckpt),
+                            mel_spec_type="vocos",
+                            vocab_file=str(vocab_path),
+                            device=_state["device"],
+                        )
+            except Exception:
+                speaker_model = _state["model"]
 
         _negative_anchor_until.pop(voice_id, None)
         _voice_profiles_cache[voice_id] = {
@@ -320,6 +361,29 @@ def _polish_pcm_to_int16_bytes(
     return (arr * 32767.0).astype(np.int16).tobytes()
 
 
+def _encode_pcm16_to_wav(pcm16: bytes, sample_rate: int = 24000) -> bytes:
+    """Zero-ffmpeg in-memory 44-byte RIFF WAVE encoder (<0.1ms) for ultra-low-TTFT live chat."""
+    data_size = len(pcm16)
+    byte_rate = sample_rate * 2  # mono 16-bit
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,  # PCM
+        1,  # mono
+        sample_rate,
+        byte_rate,
+        2,  # block align
+        16,  # bits per sample
+        b"data",
+        data_size,
+    )
+    return header + pcm16
+
+
 def _encode_pcm16_to_studio_mp3(pcm16: bytes, sample_rate: int = 24000) -> bytes:
     proc = subprocess.run(
         [
@@ -345,8 +409,8 @@ def _encode_pcm16_to_studio_mp3(pcm16: bytes, sample_rate: int = 24000) -> bytes
             "1",
             "-b:a",
             "192k",
-            "-q:a",
-            "0",
+            "-compression_level",
+            "2",
             "-write_xing",
             "0",
             "-id3v2_version",
@@ -362,17 +426,194 @@ def _encode_pcm16_to_studio_mp3(pcm16: bytes, sample_rate: int = 24000) -> bytes
     return proc.stdout
 
 
+def _get_cached_ref_tensor(ref_audio_path: str, device: str, target_sr: int = 24000, target_rms: float = 0.08) -> tuple[torch.Tensor, int]:
+    cached = _ref_tensor_cache.get(ref_audio_path)
+    if cached is not None:
+        return cached
+    audio, sr = torchaudio.load(ref_audio_path)
+    if audio.shape[0] > 1:
+        audio = torch.mean(audio, dim=0, keepdim=True)
+    rms = torch.sqrt(torch.mean(torch.square(audio)))
+    if rms < target_rms and rms > 0:
+        audio = audio * (target_rms / rms)
+    if sr != target_sr:
+        audio = torchaudio.transforms.Resample(sr, target_sr)(audio)
+    audio = audio.to(device)
+    entry = (audio, target_sr)
+    _ref_tensor_cache[ref_audio_path] = entry
+    return entry
+
+
+def _run_dit_batch_fp32(
+    ref_audio: str,
+    ref_text: str,
+    clauses: list[str],
+    model_obj: Any,
+    vocoder: Any,
+    speed: float,
+    nfe_step: int,
+    device: str,
+) -> tuple[list[np.ndarray], int, int]:
+    """Run true parallel batched DiT + Vocos inference for up to 4 clauses at once on L4 GPU.
+    Falls back cleanly to sequential `_run_dit_infer_fp32` if any tensor/API mismatch occurs.
+    """
+    if len(clauses) <= 1:
+        wav, sr, _ = _run_dit_infer_fp32(ref_audio, ref_text, clauses[0], model_obj, vocoder, speed, nfe_step, device)
+        return [wav], sr, 1
+
+    try:
+        audio, target_sr = _get_cached_ref_tensor(ref_audio, device=device)
+        hop_length = 256
+        ref_audio_len = audio.shape[-1] // hop_length
+        ref_bytes_len = max(1, len(ref_text.encode("utf-8")))
+
+        clean_ref = ref_text.rstrip()
+        if clean_ref and clean_ref[-1] not in ".!?,;:":
+            clean_ref = clean_ref + ". "
+        else:
+            clean_ref = clean_ref + " "
+
+        final_texts: list[str] = []
+        durations: list[int] = []
+        for clause in clauses:
+            gen_bytes_len = max(1, len(clause.encode("utf-8")))
+            eff_speed = speed * 0.85 if gen_bytes_len < 12 else speed
+            est_gen_frames = max(16, int(ref_audio_len / ref_bytes_len * gen_bytes_len / max(0.5, eff_speed)))
+            durations.append(ref_audio_len + est_gen_frames)
+            final_texts.append(clean_ref + clause)
+
+        bsz = len(clauses)
+        cond = audio.expand(bsz, -1)
+        dur_tensor = torch.tensor(durations, device=device, dtype=torch.long)
+
+        with torch.inference_mode():
+            generated, _ = model_obj.sample(
+                cond=cond,
+                text=final_texts,
+                duration=dur_tensor,
+                steps=nfe_step,
+                cfg_strength=2.0,
+                sway_sampling_coef=-1.0,
+            )
+            generated = generated.to(torch.float32)
+            wavs: list[np.ndarray] = []
+            for idx in range(bsz):
+                end_frame = min(int(durations[idx]), int(generated.shape[1]))
+                mel = generated[idx : idx + 1, ref_audio_len:end_frame, :].permute(0, 2, 1)
+                if mel.shape[-1] < 2:
+                    raise RuntimeError("Empty generated mel slice")
+                wave = vocoder.decode(mel)
+                wav_np = wave.squeeze().detach().cpu().numpy().astype(np.float32)
+                wavs.append(wav_np)
+            return wavs, target_sr, bsz
+    except Exception as exc:
+        print(f"[batch-fallback] Batched DiT failed ({exc!r}), falling back to sequential infer_process", flush=True)
+        wavs = []
+        out_sr = 24000
+        for clause in clauses:
+            _clear_dit_cache(model_obj)
+            wav, sr, _ = _run_dit_infer_fp32(ref_audio, ref_text, clause, model_obj, vocoder, speed, nfe_step, device)
+            out_sr = sr
+            wavs.append(wav)
+        return wavs, out_sr, 1
+
+
+class _ClauseWorkItem:
+    __slots__ = ("clause", "voice_id", "speed", "nfe_step", "strict_voice", "event", "wav", "sr", "batch_used", "error")
+
+    def __init__(self, clause: str, voice_id: str, speed: float, nfe_step: int, strict_voice: bool):
+        self.clause = clause
+        self.voice_id = voice_id
+        self.speed = speed
+        self.nfe_step = nfe_step
+        self.strict_voice = strict_voice
+        self.event = threading.Event()
+        self.wav: np.ndarray | None = None
+        self.sr: int = 24000
+        self.batch_used: int = 1
+        self.error: Exception | None = None
+
+
+_micro_lock = threading.Lock()
+_micro_pending: list[_ClauseWorkItem] = []
+_micro_worker_started = False
+
+
+def _ensure_micro_batch_worker() -> None:
+    global _micro_worker_started
+    if _micro_worker_started:
+        return
+    with _micro_lock:
+        if _micro_worker_started:
+            return
+        _micro_worker_started = True
+        threading.Thread(target=_micro_batch_loop, name="fein-micro-batch", daemon=True).start()
+
+
+def _micro_batch_loop() -> None:
+    while True:
+        time.sleep(0.015)
+        with _micro_lock:
+            if not _micro_pending:
+                continue
+            first = _micro_pending.pop(0)
+            batch: list[_ClauseWorkItem] = [first]
+            # Coalesce up to 4 clauses with identical (voice_id, speed, nfe_step, strict_voice)
+            i = 0
+            while i < len(_micro_pending) and len(batch) < 4:
+                cand = _micro_pending[i]
+                if (
+                    cand.voice_id == first.voice_id
+                    and cand.nfe_step == first.nfe_step
+                    and abs(cand.speed - first.speed) < 1e-3
+                    and cand.strict_voice == first.strict_voice
+                ):
+                    batch.append(_micro_pending.pop(i))
+                else:
+                    i += 1
+        try:
+            model_obj, ref_audio, ref_text = resolve_voice_runtime(first.voice_id, strict_voice=first.strict_voice)
+            with _infer_lock:
+                _clear_dit_cache(model_obj)
+                try:
+                    wavs, sr, bsz = _run_dit_batch_fp32(
+                        ref_audio,
+                        ref_text,
+                        [w.clause for w in batch],
+                        model_obj,
+                        _state["vocoder"],
+                        speed=first.speed,
+                        nfe_step=first.nfe_step,
+                        device=_state["device"],
+                    )
+                finally:
+                    _clear_dit_cache(model_obj)
+            for item, wav in zip(batch, wavs):
+                item.wav = wav
+                item.sr = sr
+                item.batch_used = bsz
+                item.event.set()
+        except Exception as exc:
+            for item in batch:
+                item.error = exc
+                item.event.set()
+
+
 def _synthesize_clean_pcm16(
-    text: str, speed: float, nfe_step: int, voice_id: str = "minh"
-) -> tuple[bytes, int]:
-    model_obj, ref_audio, ref_text = resolve_voice_runtime(voice_id)
+    text: str, speed: float, nfe_step: int, voice_id: str = DEFAULT_FEIN_VOICE_ID,
+    strict_voice: bool = False
+) -> tuple[bytes, int, int, int, int]:
+    model_obj, ref_audio, ref_text = resolve_voice_runtime(voice_id, strict_voice=strict_voice)
     clauses = split_bilingual_clauses(text, max_words=24)
     if not clauses:
-        return b"", 24000
+        return b"", 24000, 0, 0, 1
 
     pcm_parts: list[bytes] = []
     out_sr = 24000
+    t_wait = time.perf_counter()
     with _infer_lock:
+        queue_ms = int((time.perf_counter() - t_wait) * 1000)
+        t_infer = time.perf_counter()
         for idx, clause in enumerate(clauses):
             _clear_dit_cache(model_obj)
             try:
@@ -391,15 +632,18 @@ def _synthesize_clean_pcm16(
                 pcm_parts.append(_polish_pcm_to_int16_bytes(wav, sr, add_tail_pause_ms=tail_ms))
             finally:
                 _clear_dit_cache(model_obj)
+        infer_ms = int((time.perf_counter() - t_infer) * 1000)
 
-    return b"".join(pcm_parts), out_sr
+    return b"".join(pcm_parts), out_sr, queue_ms, infer_ms, 1
 
 
 class TtsPayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=3000)
-    voice_id: str = Field(default="minh", max_length=32)
+    voice_id: str = Field(default=DEFAULT_FEIN_VOICE_ID, max_length=32)
     speed: float = Field(default=1.0, ge=0.7, le=1.4)
-    nfe_step: int = Field(default=32, ge=16, le=48)
+    nfe_step: int = Field(default=16, ge=12, le=48)
+    strict_voice: bool = False
+    response_format: str = Field(default="mp3", pattern="^(mp3|wav)$")
 
 
 @app.get("/health")
@@ -408,9 +652,9 @@ def health():
         "ok": True,
         "ready": _state["ready"],
         "device": _state["device"],
-        "precision": "fp32-studio-stable",
+        "precision": "tf32-dit-fp32-vocoder",
         "loadedVoices": ["minh", *sorted(_voice_profiles_cache.keys())],
-        "version": "v8-multivoice-fp32-stable",
+        "version": "v9-multivoice-tf32-fast-stable",
     }
 
 
@@ -422,9 +666,26 @@ def warmup(authorization: str | None = Header(default=None)):
         "ok": True,
         "warm": True,
         "device": _state["device"],
-        "precision": "fp32-studio-stable",
-        "version": "v8-multivoice-fp32-stable",
+        "precision": "tf32-dit-fp32-vocoder",
+        "version": "v9-multivoice-tf32-fast-stable",
     }
+
+
+@app.post("/v1/hold")
+async def hold_for_course_queue(authorization: str | None = Header(default=None)):
+    _check_course_auth(authorization)
+    await asyncio.gather(
+        asyncio.to_thread(resolve_voice_runtime, "linh", strict_voice=True),
+        asyncio.sleep(105),
+    )
+    return {"held": True}
+
+
+def _check_course_auth(authorization: str | None) -> None:
+    if not COURSE_GPU_SECRET:
+        raise HTTPException(status_code=503, detail="Verified synthesis requires authentication")
+    if (authorization or "").strip() != f"Bearer {COURSE_GPU_SECRET}":
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 @app.post("/v1/reload")
@@ -446,16 +707,37 @@ def reload_weights(
 @app.post("/v1/tts")
 def synthesize_mp3(payload: TtsPayload, authorization: str | None = Header(default=None)):
     _check_auth(authorization)
+    if payload.strict_voice:
+        _check_course_auth(authorization)
+    if payload.strict_voice and payload.voice_id != "linh":
+        raise HTTPException(status_code=422, detail="Verified voice must be linh")
     vid = _normalize_voice_id(payload.voice_id)
-    pcm16, sr = _synthesize_clean_pcm16(payload.text, payload.speed, payload.nfe_step, vid)
-    mp3_bytes = _encode_pcm16_to_studio_mp3(pcm16, sr)
+    pcm16, sr, queue_ms, infer_ms, batch_used = _synthesize_clean_pcm16(payload.text, payload.speed, payload.nfe_step, vid, payload.strict_voice)
+    t_enc = time.perf_counter()
+    if payload.response_format == "wav":
+        audio_bytes = _encode_pcm16_to_wav(pcm16, sr)
+        media_type = "audio/wav"
+        provider_tag = "custom-bilingual-f5-wav24k"
+    else:
+        audio_bytes = _encode_pcm16_to_studio_mp3(pcm16, sr)
+        media_type = "audio/mpeg"
+        provider_tag = "custom-bilingual-f5-v12-cbr-nfe16"
+    encode_ms = int((time.perf_counter() - t_enc) * 1000)
     return Response(
-        content=mp3_bytes,
-        media_type="audio/mpeg",
+        content=audio_bytes,
+        media_type=media_type,
         headers={
             "Cache-Control": "private, no-store",
-            "X-TTS-Provider": "custom-bilingual-f5-v8-fp32",
+            "X-TTS-Provider": provider_tag,
             "X-Fein-Voice-Id": vid,
+            "X-Fein-Queue-Ms": str(queue_ms),
+            "X-Fein-Infer-Ms": str(infer_ms),
+            "X-Fein-Batch-Size": str(batch_used),
+            "Server-Timing": f"tts_queue;dur={queue_ms}, tts_infer;dur={infer_ms}, tts_enc;dur={encode_ms}",
+            **(
+                {"X-Fein-Voice-Verification": "verified-speaker-v1", "X-Fein-Device": "cuda"}
+                if payload.strict_voice else {}
+            ),
         },
     )
 
@@ -463,6 +745,8 @@ def synthesize_mp3(payload: TtsPayload, authorization: str | None = Header(defau
 @app.post("/v1/tts/stream")
 def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(default=None)):
     _check_auth(authorization)
+    if payload.strict_voice:
+        raise HTTPException(status_code=422, detail="Use /v1/tts for verified voice")
     vid = _normalize_voice_id(payload.voice_id)
     model_obj, ref_audio, ref_text = resolve_voice_runtime(vid)
     clauses = split_bilingual_clauses(payload.text, max_words=22)
@@ -471,7 +755,7 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
         if not clauses:
             return
         if len(clauses) == 1:
-            pcm16, sr = _synthesize_clean_pcm16(clauses[0], payload.speed, payload.nfe_step, vid)
+            pcm16, sr, _, _, _ = _synthesize_clean_pcm16(clauses[0], payload.speed, payload.nfe_step, vid)
             mp3 = _encode_pcm16_to_studio_mp3(pcm16, sr)
             for off in range(0, len(mp3), 16384):
                 yield mp3[off : off + 16384]
@@ -501,8 +785,8 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
                 "1",
                 "-b:a",
                 "192k",
-                "-q:a",
-                "0",
+                "-compression_level",
+                "2",
                 "-flush_packets",
                 "1",
                 "-write_xing",

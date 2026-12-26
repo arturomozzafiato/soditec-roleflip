@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "impeccable": {
+      "commit": "9e3373e38ace4169a5c1f32fea6f0978a1dc2555",
+      "computedHash": "b8aa2b17eacffd2d44122e1fe104c456d1998e3a8272a8ad33329980e9b2113a",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "source": "pbakaus/impeccable",
+      "sourceType": "github"
+    },
+    "liquid-glass": {
+      "commit": "eb79ea775ff7f099145a2731c4468dc756337fbf",
+      "computedHash": "10482c48910afc98a3dde724ad2bc4510db19c51f8d133a20d663f05d36c51f9",
+      "skillPath": "skills/liquid-glass/SKILL.md",
+      "source": "bilalgursen/liquid-glass",
+      "sourceType": "github"
+    },
+    "ui-ux-pro-max": {
+      "commit": "425e9b04ff3f37abb03b75401cb1861e521681fa",
+      "computedHash": "1c297cff32187c23b6e4717b8abbec197739b4bac36256ce97afba782a0a5e5f",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

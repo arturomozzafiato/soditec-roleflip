@@ -1,4 +1,4 @@
-import { isTeacher } from '@/lib/auth';
+import { isTeacher, requireAuthenticatedPage } from '@/lib/auth';
 import { isolatedDemo } from '@/lib/demo-access';
 import { listLibraries } from '@/lib/lms-store';
 import Login from '@/components/Login';
@@ -8,6 +8,7 @@ import LibrariesClient from '@/components/lms/LibrariesClient';
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherLibrariesPage() {
+  await requireAuthenticatedPage('/teacher/libraries');
   if (!(await isTeacher())) return <Login demoEnabled={isolatedDemo()} />;
   const libraries = listLibraries();
 

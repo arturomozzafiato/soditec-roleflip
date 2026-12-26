@@ -1,6 +1,6 @@
 import { currentAdminProfileId, requireAdmin } from '@/lib/auth';
 import { r2GetObjectBuffer } from '@/lib/cloud-storage';
-import { DEFAULT_FEIN_VOICE_ID, getFeinVoiceProfile, normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
+import { DEFAULT_VOICE_STUDIO_ID, getFeinVoiceProfile, normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
 import { body, route } from '@/lib/http';
 import { AppError } from '@/lib/store';
 import { vbeeAudio, customVoiceUrl } from '@/lib/vbee';
@@ -14,9 +14,9 @@ export function GET(req: Request) {
   return route(async () => {
     await requireAdmin();
     const url = new URL(req.url);
-    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
     const voiceId = url.searchParams.get('voiceId')
-      ? normalizeFeinVoiceId(url.searchParams.get('voiceId'))
+      ? normalizeFeinVoiceId(url.searchParams.get('voiceId'), DEFAULT_VOICE_STUDIO_ID)
       : sessionProfile;
     const profile = getFeinVoiceProfile(voiceId);
 
@@ -54,13 +54,13 @@ export async function POST(req: Request) {
     if (!text || text.length > 800) {
       return Response.json({ error: 'Vui lòng nhập câu thử nghiệm từ 2 đến 800 ký tự.' }, { status: 400 });
     }
-    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
-    const voiceId = data.voiceId ? normalizeFeinVoiceId(data.voiceId) : sessionProfile;
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
+    const voiceId = data.voiceId ? normalizeFeinVoiceId(data.voiceId, DEFAULT_VOICE_STUDIO_ID) : sessionProfile;
     const spokenText = normalizeBilingualCustomSpeech(text);
 
     const res = await vbeeAudio(text, req.signal, voiceId, {
       skipAiPronunciation: true,
-      nfeStep: 28,
+      nfeStep: 16,
     });
     if (!res.ok) {
       throw new AppError('Chưa thể tổng hợp giọng thử nghiệm lúc này.', 502);

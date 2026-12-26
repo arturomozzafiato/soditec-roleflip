@@ -18,11 +18,36 @@ function gradeProblem(p: ProblemData, answer: unknown): { score: number; maxScor
   if (p.kind === 'multiple_choice') {
     const chosen = Number(answer);
     const correct = chosen === p.correctIndex;
+    const optionLetter = (i: number) => String.fromCharCode(65 + i);
+    const exps = p.choiceExplanations;
+    let message: string;
+    if (correct) {
+      const rightExp =
+        exps?.[chosen]?.trim() || p.explanation?.trim() || 'Bạn đã chọn đúng đáp án.';
+      const others = (p.choices || [])
+        .map((_, i) => i)
+        .filter((i) => i !== p.correctIndex)
+        .map((i) => {
+          const r = exps?.[i]?.trim();
+          return r ? `• ${optionLetter(i)}: ${r}` : '';
+        })
+        .filter(Boolean)
+        .join('\n');
+      message =
+        `Chính xác! Đáp án ${optionLetter(chosen)} đúng vì ${rightExp}` +
+        (others ? `\n\nVì sao các phương án khác sai:\n${others}` : '');
+    } else {
+      const wrongExp =
+        Number.isInteger(chosen) && chosen >= 0 ? exps?.[chosen]?.trim() : '';
+      message = wrongExp
+        ? `Phương án ${optionLetter(chosen)} chưa chính xác vì ${wrongExp} Hãy thử chọn lại nhé!`
+        : 'Chưa chính xác. Hãy xem lại gợi ý hoặc đối chiếu bài giảng rồi chọn lại nhé.';
+    }
     return {
       score: correct ? maxScore : 0,
       maxScore,
       correct,
-      message: correct ? 'Chính xác!' : 'Chưa chính xác. Hãy xem lại gợi ý hoặc lời giải.',
+      message,
     };
   }
   if (p.kind === 'checkbox_halves') {

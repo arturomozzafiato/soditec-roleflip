@@ -10,10 +10,8 @@ interface WakeSnapshot {
   initialChecked: boolean;
 }
 
-// Minimum natural wake-up animation duration when cold-booting a sleeping GPU (~12.5s within the 10-15s target)
-const MIN_COLD_WAKE_ANIM_MS = 12_200;
-const EXPECTED_COLD_WAKE_MS = 14_200;
 // Re-verify GPU health if idle on the client for > 3.5 minutes (in case Cloud Run scaled back to 0)
+const EXPECTED_COLD_WAKE_MS = 14_200;
 const CLIENT_REVERIFY_IDLE_MS = 3.5 * 60_000;
 
 let snapshot: WakeSnapshot = {
@@ -24,6 +22,7 @@ let snapshot: WakeSnapshot = {
 
 let lastClientVerifiedAwakeAt = 0;
 let initialCheckPromise: Promise<FeinGpuPowerState> | null = null;
+let initialRoutePrewarmDone = false;
 let activeWakePromise: Promise<boolean> | null = null;
 let progressTimer: number | null = null;
 
@@ -64,7 +63,7 @@ function startWakeProgressTicker(startedAtMs: number) {
     if (snapshot.powerState === 'waking' && pct !== snapshot.wakeProgress) {
       updateSnapshot({ wakeProgress: pct });
     }
-  }, 90);
+  }, 250);
 }
 
 /**
@@ -165,13 +164,13 @@ export function ensureFeinGpuAwake(): Promise<boolean> {
         return true;
       }
 
-      // Cold-boot path: GPU is genuinely sleeping and now warming up (~10-15s)!
+      // Cold-boot path: GPU is genuinely sleeping and now warming up!
+      // Resolve immediately as soon as the server confirms warm (zero artificial delay floor).
       if (snapshot.powerState !== 'waking') {
-        startWakeProgressTicker(Date.now());
+        startWakeProgressTicker(startedAt);
       }
-      const animStart = wasKnownSleeping ? startedAt : Date.now();
 
-      const awaitGpuReady = fetch('/api/tts/warmup', {
+      const gpuOk = await fetch('/api/tts/warmup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'await' }),
@@ -182,14 +181,8 @@ export function ensureFeinGpuAwake(): Promise<boolean> {
         })
         .catch(() => false);
 
-      const minAnimFloor = new Promise<void>((r) =>
-        window.setTimeout(r, Math.max(0, MIN_COLD_WAKE_ANIM_MS - (Date.now() - animStart))),
-      );
-
-      const [gpuOk] = await Promise.all([awaitGpuReady, minAnimFloor]);
       stopProgressTicker();
       updateSnapshot({ wakeProgress: 100 });
-      await new Promise<void>((r) => window.setTimeout(r, 260));
 
       if (gpuOk) {
         markFeinGpuVerifiedAwake();
@@ -220,9 +213,28 @@ export function useFeinGpuWakeState(): WakeSnapshot {
     const onUpdate = () => setState(snapshot);
     listeners.add(onUpdate);
     onUpdate();
-    void checkInitialFeinGpuStatus();
+
+    // Wake Fein's GPU engine immediately whenever a visitor enters the website so there is zero wait when they speak.
+    void ensureFeinGpuAwake();
+    if (!initialRoutePrewarmDone) {
+      initialRoutePrewarmDone = true;
+      void fetch('/api/fein/global', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    }
+
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        (lastClientVerifiedAwakeAt === 0 ||
+          Date.now() - lastClientVerifiedAwakeAt >= CLIENT_REVERIFY_IDLE_MS)
+      ) {
+        void ensureFeinGpuAwake();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
       listeners.delete(onUpdate);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

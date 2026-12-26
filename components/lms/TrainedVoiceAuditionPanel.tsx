@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Play, RefreshCw, Sparkles, Volume2 } from 'lucide-react';
-import { DEFAULT_FEIN_VOICE_ID, getFeinVoiceProfile, type FeinVoiceId } from '@/lib/fein-voice-profiles';
+import { DEFAULT_VOICE_STUDIO_ID, getFeinVoiceProfile, type FeinVoiceId } from '@/lib/fein-voice-profiles';
 
 interface TrainingStatusDTO {
   state?: string;
@@ -26,7 +26,7 @@ const SAMPLE_LABELS: Record<string, string> = {
 };
 
 export default function TrainedVoiceAuditionPanel({
-  voiceId = DEFAULT_FEIN_VOICE_ID,
+  voiceId = DEFAULT_VOICE_STUDIO_ID,
 }: {
   voiceId?: FeinVoiceId;
 }) {

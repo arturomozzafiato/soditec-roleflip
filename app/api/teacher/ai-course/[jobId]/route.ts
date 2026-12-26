@@ -1,12 +1,15 @@
 import { after } from 'next/server';
 import { requireTeacher } from '@/lib/auth';
 import {
+  deleteCourseJob,
   ensureCourseJobRunning,
+  getCourseJob,
   getJobDraftScripts,
   publishGeneratedCourseJob,
   waitForCourseJob,
 } from '@/lib/course-generator';
-import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
+import { databaseCloudSyncEnabled, flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
+import { courseTasksEnabled } from '@/lib/course-tasks';
 import { route } from '@/lib/http';
 import { getLesson } from '@/lib/store';
 import { computeTranscriptSignature } from '@/lib/types';
@@ -20,8 +23,9 @@ export function GET(_req: Request, { params }: Ctx) {
   return route(async () => {
     await requireTeacher();
     const { jobId } = await params;
-    const job = ensureCourseJobRunning(jobId);
-    if (job.status === 'planning' || job.status === 'scripting' || job.status === 'voicing') {
+    const managed = courseTasksEnabled();
+    const job = managed ? getCourseJob(jobId) : ensureCourseJobRunning(jobId);
+    if (!managed && (job.status === 'planning' || job.status === 'scripting' || job.status === 'voicing')) {
       try {
         after(async () => {
           await waitForCourseJob(jobId).catch(() => {});
@@ -62,11 +66,21 @@ export function POST(_req: Request, { params }: Ctx) {
     await requireTeacher();
     const { jobId } = await params;
     const result = publishGeneratedCourseJob(jobId);
-    await flushDatabaseCloudSyncNow().catch(() => {});
+    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
     return {
       ok: true,
       courseId: result.course.id,
       publishedCount: result.publishedLessons.length,
     };
+  });
+}
+
+export function DELETE(_req: Request, { params }: Ctx) {
+  return route(async () => {
+    await requireTeacher();
+    const { jobId } = await params;
+    const result = deleteCourseJob(jobId);
+    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
+    return { ok: true, ...result };
   });
 }

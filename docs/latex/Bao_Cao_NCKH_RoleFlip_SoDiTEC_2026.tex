@@ -1,0 +1,533 @@
+% !TEX program = xelatex
+% !TEX encoding = UTF-8 Unicode
+% ============================================================================
+% BÁO CÁO SẢN PHẨM DỰ THI HACKATHON 2026 - BẢN HOÀN THIỆN CHÍNH THỨC (14-15 TRANG)
+% Đề tài: RoleFlip cùng trợ lý AI hội thoại FEIN
+% Biên dịch bằng: XeLaTeX (hỗ trợ đầy đủ tiếng Việt)
+% ============================================================================
+\documentclass[11pt,a4paper]{article}
+
+% - NGÔN NGỮ VÀ FONT CHỮ HỌC THUẬT -
+\usepackage{fontspec}
+\usepackage[vietnamese]{babel}
+\setmainfont{Latin Modern Roman}[Ligatures=TeX]
+\setsansfont{Latin Modern Sans}[Ligatures=TeX]
+\setmonofont{Latin Modern Mono}[Scale=0.84]
+
+% - LỀ TRANG VÀ GIÃN DÒNG CÂN ĐỐI -
+\usepackage[a4paper,left=2.5cm,right=2.0cm,top=2.0cm,bottom=2.0cm,headheight=14pt]{geometry}
+\usepackage{setspace}
+\setstretch{1.16}
+\setlength{\parindent}{0.75cm}
+\setlength{\parskip}{3pt plus 1pt minus 0.5pt}
+
+% Chống dòng mồ côi, dòng góa và tràn lề
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\brokenpenalty=10000
+\emergencystretch=1.6em
+\hyphenpenalty=800
+\exhyphenpenalty=800
+
+% - TOÁN HỌC, BẢNG BIỂU, HÌNH ẢNH VÀ ĐỒ HỌA -
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{caption}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{calc}
+\usepackage{tocloft}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{indentfirst}
+\usepackage{qrcode}
+
+% - THUẦN TRẮNG ĐEN HỌC THUẬT -
+\usepackage[hidelinks,
+  bookmarks=true,
+  pdftitle={Báo cáo sản phẩm dự thi Hackathon 2026 - RoleFlip},
+  pdfauthor={Đội Thái tử SoDiTEC - Đại học Bách khoa Hà Nội}
+]{hyperref}
+
+% - ĐỊNH DẠNG CHƯƠNG VÀ MỤC -
+\titleformat{\section}
+  {\normalfont\large\bfseries}
+  {Chương \thesection.}{0.5em}{}
+\titlespacing{\section}{0pt}{12pt plus 2pt minus 2pt}{4.5pt}
+
+\titleformat{\subsection}
+  {\normalfont\normalsize\bfseries}
+  {\thesubsection.}{0.5em}{}
+\titlespacing{\subsection}{0pt}{8.5pt plus 1pt minus 1pt}{3pt}
+
+\titleformat{\subsubsection}
+  {\normalfont\normalsize\bfseries}
+  {\thesubsubsection.}{0.5em}{}
+\titlespacing{\subsubsection}{0pt}{6pt}{2pt}
+
+% - MỤC LỤC GỌN GÀNG -
+\setcounter{tocdepth}{2}
+\setlength{\cftbeforesecskip}{3pt}
+\setlength{\cftbeforesubsecskip}{1pt}
+\renewcommand{\cftsecfont}{\normalfont\bfseries\small}
+\renewcommand{\cftsecpagefont}{\normalfont\bfseries\small}
+\renewcommand{\cftsubsecfont}{\normalfont\small}
+\renewcommand{\cftsubsecpagefont}{\normalfont\small}
+\renewcommand{\cftdotsep}{1.5}
+\renewcommand{\cftsecpresnum}{Chương~}
+\renewcommand{\cftsecaftersnum}{.}
+\setlength{\cftsecnumwidth}{5.4em}
+\setlength{\cftsubsecindent}{1.2em}
+\setlength{\cftsubsecnumwidth}{2.4em}
+
+% - HEADER VÀ FOOTER -
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize Báo cáo sản phẩm dự thi Hackathon 2026 - RoleFlip}
+\fancyhead[R]{\footnotesize Thái tử SoDiTEC}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\fancypagestyle{plain}{
+  \fancyhf{}
+  \fancyfoot[C]{\small\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+}
+
+% - CHÚ THÍCH HÌNH VÀ BẢNG -
+\captionsetup{
+  font=footnotesize,
+  labelfont=bf,
+  textfont=normalfont,
+  justification=centering,
+  skip=3.5pt
+}
+\captionsetup{hypcap=false}
+\urlstyle{same}
+\raggedbottom
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\addto\captionsvietnamese{\renewcommand{\contentsname}{Mục lục}\renewcommand{\refname}{Tài liệu tham khảo}}
+\setlist[enumerate]{leftmargin=0.85cm,itemsep=1.5pt,topsep=2pt}
+\setlist[itemize]{leftmargin=0.85cm,itemsep=1.5pt,topsep=2pt}
+
+\newcommand{\reporttable}{\centering\footnotesize\renewcommand{\arraystretch}{1.15}\setlength{\tabcolsep}{4.5pt}}
+
+% Ảnh nằm bên phải đoạn văn (trừ 0.8pt viền fbox để không gây Overfull hbox)
+\newcommand{\textrightfig}[4]{%
+  \par\smallskip\noindent
+  \begin{minipage}[c]{0.48\linewidth}
+    \setlength{\parindent}{0.6cm}#1
+  \end{minipage}\hfill
+  \begin{minipage}[c]{0.49\linewidth}\centering
+    \setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.4pt}%
+    \fbox{\includegraphics[width=\dimexpr\linewidth-0.8pt\relax]{#2}}
+    \captionof{figure}{#3}\label{#4}
+  \end{minipage}\par\smallskip
+}
+
+% Hai ảnh cùng tỷ lệ đặt song song trên một hàng (căn đều đỉnh)
+\newcommand{\twofigs}[6]{%
+  \par\smallskip\noindent
+  \begin{minipage}[t]{0.485\linewidth}\centering
+    \setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.4pt}%
+    \fbox{\includegraphics[width=\dimexpr\linewidth-0.8pt\relax]{#1}}
+    \captionof{figure}{#2}\label{#3}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.485\linewidth}\centering
+    \setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.4pt}%
+    \fbox{\includegraphics[width=\dimexpr\linewidth-0.8pt\relax]{#4}}
+    \captionof{figure}{#5}\label{#6}
+  \end{minipage}\par\smallskip
+}
+
+\begin{document}
+
+% ============================================================================
+% TRANG 1: TRANG BÌA ĐƠN SẮC HỌC THUẬT
+% ============================================================================
+\begin{titlepage}
+\begin{tikzpicture}[remember picture,overlay]
+  \draw[line width=1.8pt]
+    ($(current page.north west) + (2.0cm,-1.6cm)$)
+    rectangle
+    ($(current page.south east) + (-1.6cm,1.6cm)$);
+  \draw[line width=0.6pt]
+    ($(current page.north west) + (2.16cm,-1.76cm)$)
+    rectangle
+    ($(current page.south east) + (-1.76cm,1.76cm)$);
+\end{tikzpicture}
+
+\centering
+\vspace*{0.5cm}
+{\large\bfseries ĐẠI HỌC BÁCH KHOA HÀ NỘI\par}
+SoICT Digital Transformation in Education Club\par
+\vfill
+{\large\bfseries BÁO CÁO SẢN PHẨM DỰ THI HACKATHON 2026\par}
+Chủ đề: Phát hiện lỗ hổng kiến thức và công nghệ giáo dục AI\par
+\vfill
+ĐỀ TÀI\par\medskip
+{\fontsize{17}{23}\selectfont\bfseries Xây dựng nền tảng học tập đám mây RoleFlip\\
+cùng trợ lý AI hội thoại FEIN\par}
+\vfill
+{\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{@{}l@{\hspace{0.6cm}}l@{}}
+Cố vấn chuyên môn: & Thầy Phạm Mạnh Tuấn\\
+Đội thi thực hiện: & Thái tử SoDiTEC\\
+Thành viên: & Bùi Khánh Linh (ICT-03 - K71)\\
+& Trịnh Nhật Minh (ICT-03 - K71)\\
+& Dương Huy Hoàng (IT2-03 - K71)\\
+& Nguyễn Minh Vy (ED2-01 - K71)\\[4pt]
+Đơn vị tổ chức: & Câu lạc bộ SoDiTEC - Đại học Bách khoa Hà Nội\\
+\end{tabular}\par}
+\vfill
+Hệ thống trực tuyến: \url{https://roleflip.trinhnhatminh.id.vn}\par
+\medskip
+\qrcode[height=2.05cm]{https://roleflip.trinhnhatminh.id.vn}\par
+\vfill
+Hà Nội, ngày 27 tháng 12 năm 2026\par
+\vspace*{0.35cm}
+\end{titlepage}
+
+% ============================================================================
+% TRANG 2: LỜI MỞ ĐẦU VÀ MỤC LỤC
+% ============================================================================
+\setcounter{page}{2}
+
+\section*{Lời mở đầu và tóm tắt}
+\addcontentsline{toc}{section}{Lời mở đầu và tóm tắt}
+
+Trong giáo dục đại học hiện nay, bài giảng video và các công cụ trí tuệ nhân tạo tạo sinh ngày càng phổ biến, song cũng làm lộ rõ một nghịch lý: học liệu số rất dồi dào, nhưng việc xem video một chiều khiến người học nhanh mất tập trung và nảy sinh ảo tưởng rằng mình đã hiểu bài. Khi sinh viên có thói quen nhờ AI giải hộ bài tập thay vì tự suy luận, những lỗ hổng kiến thức nền tảng thường chỉ bộc lộ khi bước vào bài kiểm tra độc lập.
+
+Xuất phát từ thực tế đó tại Đại học Bách khoa Hà Nội, đội thi \textbf{Thái tử SoDiTEC} đã xây dựng nền tảng học tập đám mây \textbf{RoleFlip} cùng trợ lý hội thoại \textbf{FEIN}. Dựa trên các nghiên cứu thực nghiệm về hiệu ứng người dạy (Protégé Effect) và tâm thế chuẩn bị giảng lại (teaching expectancy), RoleFlip chủ động \textbf{báo trước lộ trình các điểm dừng ngay từ đầu bài học} thay vì kiểm tra bất chợt, giúp sinh viên tập trung tổ chức kiến thức ngay trong lúc nghe giảng rồi trực tiếp giảng lại, soi lỗi ngụy biện hoặc vận dụng giải bài tập cùng nhân vật AI Sâu Fein. Nhờ đó, hệ thống sớm phát hiện tình trạng học vẹt, hiểu nông, hiểu sai và lấp đầy lỗ hổng ngay trong buổi học.
+
+Về kỹ thuật, đội thi hoàn thiện một hệ thống đám mây bốn lớp vận hành tự động và tiết kiệm. Chỉ từ một tệp đề cương học phần định dạng PDF, RoleFlip tự động tạo chuỗi 20--30 bài giảng bảng trắng (mỗi bài 10--20 phút) vẽ từng nét trực tiếp trên trình duyệt kèm giọng đọc song ngữ Việt--Anh tự nhiên do nhóm tự huấn luyện (mô hình F5-TTS chạy trên máy chủ GPU của Google Cloud Run). Sản phẩm vận hành trực tuyến tại \url{https://roleflip.trinhnhatminh.id.vn}, vượt qua toàn bộ 75/75 bài kiểm thử tự động, nhận phản hồi tích cực bước đầu (28/30 người đánh giá tốt đến rất tốt) và duy trì chi phí thấp: khoảng 55.050 đồng tạo trọn gói một khóa 25 bài, 209 đồng mỗi lượt học và 1.222.000 đồng/tháng (khoảng 1,22 triệu đồng) cho quy mô 50 học viên mỗi ngày (mỗi học viên học 3 bài/ngày).
+
+\vspace{6pt}
+\tableofcontents
+
+\clearpage
+
+% ============================================================================
+% CHƯƠNG 1: BÀI TOÁN, CƠ SỞ KHOA HỌC SƯ PHẠM VÀ KIẾN TRÚC
+% ============================================================================
+\section{Bài toán, cơ sở khoa học sư phạm và kiến trúc RoleFlip}
+
+\subsection{Bằng chứng thực tiễn và bốn yêu cầu cốt lõi}
+
+Hoạt động tự học của sinh viên đại học hiện đối diện với ba điểm nghẽn đã được nhiều nghiên cứu quốc tế kiểm chứng:
+\begin{enumerate}
+\item \textbf{Nhanh mất tập trung khi xem video một chiều:} Nghiên cứu của Guo và cộng sự \cite{guo2014} trên 6,9 triệu lượt xem video MOOC cho thấy sự chú ý của người học giảm mạnh chỉ sau khoảng 6 phút đầu nếu thiếu tương tác. Công trình của Szpunar và cộng sự \cite{szpunar2013} trên tạp chí PNAS khẳng định việc xen kẽ các câu hỏi kiểm tra ngắn giúp cắt đứt tình trạng xao nhãng tâm trí (mind-wandering) và cải thiện rõ rệt khả năng ghi nhớ.
+\item \textbf{Nguy cơ lệ thuộc vào AI giải hộ:} Khảo sát của Viện Chính sách Giáo dục Đại học Anh (HEPI) ghi nhận tỷ lệ sinh viên dùng AI tạo sinh trong học tập tăng từ 53\% (năm 2024) lên 88\% (năm 2025) \cite{hepi2024,hepi2025}. Thực nghiệm ngẫu nhiên trên gần 1.000 học sinh môn toán của Bastani và cộng sự (PNAS, 2025) chỉ ra nhóm dùng AI phổ thông đạt điểm luyện tập cao hơn 48\%, nhưng khi làm bài kiểm tra độc lập không có AI lại thấp hơn 17\% so với nhóm học truyền thống \cite{bastani2025}.
+\item \textbf{Quá tải vấn đáp trong lớp học đông:} Tại các lớp đại cương 100--150 sinh viên, giảng viên không thể vấn đáp 1-1 từng người (chỉ riêng 10 phút/sinh viên cho lớp 100 người đã tiêu tốn gần 16,7 giờ). Các bài trắc nghiệm thông thường chấm nhanh nhưng chỉ ghi nhận đáp án cuối cùng, khó phát hiện tình trạng học vẹt, hiểu nông, hiểu sai.
+\end{enumerate}
+
+Từ thực tế trên, RoleFlip được thiết kế xoay quanh bốn yêu cầu trọng tâm: (1) truy vết lập luận để phát hiện kịp thời học vẹt, hiểu nông, hiểu sai; (2) giữ tốc độ đối thoại giọng nói tự nhiên và không cắt ngang lúc sinh viên đang suy nghĩ; (3) tối ưu chặt chẽ chi phí hạ tầng để sẵn sàng phục vụ quy mô lớp học thật; và (4) phân tách rõ các tầng xử lý trên đám mây nhằm vận hành ổn định, dễ bảo trì.
+
+\subsection{Cơ sở khoa học sư phạm: học bằng cách giảng lại và sức mạnh của việc báo trước}
+
+Điểm khác biệt cốt lõi của RoleFlip không nằm ở việc đặt câu hỏi ngẫu nhiên mà ở hai lựa chọn thiết kế có nền tảng vững chắc từ tâm lý học nhận thức: \textbf{đặt sinh viên vào vai người dạy lại cho nhân vật AI} và \textbf{báo trước công khai lộ trình các điểm dừng ngay từ đầu bài học thay vì kiểm tra bất chợt}.
+
+\subsubsection{Vì sao việc báo trước sẽ phải giảng lại hiệu quả hơn kiểm tra bất chợt?}
+
+Nhiều người lầm tưởng kiểm tra bất chợt mới buộc sinh viên chú ý. Trên thực tế, các công trình thực nghiệm kinh điển chứng minh điều ngược lại: khi người học \textbf{biết trước mình sẽ phải giảng lại kiến thức cho người khác} (kỳ vọng giảng lại - teaching expectancy), cách não bộ xử lý thông tin thay đổi ngay từ giây phút bắt đầu nghe giảng:
+\begin{itemize}
+\item \textbf{Chủ động tổ chức kiến thức ngay trong lúc học:} Ngay từ năm 1980, Bargh và Schul \cite{bargh1980} đã chứng minh nhóm người học được báo trước sẽ phải dạy lại cho người khác tự động đọc kỹ hơn, tách lọc ý chính và sắp xếp cấu trúc lập luận mạch lạc hơn hẳn nhóm chỉ học để tự làm bài thi.
+\item \textbf{Tăng mức độ tập trung và nhớ ý cốt lõi vượt trội so với kỳ vọng bị kiểm tra:} Nghiên cứu thực nghiệm nổi tiếng của Nestojko, Bui, Kornell và Bjork (2014) \cite{nestojko2014} cho hai nhóm sinh viên học cùng một tài liệu trong cùng thời gian: một nhóm được báo trước sẽ phải giảng lại, nhóm còn lại được báo trước sẽ làm bài kiểm tra. Dù sau đó cả hai nhóm đều làm chung một bài đánh giá giống nhau, nhóm được báo trước sẽ phải giảng lại vẫn \textbf{ghi nhớ nhiều thông tin hơn, trả lời đúng nhiều câu hỏi hơn và trình bày kiến thức có hệ thống hơn đáng kể}. Ngược lại, kiểm tra bất chợt thường khiến người học chỉ tiếp nhận thụ động từ đầu cho đến khi gặp câu hỏi mới giật mình đối phó.
+\item \textbf{Kết hợp giữa báo trước và thực sự giảng lại tối đa hóa trí nhớ dài hạn:} Chuỗi thực nghiệm của Fiorella và Mayer (2013, 2014) \cite{fiorella2013,fiorella2014} chỉ rõ việc báo trước sẽ phải giảng lại giúp nâng cao nhanh mức độ tập trung và hiểu bài ngắn hạn, còn hành động thực sự đứng ra giảng giải lại tạo ra độ bền ghi nhớ và hiểu sâu sau nhiều ngày. Kết luận này được củng cố bởi phân tích tổng hợp (meta-analysis) của Kobayashi (2019) \cite{kobayashi2019}: riêng tâm thế chuẩn bị giảng lại đã tạo ra tác động tích cực rõ rệt (cỡ hiệu ứng $g \approx 0{,}35$), và khi kết hợp thêm bước thực sự giảng lại thì hiệu quả học tập tăng mạnh lên mức $g \approx 0{,}56$.
+\end{itemize}
+
+\subsubsection{Cơ chế nhận thức khi giảng lại cho nhân vật AI và ba chế độ điểm dừng}
+
+Hai công trình nền tảng khác giải thích trực tiếp hiệu quả khi sinh viên tương tác với trợ lý \textbf{Sâu Fein} trên RoleFlip:
+\begin{itemize}
+\item \textbf{Hiệu ứng người dạy với nhân vật AI (Teachable Agent):} Chase, Chin, Oppezzo và Schwartz (2009) \cite{chase2009} là nhóm đặt nền móng cho khái niệm hiệu ứng người dạy (Protégé Effect) trong môi trường số khi cho người học giảng bài cho một nhân vật AI. Thực nghiệm cho thấy người học nỗ lực tìm hiểu sâu hơn, chủ động kiểm tra lại các đoạn mình còn mơ hồ và kiên trì sửa lỗi hơn khi chịu trách nhiệm giúp nhân vật AI hiểu đúng, thay vì chỉ làm bài tập cho chính mình.
+\item \textbf{Truy xuất trí nhớ chủ động và khó khăn có chủ đích:} Koh, Lee và Lim (2018) \cite{koh2018} chứng minh lợi ích cốt lõi của việc giảng lại đến từ quá trình tự truy xuất tri thức trong đầu để diễn đạt lại bằng ngôn từ cá nhân (retrieval practice), đồng điệu với nguyên lý khó khăn có chủ đích (desirable difficulties) của Bjork và Bjork (2011) \cite{bjork2011}.
+\end{itemize}
+
+Bảng~\ref{tab:pedagogy} tổng hợp cách RoleFlip chuyển hóa trực tiếp từng bằng chứng khoa học nêu trên thành cơ chế sản phẩm cụ thể trong lớp học.
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Ánh xạ các nghiên cứu khoa học sư phạm vào thiết kế sản phẩm RoleFlip}\label{tab:pedagogy}
+\begin{tabularx}{\linewidth}{@{}L{3.5cm}L{4.8cm}Y@{}}\toprule
+\textbf{Nghiên cứu nền tảng} & \textbf{Phát hiện khoa học cốt lõi} & \textbf{Cách RoleFlip thiết kế sản phẩm}\\\midrule
+Bargh và Schul (1980) \cite{bargh1980}; Nestojko và cs. (2014) \cite{nestojko2014} & Báo trước sẽ phải giảng lại giúp người học tập trung cao hơn, chọn lọc ý chính và tổ chức tri thức tốt hơn so với báo kiểm tra hay kiểm tra bất chợt. & Thanh lộ trình phòng học luôn hiển thị công khai ngay từ đầu cả 3 mốc điểm dừng và tên nhiệm vụ để kích hoạt tâm thế chuẩn bị giảng lại.\\\addlinespace[2.5pt]
+Fiorella và Mayer (2013, 2014) \cite{fiorella2013,fiorella2014}; Kobayashi (2019) \cite{kobayashi2019} & Kết hợp kỳ vọng giảng lại ($g \approx 0{,}35$) với hành động thực sự giảng giải nâng hiệu quả hiểu sâu và nhớ lâu lên $g \approx 0{,}56$. & Bài giảng chủ động dừng tại đúng các mốc đã báo trước, buộc sinh viên thực sự diễn đạt lại bằng lời nói hoặc văn bản trước khi học tiếp.\\\addlinespace[2.5pt]
+Chase và cs. (2009) \cite{chase2009}; Koh và cs. (2018) \cite{koh2018}; Bjork và Bjork (2011) \cite{bjork2011} & Giảng lại cho nhân vật AI (Teachable Agent) thúc đẩy nỗ lực tự học, truy xuất trí nhớ chủ động và nhận diện lỗ hổng kiến thức. & Nhân vật Sâu Fein đóng vai người học đồng hành, đối chiếu bài giảng để phát hiện học vẹt, hiểu nông, hiểu sai và vẽ bút đỏ sửa lỗi tại chỗ.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+\pagebreak
+Cụ thể, trên dòng thời gian của mỗi bài giảng 10--20 phút, RoleFlip bố trí công khai \textbf{ba chế độ điểm dừng} bổ trợ nhau:
+\begin{enumerate}
+\item \textbf{Chế độ giảng lại (đổi vai đứng lớp):} Bài giảng tạm dừng để sinh viên đóng vai người dạy giải thích lại khái niệm cho FEIN. Hệ thống tự động đối chiếu mức trùng khớp với lời giảng đã phát; nếu phát hiện người học đọc chép nguyên văn (học vẹt), FEIN trích dẫn đoạn bị lặp và mời diễn đạt lại bằng ngôn từ tự nhiên kèm một ví dụ cụ thể.
+\item \textbf{Chế độ tìm lỗi (phản biện lập luận):} FEIN đưa ra một nhận định chứa bẫy tư duy phổ biến để sinh viên chỉ ra điểm bất hợp lý và sửa lại cho đúng. Tên lỗi ngụy biện được giữ kín cho đến khi sinh viên phân tích đúng, giúp củng cố phản xạ tránh sai lầm khi làm bài thi.
+\item \textbf{Chế độ vận dụng (trắc nghiệm kèm phân tích đủ bốn phương án):} Sinh viên giải một bài toán ngắn gắn với ví dụ vừa học. Khi chọn chưa đúng, hệ thống giải thích vì sao lựa chọn đó sai mà không làm lộ đáp án; khi chọn đúng, FEIN xác nhận lập luận và giải thích đồng thời lý do cả ba phương án còn lại không đúng. Nếu bộc lộ lỗ hổng kiến thức nền, FEIN vẽ minh họa trực tiếp bằng bút đỏ lên bảng trắng và hiển thị thẻ cầu nối kiến thức để quay về bài tiên quyết cần ôn.
+\end{enumerate}
+
+\subsection{Đối chiếu với các công cụ phổ biến}
+
+Bảng~\ref{tab:compare} so sánh trực tiếp RoleFlip với hệ thống quản lý học tập truyền thống (Moodle 4.4 kết hợp H5P \cite{moodle,hfive}) và trợ lý AI hội thoại đa năng (ChatGPT Study Mode \cite{study}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{So sánh ba cách tổ chức tương tác với học liệu số}\label{tab:compare}
+\begin{tabularx}{\linewidth}{@{}L{2.3cm}YYY@{}}\toprule
+\textbf{Tiêu chí} & \textbf{Moodle 4.4 với H5P} & \textbf{ChatGPT Study Mode} & \textbf{RoleFlip}\\\midrule
+Tạo học liệu và câu hỏi & Giảng viên tự quay video và chèn thủ công câu hỏi theo mốc thời gian. & Người học tự trao đổi từng bước trong khung chat văn bản. & Tự động chuyển đề cương PDF thành 20--30 bài bảng trắng 60fps; báo trước công khai 3 điểm dừng.\\\addlinespace[2.5pt]
+Phát hiện lỗ hổng & Phản hồi tĩnh theo từng lựa chọn cấu hình sẵn. & Gợi mở chung dựa trên ngữ cảnh hội thoại. & Đối chiếu lời giảng phát hiện học vẹt, hiểu nông, hiểu sai; giải thích đủ 4 phương án; vẽ bút đỏ và gợi ý ôn kiến thức nền.\\\addlinespace[2.5pt]
+Kiểm soát lớp học & Kiểm soát nội dung tốt nhưng tốn nhiều công biên tập. & Thiếu khung chuẩn hóa và báo cáo theo lớp học. & Giảng viên làm chủ đề cương, giọng đọc, danh sách lớp và xuất bảng điểm CSV.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+\subsection{Kiến trúc đám mây bốn lớp tối ưu chi phí}
+
+Quy trình của RoleFlip vận hành khép kín theo mạch: \textbf{Đề cương PDF $\rightarrow$ AI soạn bài $\rightarrow$ Giảng viên duyệt hoặc xuất bản tự động $\rightarrow$ Máy chủ GPU đọc giọng $\rightarrow$ Lưu trữ đám mây}. Toàn bộ hạ tầng hệ thống được tổ chức thành bốn lớp chức năng độc lập (Bảng~\ref{tab:infra}), tuân theo nguyên tắc chỉ trả phí cho đúng thời gian thực sự sử dụng. Một lợi thế lớn khác là bài giảng bảng trắng không phải tệp video MP4 nặng nề: máy chủ chỉ gửi kịch bản nét vẽ và tệp âm thanh nhẹ, còn trình duyệt trên máy học viên tự vẽ nét bút mượt mà ở 60 khung hình/giây (vector SVG), nên hoàn toàn không tốn chi phí thuê máy chủ dựng video.
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Cấu trúc bốn lớp hạ tầng và vai trò vận hành chính thức của RoleFlip}\label{tab:infra}
+\begin{tabularx}{\linewidth}{@{}L{2.3cm}L{4.35cm}Y@{}}\toprule
+\textbf{Tầng hệ thống} & \textbf{Thành phần và dịch vụ} & \textbf{Vai trò vận hành}\\\midrule
+1. Ứng dụng web, dữ liệu và hàng đợi nền & Firebase App Hosting (Next.js 15, React 19, TypeScript), SQLite mã hóa AES-256-GCM, Google Cloud Tasks, Cloudflare DNS. & Nơi sinh viên và giảng viên mở web, đăng nhập và học tập. Dữ liệu học lưu trong SQLite, tự mã hóa sao lưu lên đám mây. Google Cloud Tasks giúp quá trình tạo khóa học chạy ngầm ngay cả khi đóng trình duyệt.\\\addlinespace[2.5pt]
+2. Kho lưu trữ và phân phối học liệu & Cloudflare R2 (\texttt{roleflip-media}, {\scriptsize\nolinkurl{media.trinhnhatminh.id.vn}}). & Lưu tệp âm thanh bài giảng, bộ nhớ đệm câu thoại (mã băm SHA-256 tránh đọc lại câu cũ), ảnh bìa khóa học và sao lưu dữ liệu. Miễn phí hoàn toàn băng thông tải về (zero egress) \cite{r2}.\\\addlinespace[2.5pt]
+3. Máy chủ đọc giọng nói AI & Google Cloud Run Serverless GPU (\texttt{roleflip-voice}), tối đa 10 máy GPU NVIDIA L4 chạy mô hình F5-TTS. & Đọc lời giảng và lời thoại FEIN bằng giọng song ngữ Việt--Anh của Khánh Linh. Máy chỉ bật khi có yêu cầu tạo giọng và tự tắt về 0 đồng khi nghỉ \cite{cloudrun}; chạy song song nhiều máy khi dựng khóa mới.\\\addlinespace[2.5pt]
+4. Bộ não AI soạn bài và tạo ảnh & Google Gemini API (\texttt{gemini-3.5-flash-lite}) và Vertex AI (\texttt{gemini-3.1-flash-image}). & Dùng thống nhất \texttt{gemini-3.5-flash-lite}: chế độ suy luận sâu (\texttt{HIGH}) soạn đề cương, kịch bản và câu hỏi (tự thử lại 5 lần khi lỗi mạng); chế độ nhanh (\texttt{MINIMAL}) hỏi đáp trực tiếp cùng FEIN. \texttt{gemini-3.1-flash-image} vẽ ảnh bìa khóa học.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+% ============================================================================
+% CHƯƠNG 2: TRẢI NGHIỆM SẢN PHẨM, CÔNG NGHỆ LÕI VÀ KIỂM THỬ
+% ============================================================================
+\section{Trải nghiệm sản phẩm, công nghệ lõi và kết quả kiểm thử}
+
+\subsection{Phân quyền ba nhóm người dùng}
+
+RoleFlip phục vụ ba vai trò với phạm vi truy cập tách biệt hoàn toàn phía máy chủ (Bảng~\ref{tab:roles}). Mọi trang học tập và quản trị đều yêu cầu đăng nhập hợp lệ qua email, tài khoản Google (OAuth 2.0) hoặc cổng đăng nhập Microsoft 365 của nhà trường (HUST SSO tự nhận diện mã số sinh viên từ email \texttt{@sis.hust.edu.vn}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Phân quyền và phạm vi thao tác của ba nhóm người dùng}\label{tab:roles}
+\begin{tabularx}{\linewidth}{@{}L{2.9cm}YY@{}}\toprule
+\textbf{Vai trò} & \textbf{Thao tác chính trên hệ thống} & \textbf{Phạm vi kiểm soát truy cập}\\\midrule
+Người học & Ghi danh khóa học, học bảng trắng 60fps, trả lời 3 chế độ điểm dừng, hỏi đáp cùng FEIN và xem báo cáo cá nhân. & Chỉ truy cập các khóa học đã ghi danh và báo cáo tiến trình của chính mình.\\\addlinespace[2.5pt]
+Giảng viên & Tạo khóa học từ đề cương PDF hoặc video, sửa bài sau xuất bản, thu giọng cá nhân, quản lý lớp và xuất điểm CSV. & Xác thực bằng email nhà trường hoặc mã giảng viên; thao tác gắn với học phần phụ trách.\\\addlinespace[2.5pt]
+Admin (Quản trị viên) & Quản trị toàn bộ hệ thống: tài khoản, học phần, cấu hình hạ tầng và bốn phòng thu giọng nói hệ thống. & Toàn quyền kiểm soát và vận hành qua cổng xác thực quản trị riêng biệt.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+\subsection{Trải nghiệm người học: học sâu trên bảng trắng 60fps cùng FEIN}
+
+Giao diện RoleFlip sử dụng phong cách kính mờ (Liquid Glass) hiện đại, lấy nhân vật Sâu Fein và tên gọi RoleFlip làm nhận diện xuyên suốt. Toàn bộ hình ảnh dưới đây được ghi nhận trực tiếp từ hệ thống vận hành thực tế ngày 23/12/2026.
+
+\twofigs{v2_01_home_hero.jpg}{Trang chủ RoleFlip và nhân vật Sâu Fein.}{fig:home}{v2_02_fein_dock.jpg}{Khung hội thoại trợ lý FEIN kiểu kính mờ.}{fig:dock}
+
+\textrightfig{%
+\textbf{Danh mục khóa học và trang lộ trình học phần:} Từ trang chủ (Hình~\ref{fig:home}) hoặc khung trợ lý FEIN (Hình~\ref{fig:dock}), sinh viên mở danh mục học phần (Hình~\ref{fig:catalog}) gồm các khóa học tạo tự động từ đề cương PDF như Giải tích I và Điện tử cho Công nghệ thông tin kèm ảnh bìa vẽ bằng AI. Khi chọn một môn học (Hình~\ref{fig:outline}), hệ thống hiển thị rõ cấu trúc từng chương, tiến độ hoàn thành, tài liệu đánh dấu và mục thảo luận lớp.
+}{v2_03_courses_catalog.jpg}{Danh mục khóa học kèm ảnh bìa tạo tự động bằng AI.}{fig:catalog}
+
+\textrightfig{%
+\textbf{Cấu trúc chương mục minh bạch:} Không gian học phần (Hình~\ref{fig:outline}) giúp người học nắm tổng thể lộ trình các bài giảng bảng trắng, quay lại đúng bài đang học dở chỉ với một lần bấm và theo dõi điều kiện hoàn thành khóa học.
+}{v2_04_course_outline.jpg}{Chi tiết học phần Giải tích I và cấu trúc chương mục.}{fig:outline}
+
+\textrightfig{%
+\textbf{Phòng học bảng trắng 60fps báo trước lộ trình điểm dừng:} Bên trong phòng học (Hình~\ref{fig:wbmath}), bảng trắng bên trái vẽ chữ viết tay và công thức đồng bộ từng nét theo giọng giảng (bấm vào dòng chữ bất kỳ để nghe lại đúng đoạn đó, con trỏ tự tắt khi bút dừng viết để không che chi tiết). Khung bên phải báo trước công khai cả ba điểm dừng cùng mốc thời gian giúp sinh viên chủ động tập trung chuẩn bị giảng lại ngay từ phút đầu, kèm nút FEIN thu gọn ở góc phải dưới.
+}{v2_05_whiteboard_math.jpg}{Phòng học bảng trắng 60fps môn Giải tích I và 3 điểm dừng.}{fig:wbmath}
+
+\textrightfig{%
+\textbf{Điểm dừng Socratic chuẩn công thức toán:} Khi tới mốc dừng (Hình~\ref{fig:checkpoint}), phụ đề đồng bộ nằm gọn ngay dưới bảng trắng, còn khung bên phải hiển thị câu hỏi cùng công thức toán sắc nét (chuẩn KaTeX) với ba cách trả lời linh hoạt: nói trực tiếp, đọc chính tả hoặc nhập chữ.
+}{v2_06_checkpoint_socratic.jpg}{Điểm dừng ``Đổi vai đứng lớp'' với bảng trắng và FEIN.}{fig:checkpoint}
+
+\textrightfig{%
+\textbf{Trực quan hóa đa bố cục cho môn kỹ thuật:} Bên cạnh bảng ghi chú và công thức, động cơ bảng trắng còn tự động vẽ lưu đồ quy trình (Hình~\ref{fig:wbflow} trong môn Điện tử cho Công nghệ thông tin), bảng so sánh hai cột hay đồ thị hàm số $Oxy$, giúp các quy trình trừu tượng trở nên trực quan và dễ theo dõi.
+}{v2_07_whiteboard_flowchart.jpg}{Bảng trắng tự động vẽ lưu đồ nhóm K-map.}{fig:wbflow}
+
+\subsection{Trải nghiệm giảng viên: tạo khóa học từ PDF và quản trị lớp}
+
+Không gian giảng viên gom trọn quy trình từ biên soạn học liệu đến quản trị điểm số trên một giao diện thống nhất:
+
+\textrightfig{%
+\textbf{Tạo trọn gói khóa học từ đề cương PDF:} Tại xưởng tạo khóa học từ PDF (Hình~\ref{fig:pdf}), giảng viên tải lên tệp đề cương (tối đa 20 MiB, 150 trang). Ở chế độ tự động, hệ thống tự chia 20--30 bài giảng ngắn dài 10--20 phút (chế độ thủ công cho phép chọn 1--60 bài và duyệt qua 3 cổng). Mỗi bài được biên soạn hai lượt gồm lý thuyết, ví dụ vận dụng mới, tổng kết và 3 điểm dừng hoàn chỉnh.
+}{v2_09_ai_course_completed.jpg}{Xưởng tạo khóa học từ PDF hoàn tất tự động 24 bài giảng.}{fig:pdf}
+
+Nhờ cơ chế xử lý gối đầu song song (Producer--Consumer), ngay khi bài đầu tiên xong kịch bản, máy chủ GPU lập tức lồng tiếng đồng thời với quá trình AI viết kịch bản các bài kế tiếp và hiển thị thanh tiến độ riêng cho từng bài ngay trên màn hình.
+
+\textrightfig{%
+\textbf{Chỉnh sửa sau xuất bản và quản trị lớp học:} Kể cả khi khóa học đã xuất bản, giảng viên vẫn có thể sửa từng bảng trắng, lời thoại hay mốc điểm dừng trong trình biên tập bài giảng (Hình~\ref{fig:editor}); những câu không thay đổi được lấy tức thì từ bộ nhớ đệm R2 nên không phát sinh phí đọc lại. Phòng giảng viên (Hình~\ref{fig:teacher}) ưu tiên hiển thị bài làm có cảnh báo học vẹt, còn khu vực quản lý lớp (Hình~\ref{fig:hub}) hỗ trợ ghi danh hàng loạt theo mã số sinh viên và xuất bảng điểm CSV.
+}{v2_10_lesson_editor.jpg}{Trình biên tập bài giảng sau xuất bản và 3 điểm dừng.}{fig:editor}
+
+\twofigs{v2_11_teacher_dashboard.jpg}{Phòng giảng viên: 39 bài giảng và báo cáo.}{fig:teacher}{v2_12_instructor_hub.jpg}{Quản lý lớp, ghi danh theo MSSV và xuất điểm CSV.}{fig:hub}
+
+\textrightfig{%
+\textbf{Phòng thu giọng AI cá nhân và CMS Studio:} Giảng viên có thể thu 10--12 câu mẫu song ngữ ngay trên trình duyệt tại phòng thu giọng cá nhân (Hình~\ref{fig:voice}) để tạo giọng thuyết minh mang dấu ấn cá nhân; đồng thời quản trị cấu trúc chương mục, sao lưu học phần dạng JSON và thiết lập kỳ thi trong hệ thống quản trị học phần (CMS Studio).
+}{v2_13_voice_studio.jpg}{Phòng thu giọng AI cá nhân song ngữ trên trình duyệt.}{fig:voice}
+
+\subsection{Bốn điểm nhấn công nghệ lõi và quyền riêng tư dữ liệu}\label{sec:tech}
+
+Để bài giảng vừa tự nhiên như thầy cô đứng lớp, vừa có chi phí vận hành thấp, đội thi đã tự phát triển và tinh chỉnh bốn nhóm kỹ thuật cốt lõi \cite{implementation,voicefile}:
+\begin{enumerate}
+\item \textbf{Động cơ giọng nói F5-TTS tự huấn luyện giữ chuẩn giọng Khánh Linh:} Đội thi thu âm và huấn luyện mô hình nền 265 chu kỳ từ 697 đoạn thu sạch (89,19 phút) giọng Trịnh Nhật Minh, kết hợp mẫu giọng neo phòng thu sạch lọc từ 407 đoạn thu (60,3 phút) giọng Bùi Khánh Linh. Nhờ đó, giọng mặc định Khánh Linh giữ được âm sắc nữ trong trẻo đồng thời phát âm chuẩn cả tiếng Việt lẫn thuật ngữ tiếng Anh chuyên ngành. Toàn hệ thống thống nhất cấu hình tốc độ cao: khi trò chuyện trực tiếp cùng FEIN, máy chủ gửi ngay câu mở đầu dạng âm thanh không nén (WAV) nên thời gian chờ chỉ khoảng \textbf{0,55--0,85 giây} khi máy sẵn sàng (tốc độ đọc đạt 1,06--1,10 giây/mệnh đề, nhanh gấp 3,5 lần thời gian nói); còn với bài giảng bảng trắng, âm thanh xuất chuẩn MP3 192 kbps tốc độ bit cố định kèm mục lục định vị 100 mốc thời gian (Xing/Info TOC), giúp sinh viên tua bài hoặc quay lại sau điểm dừng với sai số đồng bộ bằng \textbf{0,000 giây}.
+\item \textbf{Đọc chuẩn công thức toán học, hiển thị đẹp trên màn hình:} Hệ thống dùng chung một bộ quy tắc chuẩn hóa phát âm toán học (quy định 28 chữ cái toán chuẩn tiếng Việt như \texttt{a $\rightarrow$ a}, \texttt{b $\rightarrow$ bê}, \texttt{c $\rightarrow$ xê}, \texttt{d $\rightarrow$ đê}, \texttt{k $\rightarrow$ ca}, \texttt{x $\rightarrow$ ích}, \texttt{z $\rightarrow$ dét}) kèm bộ tách cấu trúc công thức LaTeX đồng nhất giữa phần web và máy chủ giọng nói. Nhờ vậy, biểu thức như $\frac{du}{dx}$ được đọc chuẩn là ``đê u trên đê ích'', từ tiếng Anh chuyên ngành giữ nguyên tự nhiên và từ ghép tiếng Việt (như ``véc-tơ'', ``ma trận'') không bị tách nhầm, trong khi trên màn hình vẫn hiển thị đẹp theo chuẩn KaTeX.
+\item \textbf{Không cắt ngang lời khi học viên đang ngập ngừng suy nghĩ:} Bộ nhận diện kết thúc câu nói kết hợp danh sách \textbf{5.468 từ ngữ ngập ngừng} phổ biến với phân tích cao độ và âm lượng giọng nói ngay trên trình duyệt. Khi học viên hạ giọng dứt câu trọn ý, hệ thống phản hồi ngay sau \textbf{0,38 giây}; ngược lại, khi học viên còn ậm ờ hoặc bỏ lửng câu, hệ thống tự động chờ thêm \textbf{1,45--2,10 giây}.
+\item \textbf{Bảo mật và quyền riêng tư dữ liệu:} Dữ liệu học tập trong SQLite được mã hóa AES-256-GCM trước khi sao lưu lên Cloudflare R2; đáp án và tiêu chí chấm lưu kín phía máy chủ; khi gọi Google Gemini API để chấm bài, hệ thống không gửi kèm họ tên, email hay mã số sinh viên. Dữ liệu thu âm phòng thu tách riêng khỏi hội thoại của sinh viên và có cơ chế xóa theo chủ sở hữu. Khi triển khai chính thức tại trường đại học, hệ thống sẽ bổ sung bảng chấp thuận mục đích xử lý dữ liệu và lịch xóa định kỳ nhằm tuân thủ Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 \cite{law}.
+\end{enumerate}
+
+\subsection{Kết quả kiểm thử tự động và đo kiểm trực tuyến}
+
+Toàn bộ phiên bản hoàn thiện RoleFlip 0.1.0 đã được kiểm thử đồng bộ vào ngày 23/12/2026 trên môi trường Node.js 25.7.0, TypeScript 5.9.3 và Python 3.11.9, kết hợp đo kiểm trực tiếp trên hệ thống trực tuyến (Bảng~\ref{tab:tests}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Tổng hợp kết quả kiểm thử phần mềm và đo kiểm vận hành trực tuyến}\label{tab:tests}
+\begin{tabularx}{\linewidth}{@{}L{3.5cm}L{2.8cm}Y@{}}\toprule
+\textbf{Hạng mục kiểm chứng} & \textbf{Kết quả đạt được} & \textbf{Phạm vi xác minh thực tế}\\\midrule
+Bộ kiểm thử tự động (\mbox{\texttt{npm test}}) & 75/75 đạt (0 lỗi) & Bao phủ phân quyền và SSO, tạo khóa từ PDF, tự chuẩn hóa điểm dừng, phát hiện học vẹt, chấm trắc nghiệm đủ 4 phương án, bảng trắng vector, mã hóa dữ liệu, khung định vị tua âm thanh và phòng thu.\\\addlinespace[2.5pt]
+Kiểm tra kiểu TypeScript và cú pháp Python & 0 lỗi; 4/4 tệp hợp lệ; 20/20 mẫu toán đạt & Toàn bộ mã nguồn giao diện, API và 4 tệp lõi động cơ giọng nói hợp lệ; 20/20 mẫu đọc công thức toán khớp hoàn toàn giữa web và máy chủ giọng nói.\\\addlinespace[2.5pt]
+Bộ phát hiện kết thúc lượt nói & Độ chính xác 98,8\% & Kiểm chuẩn trên tập câu tiếng Việt và toán học với 5.468 cụm ngập ngừng: độ chuẩn xác (Precision) 97,6\%, độ nhạy (Recall) 100,0\% (1 dương tính giả, 0 âm tính giả).\\\addlinespace[2.5pt]
+Động cơ giọng nói GPU L4 và đồng bộ điểm dừng & 1,06--1,10 giây/mệnh đề; sai số tua 0,000 giây & 100\% khung âm thanh đạt chuẩn 192 kbps tốc độ bit cố định; đo trực tiếp trên bài giảng Giải tích I (710,30 giây) đạt sai số tua 0,000 giây tại cả 3 điểm dừng, 0 lỗi trình duyệt.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+% ============================================================================
+% CHƯƠNG 3: ĐÁNH GIÁ, CHI PHÍ VẬN HÀNH VÀ LỘ TRÌNH TRIỂN KHAI
+% ============================================================================
+\section{Đánh giá trải nghiệm, chi phí vận hành và lộ trình 2027}
+
+\subsection{Khảo sát trải nghiệm người học bước đầu}
+
+Để ghi nhận cảm nhận thực tế, đội thi đã tổ chức đợt trải nghiệm thăm dò trên mẫu $n = 30$ người học \cite{roleflipSurvey}: mỗi người lần lượt học thử qua video MOOC truyền thống rồi chuyển sang bài giảng tương tác trên RoleFlip và điền phiếu đánh giá độc lập (Bảng~\ref{tab:survey}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Kết quả phản hồi người học sau trải nghiệm ($n = 30$)}\label{tab:survey}
+\begin{tabularx}{\linewidth}{@{}YC{2.0cm}C{1.5cm}@{}}\toprule
+\textbf{Nội dung đánh giá} & \textbf{Số người} & \textbf{Tỷ lệ}\\\midrule
+Trải nghiệm chung: rất tốt (23) hoặc tốt (5) & 28/30 & 93,3\%\\
+Tự nhận thấy hiểu sâu hơn rõ rệt (18) hoặc một chút (9) & 27/30 & 90,0\%\\
+Tính năng truy vết lập luận và giải thích: hiệu quả hoặc rất hữu ích & 21/30 & 70,0\%\\
+Hỗ trợ trực quan bằng hình ảnh bảng trắng giúp dễ hiểu hơn & 22/30 & 73,3\%\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+Bên cạnh 93,3\% phản hồi tích cực về trải nghiệm chung và 90,0\% tự thấy hiểu sâu hơn, câu hỏi mở ghi nhận 20/30 người (66,7\%) không gặp trở ngại đáng kể, trong khi 10/30 người (33,3\%) thấy thời gian học dài hơn xem video một chiều, 5/30 người (16,7\%) góp ý một vài điểm dừng chưa thật đúng nhịp và 4/30 người (13,3\%) thấy đôi lúc bị ngắt mạch suy nghĩ. Phản ánh này khớp với nguyên lý khó khăn có chủ đích và là cơ sở để đội thi hoàn thiện tính năng tinh chỉnh vị trí điểm dừng trước đợt thí điểm đối chứng sau 48 giờ.
+
+\subsection{Chi phí vận hành chính thức theo cấu hình cuối cùng}\label{sec:cost}
+
+Toàn bộ dự toán dưới đây được chốt theo một cấu hình vận hành chính thức duy nhất (gói dịch vụ trả phí theo mức sử dụng thực tế của Google Gemini API, Vertex AI, Google Cloud Run GPU, Firebase App Hosting và Cloudflare R2) với tỷ giá thống nhất \textbf{1 USD = 27.000 đồng}~\cite{costfile}.
+
+Các đơn giá nền tảng tại khu vực máy chủ Singapore gồm: máy chủ GPU NVIDIA L4 tính \textbf{8,72 đồng/giây} (31.400 đồng/giờ chạy, 0 đồng khi nghỉ); mô hình Google Gemini 3.5 Flash-Lite tính \textbf{8.100 đồng cho mỗi 1 triệu token} (đơn vị văn bản) đầu vào (0,30 USD) và \textbf{67.500 đồng cho mỗi 1 triệu token} đầu ra (2,50 USD); tạo ảnh bìa Gemini 3.1 Flash Image tính \textbf{1.350 đồng/ảnh} (0,05 USD); lưu trữ Cloudflare R2 miễn phí 10 GB đầu, phần vượt \textbf{405 đồng/GB-tháng} và \textbf{0 đồng phí tải về}.
+
+\subsubsection{Chi phí cho một lượt học viên học một bài giảng}
+
+Với một lượt học viên hoàn thành trọn vẹn một bài giảng chuẩn dài 12--15 phút gồm 3 điểm dừng và 1 câu hỏi mở giữa bài, tổng chi phí biến đổi chỉ khoảng \textbf{209 đồng} (Bảng~\ref{tab:lessoncost}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Chi phí biến đổi cho một lượt học viên học một bài giảng (3 điểm dừng)}\label{tab:lessoncost}
+\begin{tabularx}{\linewidth}{@{}L{5.6cm}R{1.45cm}R{1.65cm}Y@{}}\toprule
+\textbf{Hạng mục chi phí} & \textbf{USD} & \textbf{Đồng} & \textbf{Diễn giải dễ hiểu}\\\midrule
+Phát bài giảng bảng trắng và thu âm học viên & 0,0000 & 0 & Vẽ trên trình duyệt; kho lưu trữ miễn phí tải về; nhận dạng giọng trên trình duyệt.\\
+AI chấm bài và giải đáp (Gemini Flash-Lite) & 0,0037 & 100 & Trung bình 6.500 đơn vị văn bản vào / 700 ra cho 2 điểm dừng tự luận và hỏi đáp FEIN; câu trắc nghiệm chấm tại chỗ không tốn phí AI.\\
+Máy đọc giọng FEIN (GPU L4) & 0,0040 & 109 & Trung bình 12,5 giây chạy máy GPU sẵn sàng (nếu máy đang nghỉ: cộng một lần 331 đồng bật máy).\\\midrule
+\textbf{Tổng 1 lượt học / 1 học viên} & \textbf{0,0077} & \textbf{209} & Tương đương khoảng 4.780 lượt học trên mỗi 1 triệu đồng.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+\subsubsection{Chi phí tạo trọn gói một khóa học 25 bài và so sánh dịch vụ giọng nói}
+
+Khi giảng viên tải lên một đề cương PDF để hệ thống tự động biên soạn trọn gói một khóa học chuẩn \textbf{25 bài} (khoảng 225.000 ký tự lời giảng, xấp xỉ 4,5--5 giờ âm thanh), tổng chi phí chỉ khoảng \textbf{55.050 đồng} (Bảng~\ref{tab:coursecost}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Chi phí tạo trọn gói một khóa học mới chuẩn 25 bài theo cấu hình cuối cùng}\label{tab:coursecost}
+\begin{tabularx}{\linewidth}{@{}L{5.6cm}R{1.45cm}R{1.65cm}Y@{}}\toprule
+\textbf{Hạng mục tạo khóa học 25 bài} & \textbf{USD} & \textbf{Đồng} & \textbf{Diễn giải dễ hiểu}\\\midrule
+AI soạn đề cương, 25 kịch bản và 75 điểm dừng & 0,99 & 26.700 & Dùng Gemini 3.5 Flash-Lite chế độ suy luận sâu (dao động 26.700--36.500 đồng tùy độ sâu đề cương).\\
+Vẽ ảnh bìa khóa học ghép biểu trưng & 0,05 & 1.350 & 1 ảnh bìa sắc nét tạo tự động bằng Gemini 3.1 Flash Image.\\
+Máy đọc giọng 25 bài trên cụm GPU L4 & 1,00 & 27.000 & Khoảng 3.100 giây chạy GPU gồm bật máy và chờ tắt (dao động 23.400--29.000 đồng).\\
+Lưu tệp trên R2 (210 MB) và hàng đợi nền & 0,00 & 0 & Nằm trong hạn mức; phần lưu vượt 10 GB chỉ khoảng 85 đồng/khóa/tháng.\\\midrule
+\textbf{Tổng cộng 1 khóa học 25 bài} & \textbf{2,04} & \textbf{55.050} & Chỉ khoảng \textbf{2.202 đồng} cho mỗi bài giảng hoàn chỉnh.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+So sánh riêng phần chi phí đọc giọng cho một khóa 25 bài (225.000 ký tự), động cơ F5-TTS tự chủ của RoleFlip (\textbf{27.000 đồng}) tiết kiệm vượt trội so với dịch vụ thuê ngoài: OpenAI \texttt{tts-1} tốn 91.100 đồng (tiết kiệm \textbf{70,4\%}, rẻ hơn 3,4 lần), VBee gói nội địa tốn 97.600 đồng (tiết kiệm \textbf{72,3\%}, rẻ hơn 3,6 lần; yếu khi đọc xen tiếng Anh và toán), ElevenLabs Flash v2.5 tốn 145.800--243.000 đồng (tiết kiệm \textbf{81,5--88,9\%}), VBee gói song ngữ quốc tế tốn 292.800 đồng (tiết kiệm \textbf{90,8\%}, rẻ hơn 10,8 lần) và ElevenLabs Multilingual v2 tốn 486.000 đồng (tiết kiệm \textbf{94,4\%}, rẻ hơn 18 lần).
+
+\subsubsection{Dự toán chi phí duy trì hệ thống hàng tháng (50 học viên/ngày)}
+
+Dự toán vận hành hàng tháng được xây dựng sát với nhịp học thực tế tại câu lạc bộ: trung bình \textbf{50 học viên học mỗi ngày}, mỗi học viên hoàn thành \textbf{3 bài/ngày}, tương đương \textbf{150 lượt học/ngày} hay \textbf{4.500 lượt học/tháng} (chưa tính chi phí tạo thêm khóa học mới). Với mật độ sử dụng đều đặn này, máy chủ GPU duy trì trạng thái sẵn sàng trong phần lớn khung giờ học, giúp kéo chi phí bình quân xuống chỉ còn \textbf{272 đồng/lượt học} (Bảng~\ref{tab:monthly}).
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Dự toán chi phí duy trì hàng tháng cho 50 học viên/ngày, 3 bài/học viên/ngày (1 USD = 27.000 đồng)}\label{tab:monthly}
+\begin{tabularx}{\linewidth}{@{}L{5.6cm}R{1.35cm}R{1.75cm}Y@{}}\toprule
+\textbf{Hạng mục hàng tháng} & \textbf{USD} & \textbf{Đồng} & \textbf{Diễn giải dễ hiểu}\\\midrule
+Tên miền và bảo mật DNS/SSL & 1,11 & 30.000 & Duy trì tên miền và chứng chỉ bảo mật hàng tháng.\\
+Máy chủ web và đăng nhập (App Hosting) & 5,93 & 160.000 & Phục vụ 50 học viên/ngày (150 lượt học/ngày).\\
+Lưu trữ Cloudflare R2 (80 GB) & 1,19 & 32.000 & Lưu bài giảng và dữ liệu, 0 đồng phí tải về.\\
+AI hỏi đáp và chấm bài (Gemini Flash-Lite) & 16,67 & 450.000 & 4.500 lượt học/tháng $\times$ 100 đồng/lượt.\\
+Máy đọc giọng FEIN (GPU L4) & 20,37 & 550.000 & 4.500 lượt/tháng $\times$ 109 đồng/lượt + bật máy khi nghỉ.\\\midrule
+\textbf{Tổng chi phí duy trì/tháng} & \textbf{45,27} & \textbf{1.222.000} & Bình quân chỉ \textbf{272 đồng/lượt học}.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+\subsection{Thị trường mục tiêu, cấu trúc giá bán và lộ trình năm 2027}
+
+\textbf{Quy mô thị trường mục tiêu (TAM -- SAM -- SOM):}
+\begin{itemize}
+\item \textbf{TAM (tổng thị trường tiềm năng):} Toàn bộ sinh viên bậc đại học và người có nhu cầu tự học trực tuyến tại Việt Nam; riêng khối sinh viên đại học cả nước theo thống kê năm học 2023--2024 của Bộ Giáo dục và Đào tạo đạt \textbf{2.355.711 sinh viên} (1.819.416 công lập và 536.295 ngoài công lập) \cite{moet}.
+\item \textbf{SAM (thị trường khả dụng):} Toàn bộ sinh viên đang theo học tại \textbf{Đại học Bách khoa Hà Nội} (quy mô \textbf{hơn 46.000 sinh viên đại học chính quy} theo công bố của nhà trường \cite{hust}) - nhóm người học có nhu cầu tự học cao ở các học phần toán, khoa học cơ bản, kỹ thuật và có thể đăng nhập trực tiếp qua hệ thống HUST SSO.
+\item \textbf{SOM (thị trường có thể chiếm lĩnh thực tế):} Tập \textbf{hơn 1.000 sinh viên đã đăng ký các khóa học của Câu lạc bộ SoDiTEC}. Đây là cộng đồng học viên sẵn có, đã quen thuộc với hệ thống học tập của SoDiTEC và có thể tiếp cận trực tiếp để nâng cấp lên phiên bản tích hợp AI ngay trong năm triển khai đầu tiên.
+\end{itemize}
+
+\textbf{Cấu trúc giá bán và biên đóng góp của phiên bản tích hợp AI:} Hiện tại, phiên bản khóa học truyền thống của SoDiTEC (chưa áp dụng AI, chưa có bảng trắng tương tác 60fps và trợ lý FEIN) có mức giá nền là \textbf{59.000--69.000 đồng/khóa/học kỳ}. Khi nâng cấp lên phiên bản \textbf{RoleFlip tích hợp đầy đủ AI}, mức giá bán lẻ đề xuất là \textbf{99.000 đồng/khóa/học kỳ}; như vậy, phần doanh thu tăng thêm nhờ lớp công nghệ AI đạt \textbf{30.000--40.000 đồng/khóa}. Trong suốt một học kỳ, một sinh viên học trọn 15--25 bài ở mức 209 đồng/lượt chỉ phát sinh chi phí biến đổi AI và giọng nói khoảng \textbf{3.135--5.225 đồng}. Nhờ đó, phần \textbf{biên đóng góp ròng tăng thêm từ gói AI} đạt \textbf{24.775--36.865 đồng/khóa} (tương đương \textbf{82,6--92,2\%} trên phần doanh thu tăng thêm của công nghệ AI, đồng thời bảo toàn 100\% doanh thu gốc 59.000--69.000 đồng của khóa học SoDiTEC hiện hữu). Với tổng chi phí cố định tăng thêm $F$ trong học kỳ và biên đóng góp đơn vị $m > 0$, điểm hòa vốn của lớp công nghệ AI được xác định minh bạch bằng $\lceil F/m \rceil$ lượt đăng ký nâng cấp.
+
+\textbf{Lộ trình triển khai 12 tháng và chỉ tiêu đo lường (KPI):} Kế hoạch năm 2027 tiến hành cuốn chiếu qua ba giai đoạn (Bảng~\ref{tab:roadmap}), đi kèm bốn chỉ tiêu kiểm soát khách quan: (1) số người học duy nhất hoàn thành bài và số khóa xuất bản thực tế; (2) trung vị độ trễ hội thoại đầu--cuối ở trạng thái hoạt động ổn định dưới \textbf{2,5 giây} cùng mức hài lòng từ \textbf{85\%} trở lên; (3) đối chứng kết quả ghi nhớ sau \textbf{48 giờ} không dùng AI theo rubric thống nhất; và (4) theo dõi tỷ lệ chuyển đổi sang gói RoleFlip AI trên tập học viên SoDiTEC.
+
+\begin{center}\begin{minipage}{\linewidth}\reporttable
+\captionof{table}{Lộ trình triển khai năm 2027 và điều kiện mở rộng}\label{tab:roadmap}
+\begin{tabularx}{\linewidth}{@{}L{2.55cm}YY@{}}\toprule
+\textbf{Giai đoạn} & \textbf{Hoạt động trọng tâm} & \textbf{Tiêu chí chuyển giai đoạn}\\\midrule
+Quý I/2027 & Thí điểm nội bộ các khóa LaTeX, AI của SoDiTEC và môn đại cương (Giải tích I, Điện tử CNTT); kiểm thử tải và vị trí điểm dừng. & Hoàn thiện quy trình duyệt cho 2 khóa đầu tiên; bảo đảm sao lưu, phục hồi dữ liệu ổn định trước khi mở lớp rộng.\\\addlinespace[2.5pt]
+Quý II/2027 & Mở rộng ra các lớp có giảng viên phụ trách; thử nghiệm bổ sung mô hình giọng nói và nhận dạng tiếng Nhật cho sinh viên kỹ thuật. & Bổ sung tối thiểu 2 khóa mới có biên tập học thuật; chỉ phát hành học phần tiếng Nhật sau khi chuyên gia ngôn ngữ thẩm định.\\\addlinespace[2.5pt]
+Quý III--IV/2027 & Hợp tác các khoa, viện và trường đối tác; chuẩn bị học liệu phân hóa cho bậc phổ thông và nâng cấp cơ sở dữ liệu khi vượt ngưỡng tải. & Phục vụ ổn định và mở rộng tỷ lệ chuyển đổi trên tập hơn 1.000 học viên SoDiTEC; tuân thủ đầy đủ quy trình bảo vệ dữ liệu theo độ tuổi.\\\bottomrule
+\end{tabularx}\end{minipage}\end{center}
+
+% ============================================================================
+% KẾT LUẬN VÀ TÀI LIỆU THAM KHẢO
+% ============================================================================
+\section*{Kết luận và kiến nghị}
+\addcontentsline{toc}{section}{Kết luận và kiến nghị}
+
+\textbf{RoleFlip} biến trí tuệ nhân tạo từ công cụ giải hộ bài tập thành người đồng hành sư phạm khơi gợi tư duy, giúp sinh viên hiểu sâu bản chất và giúp giảng viên phát hiện chính xác lỗ hổng kiến thức ngay trong quá trình học. Thay vì kiểm tra bất chợt, nền tảng ứng dụng trực tiếp kết quả từ các nghiên cứu tâm lý học nhận thức bằng cách báo trước minh bạch lộ trình điểm dừng ngay từ đầu bài học và đặt sinh viên vào vai người dạy lại cho trợ lý AI Sâu Fein. Đồng thời, đội thi \textbf{Thái tử SoDiTEC} đã xây dựng hoàn chỉnh một hệ thống đám mây bốn lớp vận hành trực tuyến: tự động chuyển đề cương PDF thành 20--30 bài giảng bảng trắng 60fps dài 10--20 phút, tích hợp ba chế độ điểm dừng Socratic kèm giải thích đủ bốn phương án trắc nghiệm và bút đỏ vẽ trực tiếp lên bảng, kết nối đăng nhập nhà trường, và làm chủ động cơ giọng nói song ngữ tự chủ (F5-TTS) giúp tiết kiệm 70,4--94,4\% chi phí so với dịch vụ thương mại.
+
+Các kết quả kiểm chứng thực tế gồm 75/75 bài kiểm thử tự động đạt, độ chính xác nhận diện ngắt lời 98,8\%, sai số tua sau điểm dừng 0,000 giây, chi phí tạo khóa 55.050 đồng, chi phí mỗi lượt học 209 đồng, dự toán duy trì 1.222.000 đồng/tháng cho 50 học viên/ngày (3 bài/học viên/ngày) và 93,3\% phản hồi tích cực bước đầu đã khẳng định tính khả thi cả về kỹ thuật lẫn tài chính. Đội thi kiến nghị triển khai thí điểm có kiểm soát trên các học phần nội bộ của Câu lạc bộ SoDiTEC và các lớp đại cương tại Đại học Bách khoa Hà Nội trong Quý I/2027 nhằm đo đạc hiệu quả ghi nhớ sau 48 giờ, đối soát chi phí thực tế và hoàn thiện quy trình tuân thủ Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15.
+
+\phantomsection
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+\begingroup
+\footnotesize
+\setstretch{1.10}
+\setlength{\parskip}{1pt}
+\begin{thebibliography}{99}
+\setlength{\itemsep}{1.8pt}
+\bibitem{bastani2025} Bastani, H., Bastani, O., Sungu, A., Ge, H., Kabakcı, Ö. và Mariman, R. (2025). ``Generative AI without guardrails can harm learning: Evidence from high school mathematics''. PNAS, 122(26), e2422633122. \href{https://doi.org/10.1073/pnas.2422633122}{DOI: 10.1073/pnas.2422633122}.
+\bibitem{guo2014} Guo, P. J., Kim, J. và Rubin, R. (2014). ``How video production affects student engagement: An empirical study of MOOC videos''. Proc. ACM Learning@Scale, 41--50. \href{https://doi.org/10.1145/2556325.2566239}{DOI: 10.1145/2556325.2566239}.
+\bibitem{szpunar2013} Szpunar, K. K., Khan, N. Y. và Schacter, D. L. (2013). ``Interpolated memory tests reduce mind wandering and improve learning of online lectures''. PNAS, 110(16), 6313--6317.
+\bibitem{bargh1980} Bargh, J. A. và Schul, Y. (1980). ``On the cognitive benefits of teaching''. Journal of Educational Psychology, 72(5), 593--604. \href{https://doi.org/10.1037/0022-0663.72.5.593}{DOI: 10.1037/0022-0663.72.5.593}.
+\bibitem{chase2009} Chase, C. C., Chin, D. B., Oppezzo, M. A. và Schwartz, D. L. (2009). ``Teachable Agents and the Protégé Effect: Increasing the effort towards learning''. Journal of Science Education and Technology, 18(4), 334--352. \href{https://doi.org/10.1007/s10956-009-9180-4}{DOI: 10.1007/s10956-009-9180-4}.
+\bibitem{bjork2011} Bjork, E. L. và Bjork, R. A. (2011). ``Making things hard on yourself, but in a good way: Creating desirable difficulties to enhance learning''. Psychology and the Real World, 56--64.
+\bibitem{fiorella2013} Fiorella, L. và Mayer, R. E. (2013). ``The relative benefits of learning by teaching and teaching expectancy''. Contemporary Educational Psychology, 38(4), 281--288.
+\bibitem{fiorella2014} Fiorella, L. và Mayer, R. E. (2014). ``Role of expectations and explanations in learning by teaching''. Contemporary Educational Psychology, 39(2), 75--85. \href{https://doi.org/10.1016/j.cedpsych.2014.01.001}{DOI: 10.1016/j.cedpsych.2014.01.001}.
+\bibitem{nestojko2014} Nestojko, J. F., Bui, D. C., Kornell, N. và Bjork, E. L. (2014). ``Expecting to teach enhances learning and organization of knowledge in free recall of text passages''. Memory \& Cognition, 42(7), 1038--1048. \href{https://doi.org/10.3758/s13421-014-0416-z}{DOI: 10.3758/s13421-014-0416-z}.
+\bibitem{koh2018} Koh, A. W. L., Lee, S. C. và Lim, S. W. H. (2018). ``The learning benefits of teaching: A retrieval practice hypothesis''. Applied Cognitive Psychology, 32(3), 401--409. \href{https://doi.org/10.1002/acp.3410}{DOI: 10.1002/acp.3410}.
+\bibitem{kobayashi2019} Kobayashi, K. (2019). ``Learning by preparing-to-teach and teaching: A meta-analysis''. Japanese Psychological Research, 61(3), 192--203. \href{https://doi.org/10.1111/jpr.12221}{DOI: 10.1111/jpr.12221}.
+\bibitem{hepi2024} Freeman, J. (2024). ``Provide or punish? Students' views on generative AI in higher education''. \href{https://www.hepi.ac.uk/reports/provide-or-punish-students-views-on-generative-ai-in-higher-education/}{HEPI Policy Note 51}.
+\bibitem{hepi2025} Freeman, J. (2025). ``Student Generative AI Survey 2025''. \href{https://www.hepi.ac.uk/wp-content/uploads/2025/02/HEPI-Policy-Note-61-2.pdf}{HEPI Policy Note 61}.
+\bibitem{moodle} MoodleDocs (2024). ``H5P activity''. \href{https://docs.moodle.org/404/en/H5P_activity}{Tài liệu chính thức Moodle 4.4}.
+\bibitem{hfive} H5P (2025). ``Interactive Video''. \href{https://h5p.org/interactive-video}{Tài liệu mô tả tương tác nhúng vào video}.
+\bibitem{study} OpenAI (2025). ``Introducing study mode''. \href{https://openai.com/index/chatgpt-study-mode/}{Tài liệu giới thiệu sản phẩm (29/07/2025)}.
+\bibitem{r2} Cloudflare (2026). ``R2 pricing''. \href{https://developers.cloudflare.com/r2/pricing/}{Biểu phí lưu trữ và truyền dữ liệu Cloudflare R2}.
+\bibitem{cloudrun} Google Cloud (2026). ``Configure GPU for services''. \href{https://cloud.google.com/run/docs/configuring/services/gpu}{Hướng dẫn cấu hình và tính phí GPU trên Cloud Run}.
+\bibitem{moet} Bộ Giáo dục và Đào tạo (2024). ``Số liệu chung giáo dục đại học năm học 2023--2024''. \href{https://moet.gov.vn/content/tintuc/Lists/News/Attachments/10555/so-lieu-chung-dh-23-24.pdf}{Bảng 65, mục 4}.
+\bibitem{hust} Đại học Bách khoa Hà Nội (2026). ``Giới thiệu chung và quy mô đào tạo''. \href{https://hust.edu.vn/}{Cổng thông tin điện tử Đại học Bách khoa Hà Nội}.
+\bibitem{roleflipSurvey} Thái tử SoDiTEC (2026). Dữ liệu khảo sát trải nghiệm bước đầu ($n = 30$) đối chiếu giữa học video MOOC và RoleFlip.
+\bibitem{implementation} Thái tử SoDiTEC (2026). Kho mã nguồn RoleFlip 0.1.0 (hệ thống tạo khóa học từ PDF, bảng trắng tương tác 60fps, hỏi đáp Socratic và động cơ giọng nói), hoàn thiện ngày 23/12/2026.
+\bibitem{law} Quốc hội (2025). ``Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15''. \href{https://vanban.chinhphu.vn/?docid=214590\&pageid=27160}{Hiệu lực từ 01/01/2026}.
+\bibitem{voicefile} Thái tử SoDiTEC (2026). Hồ sơ kỹ thuật động cơ giọng nói F5-TTS song ngữ và đo kiểm thực tế trên Cloud Run NVIDIA L4.
+\bibitem{costfile} Thái tử SoDiTEC (2026). Hồ sơ kiến trúc hạ tầng và dự toán chi phí vận hành chính thức RoleFlip (tỷ giá 27.000 đồng/USD).
+\end{thebibliography}
+\endgroup
+\end{document}

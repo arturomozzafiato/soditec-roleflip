@@ -1,9 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, BookOpenCheck, GraduationCap, KeyRound, LogOut, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff, GraduationCap, KeyRound, LogOut, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { api, json, message } from './api';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 import type { PublicUser } from '@/lib/users';
 
 export default function Login({
@@ -14,8 +15,11 @@ export default function Login({
   loggedInStudent?: PublicUser | null;
 }) {
   const [error, setError] = useState(''),
+    [showCode, setShowCode] = useState(false),
     [busy, setBusy] = useState<'demo' | 'code' | 'logout' | null>(null);
   const router = useRouter();
+  const pathname = usePathname() || '/teacher';
+  const nextQuery = encodeURIComponent(pathname.startsWith('/teacher') ? pathname : '/teacher');
 
   async function enter(code?: string) {
     setBusy(code === undefined ? 'demo' : 'code');
@@ -37,8 +41,9 @@ export default function Login({
     await Promise.all([
       fetch('/api/auth/logout', { method: 'POST' }),
       fetch('/api/teacher/auth', { method: 'DELETE' }),
+      fetch('/api/admin/auth', { method: 'DELETE' }),
     ]);
-    window.location.assign('/login?next=/teacher');
+    window.location.assign(`/login?next=${nextQuery}`);
   }
 
   if (loggedInStudent) {
@@ -106,26 +111,36 @@ export default function Login({
         </span>
         <h2>{demoEnabled ? 'Mở phòng giảng viên' : 'Đăng nhập phòng giảng viên'}</h2>
 
-        <Link
-          href="/login?next=/teacher"
-          className="btn primary full"
-          style={{ textDecoration: 'none' }}
+        <GlassButton
+          asChild
+          size="lg"
+          material="tinted"
+          icon={<ShieldCheck />}
+          iconPosition="start"
+          className="w-full bg-[#0b3b66] text-white"
         >
-          <ShieldCheck size={16} /> Đăng nhập tài khoản Giảng viên
-        </Link>
+          <Link href={`/login?next=${nextQuery}`}>Đăng nhập tài khoản Giảng viên</Link>
+        </GlassButton>
 
         {demoEnabled && (
           <>
             <p>Hoặc mở nhanh phòng demo để thử tạo khoá học AI, chỉnh sửa câu hỏi và xem báo cáo.</p>
-            <button
-              className="btn full"
+            <GlassButton
+              size="lg"
+              material="tinted"
+              icon={<ArrowRight />}
+              className="w-full bg-[#0b3b66]/[0.09] !text-[#0b3b66]"
               disabled={busy !== null}
               onClick={() => void enter()}
             >
-              {busy === 'demo' ? 'Đang mở…' : 'Vào phòng demo'} <ArrowRight size={16} />
-            </button>
+              {busy === 'demo' ? 'Đang mở…' : 'Vào phòng demo'}
+            </GlassButton>
           </>
         )}
+
+        <div className="sd-auth-divider" style={{ margin: '10px 0' }}>
+          <span>hoặc dùng mã truy cập</span>
+        </div>
 
         <form
           className="fields"
@@ -137,17 +152,42 @@ export default function Login({
         >
           <label className="field">
             Mã giảng viên hoặc Mã Admin
-            <input
-              name="code"
-              type="password"
-              required
-              autoComplete="current-password"
-              placeholder="Nhập mã truy cập"
-            />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                name="code"
+                type={showCode ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                placeholder="Nhập mã truy cập"
+                style={{ width: '100%', paddingRight: 38 }}
+              />
+              <button
+                type="button"
+                aria-label={showCode ? 'Ẩn mã truy cập' : 'Hiện mã truy cập'}
+                onClick={() => setShowCode((v) => !v)}
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#64748b',
+                  display: 'inline-flex',
+                  padding: 4,
+                }}
+              >
+                {showCode ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </label>
-          <button className={'btn full ' + (!demoEnabled ? 'primary' : '')} disabled={busy !== null}>
-            {busy === 'code' ? 'Đang mở…' : 'Mở phòng giảng viên'}
-          </button>
+          <GlassButton
+            type="submit"
+            size="lg"
+            material="tinted"
+            className="w-full bg-[#0b3b66]/[0.09] !text-[#0b3b66]"
+            disabled={busy !== null}
+          >
+            {busy === 'code' ? 'Đang mở…' : 'Mở bằng mã truy cập'}
+          </GlassButton>
         </form>
         {error && (
           <p className="error" role="alert">

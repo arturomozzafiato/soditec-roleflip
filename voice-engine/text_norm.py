@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import re
 import unicodedata
 
@@ -16,65 +18,36 @@ CHAR_REPLACEMENTS = str.maketrans(
 
 VI_DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 
-# Authentic Vietnamese mathematical letter names ("a ích cộng bê", NEVER "ây ích xì cộng bi")
-MATH_LETTER_VI = {
-    "a": "a",
-    "b": "bê",
-    "c": "xê",
-    "d": "đê",
-    "e": "e",
-    "f": "ép",
-    "g": "gờ",
-    "h": "hắt",
-    "i": "y",
-    "j": "gi",
-    "k": "ca",
-    "l": "lờ",
-    "m": "mờ",
-    "n": "nờ",
-    "o": "ô",
-    "p": "pê",
-    "q": "quy",
-    "r": "rờ",
-    "s": "ét",
-    "t": "tê",
-    "u": "u",
-    "v": "vê",
-    "w": "vê kép",
-    "x": "ích",
-    "y": "y",
-    "z": "dét",
+_FALLBACK_MATH_LETTER_VI = {
+    "a": "a", "b": "bê", "c": "xê", "d": "đê", "e": "e", "f": "ép", "g": "gờ",
+    "h": "hát", "i": "i", "j": "di", "k": "ca", "l": "lờ", "m": "mờ", "n": "nờ",
+    "o": "o", "ô": "ô", "ơ": "ơ", "p": "pê", "q": "quy", "r": "rờ", "s": "ét",
+    "t": "tê", "u": "u", "v": "vê", "w": "đáp liu", "x": "ích", "y": "y", "z": "dét",
+}
+_FALLBACK_CODE_LETTER_VI = {
+    "a": "ây", "b": "bi", "c": "xi", "d": "đi", "e": "i", "f": "ép", "g": "gi",
+    "h": "ếch", "i": "ai", "j": "giây", "k": "cây", "l": "eo", "m": "em", "n": "en",
+    "o": "ô", "p": "pi", "q": "kiu", "r": "a", "s": "ét", "t": "ti", "u": "iu",
+    "v": "vi", "w": "đắp bồ iu", "x": "ích", "y": "oai", "z": "dét",
 }
 
-# Course-code & IT acronym letter spelling ("MI1144E" -> "em ai một một bốn bốn i")
-CODE_LETTER_VI = {
-    "a": "ây",
-    "b": "bi",
-    "c": "xi",
-    "d": "đi",
-    "e": "i",
-    "f": "ép",
-    "g": "gi",
-    "h": "ếch",
-    "i": "ai",
-    "j": "giây",
-    "k": "cây",
-    "l": "eo",
-    "m": "em",
-    "n": "en",
-    "o": "ô",
-    "p": "pi",
-    "q": "kiu",
-    "r": "a",
-    "s": "ét",
-    "t": "ti",
-    "u": "iu",
-    "v": "vi",
-    "w": "đắp bồ iu",
-    "x": "ích",
-    "y": "oai",
-    "z": "dét",
-}
+
+def _load_shared_spec() -> dict:
+    for p in (
+        Path(__file__).resolve().parent.parent / "lib" / "shared-math-speech-spec.json",
+        Path(__file__).resolve().parent / "shared-math-speech-spec.json",
+    ):
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {"mathLetterVi": _FALLBACK_MATH_LETTER_VI, "codeLetterVi": _FALLBACK_CODE_LETTER_VI}
+
+
+_SPEC = _load_shared_spec()
+MATH_LETTER_VI: dict[str, str] = dict(_SPEC.get("mathLetterVi") or _FALLBACK_MATH_LETTER_VI)
+CODE_LETTER_VI: dict[str, str] = dict(_SPEC.get("codeLetterVi") or _FALLBACK_CODE_LETTER_VI)
 
 UPPER_ACRONYMS_VI = {
     "CLB": "câu lạc bộ",
@@ -219,8 +192,319 @@ def _normalize_unicode_math(s: str, vi: bool) -> str:
     return s
 
 
+_KNOWN_MATH_FUNCS = {
+    "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "lim",
+    "det", "dim", "ker", "min", "max", "sup", "inf", "gcd", "lcm", "mod",
+    "arg", "deg", "sgn", "rank", "span", "diag", "len",
+}
+_NON_UNIT_EXCLUSIONS = {
+    "ms", "cm", "km", "kg", "hz", "gb", "mb", "kb", "db", "px", "pt",
+    "em", "vh", "vw", "ns", "us", "mm", "ml", "mg", "am", "pm",
+}
+_DU_VI_TAIL_RE = re.compile(
+    r"^\s+(?:lịch|học|nhập|kích|hành|dương|xuân|khách|sinh|ngoạn|thuyền|ca|côn|đãng|mục|nhiên|thực|cư|tử)\b",
+    re.IGNORECASE,
+)
+_MATH_CTX_RE = re.compile(
+    r"(?:đạo hàm|vi phân|tích phân|nguyên hàm|hàm số|hàm|biến|phương trình|công thức|bằng|cộng|trừ|nhân|chia|trên|mũ|căn|\bsin\b|\bcos\b|\btan\b|\bcot\b|\bln\b|\blog\b|[=+\-*/^∫∂])",
+    re.IGNORECASE,
+)
+_INSERTED_SPOKEN_VI = {
+    "đê", "bê", "xê", "ép", "gờ", "di", "lờ", "mờ", "nờ", "pê", "rờ", "ét", "tê", "vê",
+    "sin", "len", "min", "mắc", "cốt", "lốc", "phi", "của", "từ", "đến", "cho", "với",
+    "mọi", "hợp", "giao", "và", "mũ", "tập", "số", "nhân", "cộng", "trừ", "chia", "bằng",
+    "khác", "theo", "khi", "tích", "đạo", "hàm", "giá", "trị", "hay", "là", "căn", "bậc",
+    "hai", "ba", "quy", "ích", "đáp", "liu", "hát", "tổng", "âm",
+    "ca", "dét", "tổ", "chập", "ma", "trận", "gồm", "hàng", "cấp", "các", "tất", "cả", "sau",
+}
+
+
+def _skip_ws(s: str, pos: int) -> int:
+    while pos < len(s) and s[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _extract_group(s: str, pos: int, open_ch: str = "{", close_ch: str = "}") -> tuple[str, int] | None:
+    start = _skip_ws(s, pos)
+    if start >= len(s) or s[start] != open_ch:
+        return None
+    depth = 0
+    i = start
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            i += 2
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return s[start + 1 : i], i + 1
+        i += 1
+    return None
+
+
+def _read_single_or_brace(s: str, pos: int) -> tuple[str, int] | None:
+    i = _skip_ws(s, pos)
+    if i >= len(s):
+        return None
+    if s[i] == "{":
+        return _extract_group(s, i, "{", "}")
+    if s[i] == "\\":
+        m = re.match(r"^\\[A-Za-z]+", s[i:])
+        if m:
+            return m.group(0), i + len(m.group(0))
+    return s[i], i + 1
+
+
+def _expand_latex_ast(expr: str, vi: bool, depth: int = 0) -> str:
+    if not expr or depth > 6:
+        return expr
+    out: list[str] = []
+    i = 0
+    n = len(expr)
+    while i < n:
+        # 1. Matrices & determinants
+        if expr.startswith("\\begin{", i):
+            m_env = re.match(r"^\\begin\{(bmatrix|pmatrix|vmatrix|matrix)\}", expr[i:])
+            if m_env:
+                env = m_env.group(1)
+                end_tag = f"\\end{{{env}}}"
+                body_start = i + m_env.end()
+                body_end = expr.find(end_tag, body_start)
+                if body_end >= 0:
+                    rows = [r.strip() for r in expr[body_start:body_end].split("\\\\") if r.strip()]
+                    row_texts = []
+                    for r_idx, row in enumerate(rows):
+                        cols = [_expand_latex_ast(c.strip(), vi, depth + 1) for c in row.split("&") if c.strip()]
+                        row_texts.append(
+                            f"hàng {r_idx + 1}: {', '.join(cols)}" if vi else f"row {r_idx + 1}: {', '.join(cols)}"
+                        )
+                    lbl = (f"định thức cấp {len(rows)}" if env == "vmatrix" else "ma trận") if vi else (
+                        f"determinant of size {len(rows)}" if env == "vmatrix" else "matrix"
+                    )
+                    out.append(f" {lbl} {'gồm' if vi else 'with'} {'; '.join(row_texts)} ")
+                    i = body_end + len(end_tag)
+                    continue
+
+        # 2. Nested \frac / \dfrac / \tfrac + derivatives
+        frac_handled = False
+        for cmd in ("\\frac", "\\dfrac", "\\tfrac"):
+            if expr.startswith(cmd, i) and (i + len(cmd) >= n or not expr[i + len(cmd)].isalpha()):
+                g_num = _extract_group(expr, i + len(cmd))
+                g_den = _extract_group(expr, g_num[1]) if g_num else None
+                if g_num and g_den:
+                    nr, dr = g_num[0].strip(), g_den[0].strip()
+                    d2n = re.match(r"^d\^\{?2\}?\s*([A-Za-z])$", nr)
+                    d2d = re.match(r"^d\s*([A-Za-z])\^\{?2\}?$", dr)
+                    if d2n and d2d:
+                        out.append(
+                            f" đê bình phương {_math_vi(d2n.group(1))} trên đê {_math_vi(d2d.group(1))} bình phương "
+                            if vi else f" d squared {d2n.group(1)} over d {d2d.group(1)} squared "
+                        )
+                    elif (dun := re.match(r"^d\s*([A-Za-z])$", nr)) and (dvd := re.match(r"^d\s*([A-Za-z])$", dr)):
+                        out.append(
+                            f" đê {_math_vi(dun.group(1))} trên đê {_math_vi(dvd.group(1))} "
+                            if vi else f" d {dun.group(1)} over d {dvd.group(1)} "
+                        )
+                    elif nr == "d" and (dvd2 := re.match(r"^d\s*([A-Za-z])$", dr)):
+                        out.append(
+                            f" đê trên đê {_math_vi(dvd2.group(1))} " if vi else f" d over d {dvd2.group(1)} "
+                        )
+                    elif (pn := re.match(r"^\\partial\s*([A-Za-z])$", nr)) and (pd := re.match(r"^\\partial\s*([A-Za-z])$", dr)):
+                        out.append(
+                            f" đạo hàm riêng của {_math_vi(pn.group(1))} theo {_math_vi(pd.group(1))} "
+                            if vi else f" partial {pn.group(1)} over partial {pd.group(1)} "
+                        )
+                    else:
+                        ne = _expand_latex_ast(nr, vi, depth + 1).strip()
+                        de = _expand_latex_ast(dr, vi, depth + 1).strip()
+                        nested = bool(re.search(r"\\d?frac\b", nr))
+                        if vi:
+                            out.append(f" {ne}, tất cả trên {de} " if nested else f" {ne} trên {de} ")
+                        else:
+                            out.append(f" {ne}, all over {de} " if nested else f" {ne} over {de} ")
+                    i = g_den[1]
+                    frac_handled = True
+                    break
+        if frac_handled:
+            continue
+
+        # 3. \sqrt[n]{A} / \sqrt{A}
+        if expr.startswith("\\sqrt", i) and (i + 5 >= n or not expr[i + 5].isalpha()):
+            g_deg = _extract_group(expr, i + 5, "[", "]")
+            g_rad = _extract_group(expr, g_deg[1] if g_deg else i + 5)
+            if g_rad:
+                re_exp = _expand_latex_ast(g_rad[0].strip(), vi, depth + 1).strip()
+                if g_deg:
+                    dg_exp = _expand_latex_ast(g_deg[0].strip(), vi, depth + 1).strip()
+                    out.append(f" căn bậc {dg_exp} của {re_exp} " if vi else f" {dg_exp} root of {re_exp} ")
+                else:
+                    out.append(f" căn bậc hai của {re_exp} " if vi else f" square root of {re_exp} ")
+                i = g_rad[1]
+                continue
+
+        # 4. \binom{n}{k}
+        if expr.startswith("\\binom", i) and (i + 6 >= n or not expr[i + 6].isalpha()):
+            gn = _extract_group(expr, i + 6)
+            gk = _extract_group(expr, gn[1]) if gn else None
+            if gn and gk:
+                ne = _expand_latex_ast(gn[0].strip(), vi, depth + 1).strip()
+                ke = _expand_latex_ast(gk[0].strip(), vi, depth + 1).strip()
+                out.append(f" tổ hợp chập {ke} của {ne} " if vi else f" {ne} choose {ke} ")
+                i = gk[1]
+                continue
+
+        # 5. Combinatorics C_n^k / A_n^k
+        if expr[i] in ("C", "A") and (i == 0 or not (expr[i - 1].isalpha() or expr[i - 1] == "\\")):
+            if i + 1 < n and expr[i + 1] in ("_", "^"):
+                op1 = expr[i + 1]
+                g1 = _read_single_or_brace(expr, i + 2)
+                p2 = _skip_ws(expr, g1[1]) if g1 else n
+                if g1 and p2 < n and expr[p2] in ("_", "^") and expr[p2] != op1:
+                    g2 = _read_single_or_brace(expr, p2 + 1)
+                    if g2:
+                        nraw = g1[0].strip() if op1 == "_" else g2[0].strip()
+                        kraw = g1[0].strip() if op1 == "^" else g2[0].strip()
+                        ne = _expand_latex_ast(nraw, vi, depth + 1).strip()
+                        ke = _expand_latex_ast(kraw, vi, depth + 1).strip()
+                        if expr[i] == "C":
+                            out.append(f" tổ hợp chập {ke} của {ne} " if vi else f" combination of {ke} from {ne} ")
+                        else:
+                            out.append(f" chỉnh hợp chập {ke} của {ne} " if vi else f" permutation of {ke} from {ne} ")
+                        i = g2[1]
+                        continue
+
+        # 6. \int_{a}^{b}, \sum_{a}^{b}, \lim_{x \to 0}
+        if (expr.startswith("\\int", i) or expr.startswith("\\sum", i)) and (i + 4 >= n or not expr[i + 4].isalpha()):
+            is_int = expr.startswith("\\int", i)
+            cur = _skip_ws(expr, i + 4)
+            low = high = None
+            for _ in range(2):
+                cur = _skip_ws(expr, cur)
+                if cur < n and expr[cur] == "_" and low is None:
+                    g = _read_single_or_brace(expr, cur + 1)
+                    if g:
+                        low = _expand_latex_ast(g[0].strip(), vi, depth + 1).strip()
+                        cur = g[1]
+                elif cur < n and expr[cur] == "^" and high is None:
+                    g = _read_single_or_brace(expr, cur + 1)
+                    if g:
+                        high = _expand_latex_ast(g[0].strip(), vi, depth + 1).strip()
+                        cur = g[1]
+            if low is not None and high is not None:
+                kw = "tích phân" if is_int else "tổng sigma"
+                out.append(f" {kw} từ {low} đến {high} của " if vi else f" {'integral' if is_int else 'sum'} from {low} to {high} of ")
+                i = cur
+                continue
+
+        if expr.startswith("\\lim", i) and (i + 4 >= n or not expr[i + 4].isalpha()):
+            cur = _skip_ws(expr, i + 4)
+            if cur < n and expr[cur] == "_":
+                g = _extract_group(expr, cur + 1)
+                if g:
+                    parts = re.split(r"\\to|\\rightarrow|→", g[0], maxsplit=1)
+                    if len(parts) == 2:
+                        lhs = _expand_latex_ast(parts[0].strip(), vi, depth + 1).strip()
+                        rhs = _expand_latex_ast(parts[1].strip(), vi, depth + 1).strip()
+                        out.append(f" giới hạn khi {lhs} tiến tới {rhs} của " if vi else f" limit as {lhs} approaches {rhs} of ")
+                        i = g[1]
+                        continue
+
+        # 7. Braced multi-token superscripts & subscripts
+        if expr[i] == "^" and _skip_ws(expr, i + 1) < n and expr[_skip_ws(expr, i + 1)] == "{":
+            g = _extract_group(expr, i + 1)
+            if g:
+                raw = g[0].strip()
+                if raw == "-1":
+                    out.append(" nghịch đảo " if vi else " inverse ")
+                elif raw == "2":
+                    out.append(" bình phương " if vi else " squared ")
+                elif raw == "3":
+                    out.append(" lập phương " if vi else " cubed ")
+                else:
+                    inner = _expand_latex_ast(raw, vi, depth + 1).strip()
+                    out.append(f" mũ {inner} " if vi else f" to the power of {inner} ")
+                i = g[1]
+                continue
+
+        if expr[i] == "_" and _skip_ws(expr, i + 1) < n and expr[_skip_ws(expr, i + 1)] == "{":
+            g = _extract_group(expr, i + 1)
+            if g:
+                raw = g[0].strip()
+                if re.search(r"[+\-*/]", raw):
+                    out.append(f" {_expand_latex_ast(raw, vi, depth + 1).strip()} ")
+                elif len(raw) <= 3 and re.fullmatch(r"[A-Za-z0-9]+", raw):
+                    out.append(f"_{raw}")
+                else:
+                    out.append(f" {_expand_latex_ast(raw, vi, depth + 1).strip()} ")
+                i = g[1]
+                continue
+
+        out.append(expr[i])
+        i += 1
+    return "".join(out)
+
+
+def _verbalize_latex_span(expr: str, vi: bool) -> str:
+    slots: list[str] = []
+
+    def _save_text(m: re.Match) -> str:
+        idx = len(slots)
+        slots.append(m.group(1))
+        return f" \x00TXT{idx}\x00 "
+
+    s = re.sub(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}", _save_text, expr)
+    s = re.sub(r"\\(?:left|right|big|Big|bigg|Bigg)\b", " ", s)
+    s = re.sub(r"\\(?:quad|qquad|,|;|!)", " ", s)
+    s = re.sub(r"\\\{|\\}", " ", s)
+    s = _expand_latex_ast(s, vi)
+    if vi:
+        s = re.sub(r"\\partial\b", " đạo hàm riêng ", s)
+        s = re.sub(r"\\int\b", " tích phân của ", s)
+        s = re.sub(r"\\sum\b", " tổng sigma ", s)
+        s = re.sub(r"\\prod\b", " tích ", s)
+        for pat, rep in [
+            (r"\\sin\b", " sin "), (r"\\cos\b", " cốt "), (r"\\tan\b", " tang "), (r"\\cot\b", " cô tang "),
+            (r"\\ln\b", " len "), (r"\\log\b", " lốc "), (r"\\exp\b", " e mũ "), (r"\\lim\b", " giới hạn "),
+            (r"\\det\b", " định thức "), (r"\\rank\b", " hạng "), (r"\\dim\b", " số chiều "), (r"\\ker\b", " hạt nhân "),
+            (r"\\max\b", " mắc "), (r"\\min\b", " min "),
+        ]:
+            s = re.sub(pat, rep, s)
+        s = re.sub(r"\\mathbb\{([A-Z])\}", lambda m: f" {_math_vi(m.group(1))} ", s)
+        s = re.sub(r"\\[A-Za-z]+", " ", s)
+        s = _normalize_unicode_math(s, True)
+        s = re.sub(
+            r"\b(\d+)([A-Za-z]{1,3})\b",
+            lambda m: m.group(0) if m.group(2).lower() in (_KNOWN_MATH_FUNCS | _NON_UNIT_EXCLUSIONS) else f" {_int_to_vi(m.group(1))} {_math_vi(m.group(2))} ",
+            s,
+        )
+        s = re.sub(r"\b([A-Za-z])'(?![A-Za-z])", lambda m: f" {_math_vi(m.group(1))} phẩy ", s)
+        s = re.sub(
+            r"(?<![A-Za-zÀ-ỹ\x00])([A-Za-z]{2,3})(?![A-Za-zÀ-ỹ\x00])",
+            lambda m: m.group(0) if m.group(1).lower() in (_KNOWN_MATH_FUNCS | _INSERTED_SPOKEN_VI) else f" {_math_vi(m.group(1))} ",
+            s,
+        )
+    else:
+        s = re.sub(r"\\partial\b", " partial ", s)
+        s = re.sub(r"\\int\b", " integral of ", s)
+        s = re.sub(r"\\sum\b", " sum of ", s)
+        s = re.sub(r"\\prod\b", " product of ", s)
+        s = re.sub(r"\\[A-Za-z]+", " ", s)
+    s = re.sub(r"\x00TXT(\d+)\x00", lambda m: slots[int(m.group(1))], s)
+    return f" {s} "
+
+
 def _verbalize_bilingual(s: str) -> str:
+    raw_orig = s
     vi = _is_vi_context(s)
+    # Explicit LaTeX math spans (`$$...$$`, `\[...\]`, `\(...\)`, `$...$`) FIRST
+    s = re.sub(r"\$\$([\s\S]+?)\$\$", lambda m: _verbalize_latex_span(m.group(1), vi), s)
+    s = re.sub(r"\\\[([\s\S]+?)\\\]", lambda m: _verbalize_latex_span(m.group(1), vi), s)
+    s = re.sub(r"\\\(([\s\S]+?)\\\)", lambda m: _verbalize_latex_span(m.group(1), vi), s)
+    s = re.sub(r"\$([^$\n]+?)\$", lambda m: _verbalize_latex_span(m.group(1), vi), s)
     s = _normalize_unicode_math(s, vi)
     if not vi:
         s = re.sub(
@@ -283,6 +567,26 @@ def _verbalize_bilingual(s: str) -> str:
         s,
     )
     s = re.sub(r"\b([A-Za-z])'(?![A-Za-z])", lambda m: f" {_math_vi(m.group(1))} phẩy ", s)
+    # Plain-text derivatives & differentials ("du/dx" -> "đê u trên đê ích", "dx" -> "đê ích", "du" -> "đê u")
+    has_math_ctx = bool(_MATH_CTX_RE.search(raw_orig))
+    s = re.sub(r"\bd([a-zA-Z])\s*/\s*d([a-zA-Z])\b", lambda m: f" đê {_math_vi(m.group(1))} trên đê {_math_vi(m.group(2))} ", s)
+    s = re.sub(r"\bd\s*/\s*d([a-zA-Z])\b", lambda m: f" đê trên đê {_math_vi(m.group(1))} ", s)
+    s = re.sub(r"\bd([xyzvtfsgh])\b", lambda m: f" đê {_math_vi(m.group(1))} ", s)
+
+    def _du_repl(m: re.Match) -> str:
+        if not has_math_ctx:
+            return m.group(0)
+        if _DU_VI_TAIL_RE.search(m.string[m.end() :]):
+            return m.group(0)
+        return " đê u "
+
+    s = re.sub(r"\bdu\b", _du_repl, s)
+    if has_math_ctx:
+        s = re.sub(
+            r"\b(\d+)([a-zA-Z]{2})\b",
+            lambda m: m.group(0) if m.group(2).lower() in _NON_UNIT_EXCLUSIONS else f" {_int_to_vi(m.group(1))} {_math_vi(m.group(2))} ",
+            s,
+        )
     s = re.sub(r"\b(\d+)([a-zA-Z])(?=(?:_\d{1,2}|\d{1,2})(?:\^\w+)?\b)", r"\1 \2", s)
     s = re.sub(r"\b([a-zA-Z])_?(\d{1,2})\^2\b", lambda m: f" {_math_vi(m.group(1))} {_int_to_vi(m.group(2))} bình phương ", s)
     s = re.sub(r"\b([a-zA-Z])_?(\d{1,2})\^3\b", lambda m: f" {_math_vi(m.group(1))} {_int_to_vi(m.group(2))} lập phương ", s)
@@ -346,11 +650,11 @@ def _verbalize_bilingual(s: str) -> str:
             or re.match(r"^\s+(?:squared|cubed|log)\b", after, re.IGNORECASE)
         ):
             return ch
-        if re.match(r"^[bcdfghjklmnpqrstvwxzBCDFGHJKLMNPQRSTVWXZAEIOUY]$", ch):
+        if re.match(r"^[bcdfghjklmnpqrstvwxzBCDFGHJKLMNPQRSTVWXZAEIOUYôÔơƠ]$", ch):
             return MATH_LETTER_VI.get(ch.lower(), ch)
         return ch
 
-    s = re.sub(r"(?<![A-Za-zÀ-ỹ0-9-])([A-Za-z])(?![A-Za-zÀ-ỹ0-9-])", _single_var, s)
+    s = re.sub(r"(?<![A-Za-zÀ-ỹ0-9-])([A-Za-zôÔơƠ])(?![A-Za-zÀ-ỹ0-9-])", _single_var, s)
     s = re.sub(r"\(\s*", ", ", s)
     s = re.sub(r"\s*\)", ", ", s)
     s = re.sub(r"[*#_~`|\\<>]", " ", s)

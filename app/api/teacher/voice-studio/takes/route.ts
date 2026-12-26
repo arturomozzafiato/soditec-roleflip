@@ -1,7 +1,7 @@
 import { currentAdminProfileId, requireAdmin } from '@/lib/auth';
 import { isCloudStorageConfigured } from '@/lib/cloud-storage';
 import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
-import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
+import { DEFAULT_VOICE_STUDIO_ID, normalizeFeinVoiceId } from '@/lib/fein-voice-profiles';
 import { body, route } from '@/lib/http';
 import { AppError } from '@/lib/store';
 import type { VoicePromptCategory, VoicePromptItem } from '@/lib/voice-dataset-prompts';
@@ -38,8 +38,8 @@ export async function GET(req: Request) {
     try {
       await restoreDatabaseFromR2IfNeeded();
       await requireAdmin();
-      const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
-      const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam) : sessionProfile;
+      const sessionProfile = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
+      const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam, DEFAULT_VOICE_STUDIO_ID) : sessionProfile;
       const wav = await getCloudVoiceTakeAudio(promptId, voiceId);
       if (!wav) {
         return Response.json({ error: 'Không tìm thấy bản thu âm trên đám mây.' }, { status: 404 });
@@ -60,8 +60,8 @@ export async function GET(req: Request) {
 
   return route(async () => {
     await requireAdmin();
-    const adminProfileId = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
-    const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam) : adminProfileId;
+    const adminProfileId = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
+    const voiceId = rawVoiceParam ? normalizeFeinVoiceId(rawVoiceParam, DEFAULT_VOICE_STUDIO_ID) : adminProfileId;
     return {
       cloudEnabled: isCloudStorageConfigured(),
       adminProfileId,
@@ -77,12 +77,12 @@ export async function GET(req: Request) {
 export function POST(req: Request) {
   return route(async () => {
     await requireAdmin();
-    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
     const contentType = req.headers.get('content-type') || '';
 
     if (contentType.includes('application/json')) {
       const data = await body(req);
-      const voiceId = data.voiceId ? normalizeFeinVoiceId(data.voiceId) : sessionProfile;
+      const voiceId = data.voiceId ? normalizeFeinVoiceId(data.voiceId, DEFAULT_VOICE_STUDIO_ID) : sessionProfile;
 
       if (data.action === 'save_prompts' && Array.isArray(data.items)) {
         const rawItems = data.items as unknown[];
@@ -130,7 +130,7 @@ export function POST(req: Request) {
       throw new AppError('Dữ liệu meta không đúng định dạng JSON.', 400);
     }
 
-    const voiceId = parsed.voiceId ? normalizeFeinVoiceId(parsed.voiceId) : sessionProfile;
+    const voiceId = parsed.voiceId ? normalizeFeinVoiceId(parsed.voiceId, DEFAULT_VOICE_STUDIO_ID) : sessionProfile;
     const category = VALID_CATEGORIES.includes(parsed.category as VoicePromptCategory)
       ? (parsed.category as VoicePromptCategory)
       : 'bilingual_stem';
@@ -169,11 +169,11 @@ export function POST(req: Request) {
 export function DELETE(req: Request) {
   return route(async () => {
     await requireAdmin();
-    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_FEIN_VOICE_ID;
+    const sessionProfile = (await currentAdminProfileId()) || DEFAULT_VOICE_STUDIO_ID;
     const url = new URL(req.url);
     const promptId = url.searchParams.get('promptId') || '';
     const rawVoice = url.searchParams.get('voiceId');
-    const voiceId = rawVoice ? normalizeFeinVoiceId(rawVoice) : sessionProfile;
+    const voiceId = rawVoice ? normalizeFeinVoiceId(rawVoice, DEFAULT_VOICE_STUDIO_ID) : sessionProfile;
     await deleteCloudVoiceTake(promptId, voiceId);
     return { ok: true, voiceId, profilesSummary: listAllVoiceProfilesSummary() };
   });

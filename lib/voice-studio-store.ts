@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getR2Config, r2GetObjectBuffer, r2PresignedGetUrl, r2PutObject } from './cloud-storage';
-import { scheduleDatabaseCloudSync } from './db-cloud-sync';
+import { flushDatabaseCloudSyncNow, scheduleDatabaseCloudSync } from './db-cloud-sync';
 import {
-  DEFAULT_FEIN_VOICE_ID,
+  DEFAULT_VOICE_STUDIO_ID,
   FEIN_VOICE_PROFILES,
   getFeinVoiceProfile,
   normalizeFeinVoiceId,
@@ -88,7 +88,7 @@ function ensureVoiceTables() {
   return d;
 }
 
-function localDatasetWavsDir(voiceId: FeinVoiceId = DEFAULT_FEIN_VOICE_ID): string {
+function localDatasetWavsDir(voiceId: FeinVoiceId = DEFAULT_VOICE_STUDIO_ID): string {
   if (voiceId === 'minh') {
     return path.join(getDataDirectory(), 'voice-dataset', 'wavs');
   }
@@ -113,7 +113,7 @@ export function sanitizePromptId(raw: string): string {
 }
 
 export function listCloudVoiceTakes(rawVoiceId?: unknown): CloudVoiceTakeMeta[] {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const d = ensureVoiceTables();
   const rows =
     voiceId === 'minh'
@@ -147,7 +147,7 @@ export function getVoiceProfileAnchorRecord(rawVoiceId: unknown): {
   anchorText: string;
   updatedAt: string;
 } | null {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const row = ensureVoiceTables()
     .prepare(
       'SELECT voice_id, prompt_id, r2_wav_key, anchor_text, updated_at FROM voice_profile_anchors WHERE voice_id = ?',
@@ -172,7 +172,7 @@ export function getVoiceProfileAnchorRecord(rawVoiceId: unknown): {
 }
 
 export function hasCustomVoiceProfileReady(rawVoiceId: unknown): boolean {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   if (voiceId === 'minh') return true;
   if (getVoiceProfileAnchorRecord(voiceId)) return true;
   const d = ensureVoiceTables();
@@ -253,7 +253,7 @@ export async function saveCloudVoiceTake(input: {
   deviceLabel?: string;
   wavBytes: Buffer;
 }): Promise<CloudVoiceTakeMeta> {
-  const voiceId = normalizeFeinVoiceId(input.voiceId);
+  const voiceId = normalizeFeinVoiceId(input.voiceId, DEFAULT_VOICE_STUDIO_ID);
   const promptId = sanitizePromptId(input.promptId);
   if (
     input.wavBytes.byteLength < 44 ||
@@ -320,7 +320,7 @@ export async function saveCloudVoiceTake(input: {
     }
   }
 
-  scheduleDatabaseCloudSync();
+  await flushDatabaseCloudSyncNow().catch(() => {});
   scheduleCloudDatasetManifestUpload(voiceId);
   return meta;
 }
@@ -329,7 +329,7 @@ export async function getCloudVoiceTakeAudio(
   promptIdRaw: string,
   rawVoiceId?: unknown,
 ): Promise<Buffer | null> {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const promptId = sanitizePromptId(promptIdRaw);
   const localPath = path.join(localDatasetWavsDir(voiceId), `${promptId}.wav`);
   if (existsSync(localPath)) {
@@ -349,7 +349,7 @@ export async function deleteCloudVoiceTake(
   promptIdRaw: string,
   rawVoiceId?: unknown,
 ): Promise<void> {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const promptId = sanitizePromptId(promptIdRaw);
   const d = ensureVoiceTables();
   if (voiceId === 'minh') {
@@ -361,7 +361,7 @@ export async function deleteCloudVoiceTake(
     );
   }
   await rm(path.join(localDatasetWavsDir(voiceId), `${promptId}.wav`), { force: true }).catch(() => {});
-  scheduleDatabaseCloudSync();
+  await flushDatabaseCloudSyncNow().catch(() => {});
   scheduleCloudDatasetManifestUpload(voiceId);
 }
 
@@ -379,7 +379,7 @@ export async function publishVoiceProfileAnchor(
   anchorText: string;
   reloadedGpu: boolean;
 }> {
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const takes = listCloudVoiceTakes(voiceId);
   if (!takes.length) {
     throw new AppError('Phòng thu này chưa có bản thu nào để kích hoạt giọng Fein.', 400);
@@ -447,7 +447,7 @@ export async function publishVoiceProfileAnchor(
          updated_at = excluded.updated_at`,
     )
     .run(voiceId, chosen.promptId, anchorWavKey, cleanText, now);
-  scheduleDatabaseCloudSync();
+  await flushDatabaseCloudSyncNow().catch(() => {});
 
   let reloadedGpu = false;
   const gpuBase = customVoiceUrl();
@@ -475,7 +475,7 @@ export async function publishVoiceProfileAnchor(
 
 export function scheduleCloudDatasetManifestUpload(rawVoiceId?: unknown): void {
   if (!getR2Config()) return;
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const existing = manifestSyncTimers.get(voiceId);
   if (existing) clearTimeout(existing);
   const timer = setTimeout(() => {
@@ -489,7 +489,7 @@ export function scheduleCloudDatasetManifestUpload(rawVoiceId?: unknown): void {
 
 export async function pushDatasetManifestToR2(rawVoiceId?: unknown): Promise<void> {
   if (!getR2Config()) return;
-  const voiceId = normalizeFeinVoiceId(rawVoiceId);
+  const voiceId = normalizeFeinVoiceId(rawVoiceId, DEFAULT_VOICE_STUDIO_ID);
   const profile = getFeinVoiceProfile(voiceId);
   const takes = listCloudVoiceTakes(voiceId);
   if (!takes.length) return;

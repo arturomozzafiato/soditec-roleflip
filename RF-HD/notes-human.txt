@@ -1,0 +1,24 @@
+1. Thầy cô có bao giờ vừa giảng xong, cả lớp đều gật đầu, nhưng đến lúc hỏi “Vì sao?” thì chẳng ai lên tiếng? Nhóm em làm RoleFlip để mỗi bạn có cơ hội thử giải thích trước khi bước vào lớp.
+2. Trong nghiên cứu dạy toán của Bastani và cộng sự, nhóm dùng AI phổ thông đạt điểm luyện tập cao hơn 48% so với nhóm học theo cách thông thường. Đến bài kiểm tra tự làm, điểm của họ lại thấp hơn nhóm kia 17%. Em muốn biết một bạn hiểu được gì khi tự mình giải thích.
+3. Giả sử mỗi bạn có mười phút để giải thích. Với một lớp một trăm người, thầy cô cần tới 16 giờ 40 phút. Làm sao để ai cũng có lượt nói?
+4. Thử hình dung ngay trước giờ học, bạn bên cạnh nhờ mình lát nữa giảng lại. Tự nhiên mình nghe kỹ hơn, vì phải nghĩ xem sẽ giải thích thế nào. RoleFlip báo trước các điểm dừng cũng vì lý do ấy.
+5. Đến điểm dừng, em nói lại theo cách mình hiểu. Nếu còn vướng, em có thể nghe lại đúng đoạn đó. Mời thầy cô thử một câu cùng em.
+6. Thầy cô nhìn năm số này nhé. Nếu Fein bảo trung vị là 28, ai đồng ý ạ? [Chờ ba giây rồi chuyển trang ngay khi có câu trả lời.]
+7. Cộng năm số rồi chia cho năm, ta được 28. Còn để tìm trung vị, mình xếp các số theo thứ tự và lấy số đứng giữa, tức là 6. Chỉ cần nghe cách tính, thầy cô đã biết bạn ấy nhầm ở bước nào.
+8. Khi bạn vừa nói xong, chờ lâu quá thì mất mạch suy nghĩ. Với máy chủ sẵn sàng, riêng bước phát giọng mất khoảng 0,55 đến 0,85 giây để nghe câu đầu. [Nếu được hỏi về toàn bộ hội thoại, mục tiêu trung vị khi chạy ổn định là dưới 2,5 giây.]
+9. Giờ mình xem thử trên sản phẩm nhé. Đây là câu em hỏi Fein ngay khi mở trang chủ.
+10. [Để khán giả đọc phụ đề.] Fein gợi ý mở danh mục khóa học. Mình thử đi theo gợi ý ấy nhé. [Video đã cắt gọn, không dùng để đo độ trễ.]
+11. Từ gợi ý của Fein, em mở danh mục rồi chọn Giải tích I. Mời thầy cô để ý phần lộ trình bên phải ở màn hình tiếp theo.
+12. Ngay từ đầu, em biết đến phút thứ nhất, giây thứ mười hai, mình sẽ phải giải thích khái niệm hàm số. Để xem một điểm dừng hoạt động ra sao, em mở lại bài mẫu thống kê lúc nãy.
+13. Đây là bài mẫu với lời giải soạn sẵn. [Phát video, không đọc theo phụ đề.] Mọi người để ý nhé, mình phải chọn cả con số lẫn lý do chọn nó.
+14. Đây là một ví dụ minh họa cho cách Fein hỏi tiếp. Em nói “cứ lấy số ở giữa”. Nhưng nếu đảo thứ tự năm số thì sao? Hóa ra em còn thiếu một điều kiện rất quan trọng, phải sắp xếp trước.
+15. Vậy thầy cô chuẩn bị những bài học này bằng cách nào? [Phát video.] Với đề cương LaTeX mẫu, AI đề xuất năm chương gồm 23 bài. Video đã lược thời gian chờ phân tích.
+16. LaTeX vừa rồi đang chờ duyệt. Còn đây là một môn khác, Điện tử cho Công nghệ thông tin. Khóa này đã dựng xong 24 bài.
+17. Giả sử một ví dụ hơi khó với sinh viên năm nhất. Thầy cô có thể sửa lại trong bản nháp trước khi mở lớp.
+18. Lớp mẫu chưa có bài nộp. Mời thầy cô xem nơi mình sẽ nhận kết quả. [Phát video.] Nếu lớp đã có bài nộp, thầy cô dùng những con số đó thế nào?
+19. Trong ví dụ này, mốc 5 phút 40 giây có tỷ lệ chưa đạt cao nhất. Nếu là người dạy, em sẽ mở lại đoạn đó và hỏi vài bạn xem các bạn đã suy luận thế nào.
+20. Trước khi đưa vào lớp, nhóm em đã kiểm tra những thao tác vừa trình bày, từ tạo khóa đến tua lại bài. Cả 75 bài kiểm thử tự động đều đạt. Còn người học có thấy hữu ích không?
+21. Trong 30 người học thử, 28 bạn đánh giá trải nghiệm tốt hoặc rất tốt. Nhưng khi hỏi kỹ hơn, nhóm em nhận được một góp ý đáng chú ý.
+22. Mười bạn thấy học với Fein lâu hơn xem video. Một người có thể vừa thích cách học này, vừa thấy nó tốn thời gian. Vậy thời gian bỏ thêm có giúp các bạn nhớ lâu hơn không?
+23. Với 50 bạn, mỗi ngày học ba bài, một tháng có 4.500 lượt học. Chi phí dự kiến là khoảng 1,22 triệu đồng. Tính cả hạ tầng, mỗi lượt hết khoảng 272 đồng.
+24. Nhóm em muốn mời thầy cô cùng thử với một lớp. Một nhóm xem video và làm trắc nghiệm, nhóm kia học cùng Fein. Sau 48 giờ, cả hai nhóm sẽ tự giải thích lại cùng một khái niệm, không dùng AI. Đó là cách nhóm em muốn kiểm chứng xem thời gian học thêm có đáng không.

@@ -1,0 +1,106 @@
+[
+  {
+    "name": "all_special_letters",
+    "input": "Xét tập hợp ℤ và biến w, h, k, o, ô, ơ, j, i, z.",
+    "mustContain": ["dét", "đáp liu", "hát", "ca", "o", "ô", "ơ", "di", "i"],
+    "mustNotContain": ["hắt", "vê kép"]
+  },
+  {
+    "name": "derivative_du_dx",
+    "input": "Đạo hàm của hàm số u là $\\frac{du}{dx}$",
+    "mustContain": ["đê u trên đê ích"],
+    "mustNotContain": [" du "]
+  },
+  {
+    "name": "integral_by_parts",
+    "input": "Áp dụng công thức $\\int u\\,dv = uv - \\int v\\,du$",
+    "mustContain": ["tích phân của", "u đê vê", "u vê", "vê đê u"],
+    "mustNotContain": ["du", "dv", "uv"]
+  },
+  {
+    "name": "plain_text_du_dx",
+    "input": "Đạo hàm du/dx trong phương trình tuyến tính",
+    "mustContain": ["đê u trên đê ích"]
+  },
+  {
+    "name": "vietnamese_du_lich_preserved",
+    "input": "Chúng ta đi du lịch cuối tuần.",
+    "mustContain": ["du lịch"],
+    "mustNotContain": ["đê u"]
+  },
+  {
+    "name": "english_terms_preserved",
+    "input": "Khái niệm Dynamic Programming và Eigenvalue rất quan trọng.",
+    "mustContain": ["dynamic programming", "eigenvalue"]
+  },
+  {
+    "name": "linear_equation_ax_plus_b",
+    "input": "Giải phương trình ax + b = 0",
+    "mustContain": ["a ích cộng bê bằng không"]
+  },
+  {
+    "name": "nested_frac_three_levels",
+    "input": "Tính giá trị $\\frac{\\frac{a+1}{b}}{c+d}$",
+    "mustContain": ["a cộng một trên bê", "tất cả trên", "xê cộng đê"]
+  },
+  {
+    "name": "binomial_coefficient",
+    "input": "Số cách chọn là $\\binom{n}{k}$",
+    "mustContain": ["tổ hợp chập ca của nờ"]
+  },
+  {
+    "name": "combinatorics_cnk_ank",
+    "input": "Ta có $C_n^k$ và $A_{n}^{k}$ trong xác suất.",
+    "mustContain": ["tổ hợp chập ca của nờ", "chỉnh hợp chập ca của nờ"]
+  },
+  {
+    "name": "matrix_bmatrix",
+    "input": "Xét $A = \\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}$",
+    "mustContain": ["ma trận", "hàng một", "hàng hai"]
+  },
+  {
+    "name": "determinant_vmatrix",
+    "input": "Tính $\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}$",
+    "mustContain": ["định thức cấp hai", "hàng một", "hàng hai"]
+  },
+  {
+    "name": "multi_token_exponent",
+    "input": "Ta xét biểu thức $x^{2n+1}$",
+    "mustContain": ["ích mũ hai nờ cộng một"]
+  },
+  {
+    "name": "limit_to_zero",
+    "input": "Tính $\\lim_{x \\to 0} \\frac{\\sin x}{x}$",
+    "mustContain": ["giới hạn khi ích tiến tới không", "sin ích trên ích"]
+  },
+  {
+    "name": "definite_integral",
+    "input": "Tính $\\int_{0}^{1} x^2 dx$",
+    "mustContain": ["tích phân từ không đến một của", "ích bình phương", "đê ích"]
+  },
+  {
+    "name": "second_derivative",
+    "input": "Xét đạo hàm cấp hai $\\frac{d^2 u}{dx^2}$",
+    "mustContain": ["đê bình phương u trên đê ích bình phương"]
+  },
+  {
+    "name": "partial_derivative",
+    "input": "Tính $\\frac{\\partial u}{\\partial x}$",
+    "mustContain": ["đạo hàm riêng của u theo ích"]
+  },
+  {
+    "name": "nth_root_nested",
+    "input": "Tính $\\sqrt[3]{\\frac{x+1}{y}}$",
+    "mustContain": ["căn bậc ba của", "ích cộng một trên y"]
+  },
+  {
+    "name": "indexed_variables",
+    "input": "Giả sử f(x_1) = f(x_2)",
+    "mustContain": ["ép ích một bằng ép ích hai"]
+  },
+  {
+    "name": "course_code_uses_code_letters",
+    "input": "Học phần MI1144E có ba tín chỉ.",
+    "mustContain": ["em ai một một bốn bốn i"]
+  }
+]

@@ -1,0 +1,20 @@
+﻿[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Segoe UI,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+Style: Step,Segoe UI,34,&H00C6E97B,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:06.40,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  1/5
+Dialogue: 0,0:00:00.00,0:00:06.40,Main,,0,0,0,,{\pos(377,1020)}Mở Thư viện bài giảng trong phòng giảng viên.
+Dialogue: 0,0:00:06.40,0:00:12.80,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  2/5
+Dialogue: 0,0:00:06.40,0:00:12.80,Main,,0,0,0,,{\pos(377,1020)}Chuyển sang Hộp thư báo cáo.
+Dialogue: 0,0:00:12.80,0:00:19.20,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  3/5
+Dialogue: 0,0:00:12.80,0:00:19.20,Main,,0,0,0,,{\pos(377,1020)}Làm mới để kiểm tra kết quả học viên vừa gửi.
+Dialogue: 0,0:00:19.20,0:00:25.60,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  4/5
+Dialogue: 0,0:00:19.20,0:00:25.60,Main,,0,0,0,,{\pos(377,1020)}Chọn Báo cáo bên cạnh bài giảng cần xem.
+Dialogue: 0,0:00:25.60,0:00:32.00,Step,,0,0,0,,{\pos(48,1020)}BÁO CÁO  5/5
+Dialogue: 0,0:00:25.60,0:00:32.00,Main,,0,0,0,,{\pos(377,1020)}Bài mẫu chưa có bài nộp. Kết quả sẽ hiện ở đây khi học xong.

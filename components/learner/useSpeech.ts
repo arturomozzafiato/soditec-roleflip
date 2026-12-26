@@ -1,18 +1,17 @@
 'use client';
 
-import {
-  acceptedFeinVoiceSelection,
-  feinVoiceKey,
-  normalizeFeinVoiceId,
-  northernDeviceVoice,
-} from '@/lib/fein-voices';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
 import {
+  ProsodyTurnAnalyzer,
+  startMicProsodyMonitor,
+  type MicProsodyMonitor,
+} from '@/lib/speech-prosody-detector';
+import {
   ensureFeinGpuAwake,
+  getFeinGpuWakeSnapshot,
   markFeinGpuVerifiedAwake,
   useFeinGpuWakeState,
 } from '@/lib/use-fein-gpu-wake';
-import sampleAudio from '@/lib/sample-audio.json';
 import { useEffect, useRef, useState } from 'react';
 import { startVBeeStream } from './vbee-stream';
 
@@ -84,10 +83,8 @@ export function useSpeech(
   const [activeAudio, setActiveAudio] = useState<HTMLAudioElement | null>(null);
   const outputContext = useRef<AudioContext | null>(null);
   const outputFrame = useRef(0);
-  const boundaryTimer = useRef(0);
   const doneSpeaking = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState('');
-  const [voice, setVoice] = useState<SpeechSynthesisVoice | null>(null);
   const active = useRef<Recognition | MediaRecorder | null>(null);
   const tracks = useRef<MediaStream | null>(null);
   const liveInput = useRef<{ stop(): void } | null>(null);
@@ -98,7 +95,9 @@ export function useSpeech(
   const audioURL = useRef('');
   const timer = useRef<number | undefined>(undefined);
   const silenceTimer = useRef<number | undefined>(undefined);
+  const prosodyMonitor = useRef<MicProsodyMonitor | null>(null);
   const meter = useRef<AudioContext | null>(null);
+  const ttsBlobCache = useRef<Map<string, Blob>>(new Map());
   const generation = useRef(0);
   const busy = useRef(false);
   const preferRecording = useRef(false);
@@ -108,6 +107,8 @@ export function useSpeech(
 
   function closeTracks() {
     clearInterval(silenceTimer.current);
+    prosodyMonitor.current?.stop();
+    prosodyMonitor.current = null;
     if (meter.current && meter.current.state !== 'closed') void meter.current.close().catch(() => {});
     meter.current = null;
     tracks.current?.getTracks().forEach((track) => track.stop());
@@ -118,13 +119,11 @@ export function useSpeech(
     doneSpeaking.current = null;
     done?.();
     cancelAnimationFrame(outputFrame.current);
-    window.clearTimeout(boundaryTimer.current);
     const context = outputContext.current;
     outputContext.current = null;
     if (context && context.state !== 'closed') void context.close().catch(() => {});
     setSpeaking(false);
     setLevel(0);
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     outputRequest.current?.abort();
     outputRequest.current = null;
     audio.current?.pause();
@@ -150,15 +149,6 @@ export function useSpeech(
     silence();
   }
 
-  useEffect(() => {
-    if (!('speechSynthesis' in window)) return;
-    const synth = window.speechSynthesis;
-    const update = () =>
-      setVoice(northernDeviceVoice(synth.getVoices()) ?? null);
-    update();
-    synth.addEventListener('voiceschanged', update);
-    return () => synth.removeEventListener('voiceschanged', update);
-  }, []);
   useEffect(() => {
     setPhase('idle');
     setNotice('');
@@ -193,130 +183,91 @@ export function useSpeech(
       outputFrame.current = requestAnimationFrame(tick);
     } catch { /* Native media playback remains available. */ }
   }
-  async function speak(text: string, recording?: string, helpTicket?: string) {
+  async function speak(text: string, helpTicket?: string, skipFirstClause = false) {
     if (mode !== 'voice') return;
     cancel();
     setPhase('idle');
-    const sample = recording ?? (sampleAudio as Record<string, string>)[text];
-    if (!sample && !services.tts && !voice) return;
+    if (services.ttsEngine !== 'custom') return;
     const controller = new AbortController();
     outputRequest.current = controller;
     setSpeaking(true);
     try {
-      if (sample || services.tts) {
-        const rawStoredVoice = localStorage.getItem(feinVoiceKey);
-        const preferredVoice = rawStoredVoice
-          ? acceptedFeinVoiceSelection(rawStoredVoice) || normalizeFeinVoiceId(rawStoredVoice)
-          : undefined;
-        const directSample =
-          services.ttsEngine !== 'custom' && !(services.ttsEngine === 'vbee' && preferredVoice)
-            ? sample
-            : undefined;
-
-        const playPreloadedOrUrl = async (
-          source: string | { player: HTMLAudioElement; blobUrl: string },
-          revokeAfter: boolean,
-        ) => {
-          const urlStr = typeof source === 'string' ? source : source.blobUrl;
-          if (controller.signal.aborted) {
-            if (revokeAfter && urlStr) URL.revokeObjectURL(urlStr);
-            return;
-          }
-          if (audioURL.current) URL.revokeObjectURL(audioURL.current);
-          audioURL.current = revokeAfter ? urlStr : '';
-          const player = typeof source === 'string' ? new Audio(source) : source.player;
-          audio.current = player;
-          setActiveAudio(player);
-          setLevel(8);
-          await new Promise<void>((resolve, reject) => {
-            doneSpeaking.current = resolve;
-            player.onended = () => resolve();
-            player.onerror = () => reject(new Error());
-            void player.play().catch(reject);
-          });
-        };
-
-        if (directSample) {
-          await playPreloadedOrUrl(directSample, false);
-        } else {
-          if (services.ttsEngine === 'custom') {
-            await ensureFeinGpuAwake();
-            if (controller.signal.aborted) return;
-          }
-          // Pipelined Full-Sentence Streaming: synthesize Sentence 1 and pre-decode Sentence 2+ in parallel!
-          const clauses = splitIntoStreamingClauses(text);
-          const fetchClausePlayer = async (
-            clause: string,
-          ): Promise<{ player: HTMLAudioElement; blobUrl: string } | null> => {
-            const response = await fetch('/api/tts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                sessionId,
-                text,
-                ...(clauses.length > 1 ? { clause } : {}),
-                helpTicket,
-                voice: preferredVoice,
-                stream: false,
-              }),
-              signal: controller.signal,
-            });
-            if (!response.ok) return null;
-            if (services.ttsEngine === 'custom') markFeinGpuVerifiedAwake();
-            const blob = await response.blob();
-            if (!blob.size || controller.signal.aborted) return null;
-            const blobUrl = URL.createObjectURL(blob);
-            const player = new Audio(blobUrl);
-            player.preload = 'auto';
-            try {
-              player.load();
-            } catch {
-              // ignore
-            }
-            return { player, blobUrl };
-          };
-
-          let nextPromise: Promise<{ player: HTMLAudioElement; blobUrl: string } | null> | null = clauses[0]
-            ? fetchClausePlayer(clauses[0])
-            : null;
-
-          for (let idx = 0; idx < clauses.length; idx++) {
-            const currentItem = await nextPromise;
-            if (controller.signal.aborted) {
-              if (currentItem) URL.revokeObjectURL(currentItem.blobUrl);
-              return;
-            }
-            nextPromise = idx + 1 < clauses.length ? fetchClausePlayer(clauses[idx + 1]) : null;
-
-            if (!currentItem) {
-              if (idx === 0 && sample && services.ttsEngine !== 'custom') {
-                await playPreloadedOrUrl(sample, false);
-                break;
-              }
-              throw new Error();
-            }
-            await playPreloadedOrUrl(currentItem, true);
-          }
+      const playPreloaded = async ({ player, blobUrl }: { player: HTMLAudioElement; blobUrl: string }) => {
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(blobUrl);
+          return;
         }
-      } else if (voice) {
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'vi-VN';
-        utterance.voice = voice;
-        utterance.onboundary = () => {
-          if (controller.signal.aborted) return;
-          setLevel(7);
-          clearTimeout(boundaryTimer.current);
-          boundaryTimer.current = window.setTimeout(() => setLevel(1), 105);
-        };
+        if (audioURL.current) URL.revokeObjectURL(audioURL.current);
+        audioURL.current = blobUrl;
+        audio.current = player;
+        setActiveAudio(player);
+        setLevel(8);
         await new Promise<void>((resolve, reject) => {
           doneSpeaking.current = resolve;
-          utterance.onend = () => resolve();
-          utterance.onerror = event => {
-            if (['canceled','interrupted'].includes(event.error)) resolve();
-            else reject(new Error());
-          };
-          window.speechSynthesis.speak(utterance);
+          player.onended = () => resolve();
+          player.onerror = () => reject(new Error());
+          void player.play().catch(reject);
         });
+      };
+
+      await ensureFeinGpuAwake();
+      if (controller.signal.aborted) return;
+      // Pipelined Full-Sentence Streaming: synthesize Sentence 1 and pre-decode Sentence 2+ in parallel!
+      const allClauses = splitIntoStreamingClauses(text);
+      const clauses = skipFirstClause && allClauses.length > 1 ? allClauses.slice(1) : allClauses;
+      const fetchClausePlayer = async (
+        clause: string,
+      ): Promise<{ player: HTMLAudioElement; blobUrl: string } | null> => {
+        const cKey = `linh|${clause}`;
+        let blob = ttsBlobCache.current.get(cKey) || null;
+        if (!blob) {
+          const response = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId,
+              text,
+              ...(allClauses.length > 1 ? { clause } : {}),
+              helpTicket,
+              stream: false,
+            }),
+            signal: controller.signal,
+          });
+          if (!response.ok) return null;
+          markFeinGpuVerifiedAwake();
+          blob = await response.blob();
+          if (!blob.size || controller.signal.aborted) return null;
+          if (ttsBlobCache.current.size >= 36) {
+            const oldest = ttsBlobCache.current.keys().next().value;
+            if (oldest) ttsBlobCache.current.delete(oldest);
+          }
+          ttsBlobCache.current.set(cKey, blob);
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const player = new Audio(blobUrl);
+        player.preload = 'auto';
+        try {
+          player.load();
+        } catch {
+          // ignore
+        }
+        return { player, blobUrl };
+      };
+
+      let nextPromise: Promise<{ player: HTMLAudioElement; blobUrl: string } | null> | null = clauses[0]
+        ? fetchClausePlayer(clauses[0])
+        : null;
+
+      for (let idx = 0; idx < clauses.length; idx++) {
+        const currentItem = await nextPromise;
+        if (controller.signal.aborted) {
+          if (currentItem) URL.revokeObjectURL(currentItem.blobUrl);
+          return;
+        }
+        nextPromise = idx + 1 < clauses.length ? fetchClausePlayer(clauses[idx + 1]) : null;
+
+        if (!currentItem) throw new Error();
+        await playPreloaded(currentItem);
       }
     } catch {
       if (!controller.signal.aborted) setNotice('Chưa phát được giọng đọc. Bạn có thể đọc lời Fein hoặc nhấn Nghe lại.');
@@ -341,21 +292,36 @@ export function useSpeech(
       analyser.fftSize = 1024;
       context.createMediaStreamSource(stream).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
+      const prosody = new ProsodyTurnAnalyzer();
       let speakingSamples = 0;
       let lastSpeech = 0;
+      let ambientSum = 0;
+      let ambientFrames = 0;
+      let threshold = 0.022;
       void context.resume().catch(() => {});
       silenceTimer.current = window.setInterval(() => {
         analyser.getFloatTimeDomainData(samples);
-        let energy = 0;
-        for (const sample of samples) energy += sample * sample;
-        if (Math.sqrt(energy / samples.length) > 0.022) {
-          speakingSamples++;
-          lastSpeech = performance.now();
-        } else if (speakingSamples >= 6 && performance.now() - lastSpeech >= 950) {
-          clearInterval(silenceTimer.current);
-          stop();
+        const now = performance.now();
+        const pf = prosody.pushPcmFrame(samples, context.sampleRate, now);
+        const rms = pf.rms;
+        if (ambientFrames < 3) {
+          ambientSum += rms;
+          ambientFrames++;
+          if (ambientFrames === 3) {
+            threshold = Math.max(0.016, Math.min(0.036, (ambientSum / 3) * 2.4));
+          }
         }
-      }, 50);
+        if (rms > threshold) {
+          speakingSamples++;
+          lastSpeech = now;
+        } else if (speakingSamples >= 4) {
+          const requiredSilenceMs = prosody.adjustWaitMs(600, true);
+          if (now - lastSpeech >= requiredSilenceMs) {
+            clearInterval(silenceTimer.current);
+            stop();
+          }
+        }
+      }, 45);
     } catch {
       /* The recording can still be submitted using the stop button. */
     }
@@ -366,13 +332,17 @@ export function useSpeech(
     busy.current = true;
     const token = ++generation.current;
     const current = () => generation.current === token;
-    // If Sâu Fein's GPU voice model is sleeping, play the 12-15s waking animation first before opening voice/dictation!
-    if (services.ttsEngine === 'custom') {
+    // Gate microphone until Fein's GPU voice engine is awake (show waking state, do NOT capture voice yet)
+    if (services.ttsEngine === 'custom' && getFeinGpuWakeSnapshot().powerState !== 'awake') {
+      setNotice('🌅 Sâu Fein đang thức dậy, vui lòng chờ giây lát trước khi nói…');
       await ensureFeinGpuAwake();
       if (!current()) {
         busy.current = false;
         return;
       }
+      setNotice('');
+    } else if (services.ttsEngine === 'custom') {
+      void ensureFeinGpuAwake();
     }
     const done = () => {
       if (!current()) return;
@@ -432,12 +402,20 @@ export function useSpeech(
       }
       const host = window as SpeechWindow;
       const Factory = host.SpeechRecognition || host.webkitSpeechRecognition;
-      if (Factory && (!services.stt || preferBrowser.current) && !preferRecording.current) {
+      if (Factory && !preferRecording.current) {
         const recognition = new Factory();
         let latestText = '';
         let pauseCommitTimer = 0;
         let committed = false;
         let failed = false;
+        // Start passive pitch & energy contour monitor so monotone hesitation hums ("ờờờ...") extend wait automatically
+        void startMicProsodyMonitor().then((mon) => {
+          if (!current() || committed || failed) {
+            mon.stop();
+            return;
+          }
+          prosodyMonitor.current = mon;
+        });
         active.current = recognition;
         recognition.lang = 'vi-VN';
         recognition.continuous = true;
@@ -471,7 +449,10 @@ export function useSpeech(
           // CRITICAL: Check ONLY whether the LAST segment is finalized (never `results.some`!),
           // plus semantic Vietnamese incomplete-clause protection so mid-sentence pauses never cut off!
           const lastSegmentIsFinal = results.length > 0 && results[results.length - 1].isFinal;
-          const waitMs = computeSpeechEndWaitMs(latestText, lastSegmentIsFinal);
+          const baseWaitMs = computeSpeechEndWaitMs(latestText, lastSegmentIsFinal);
+          const waitMs = prosodyMonitor.current
+            ? prosodyMonitor.current.analyzer.adjustWaitMs(baseWaitMs, lastSegmentIsFinal)
+            : baseWaitMs;
           pauseCommitTimer = window.setTimeout(commitNow, waitMs);
         };
         recognition.onerror = (event) => {
@@ -523,7 +504,15 @@ export function useSpeech(
       const format = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((type) =>
         MediaRecorder.isTypeSupported(type),
       );
-      const recorder = new MediaRecorder(stream, format ? { mimeType: format } : undefined);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(
+          stream,
+          format ? { mimeType: format, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 },
+        );
+      } catch {
+        recorder = new MediaRecorder(stream, format ? { mimeType: format } : undefined);
+      }
       const chunks: Blob[] = [];
       active.current = recorder;
       recorder.ondataavailable = (event) => {
@@ -596,6 +585,37 @@ export function useSpeech(
       );
     }
   }
+  async function prefetch(text: string) {
+    if (services.ttsEngine !== 'custom' || !sessionId || !text.trim()) return;
+    const clauses = splitIntoStreamingClauses(text);
+    const first = clauses[0];
+    if (!first) return;
+    const cKey = `linh|${first}`;
+    if (ttsBlobCache.current.has(cKey)) return;
+    try {
+      const response = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          text,
+          ...(clauses.length > 1 ? { clause: first } : {}),
+          stream: false,
+        }),
+      });
+      if (!response.ok) return;
+      const blob = await response.blob();
+      if (blob.size) {
+        if (ttsBlobCache.current.size >= 36) {
+          const oldest = ttsBlobCache.current.keys().next().value;
+          if (oldest) ttsBlobCache.current.delete(oldest);
+        }
+        ttsBlobCache.current.set(cKey, blob);
+      }
+    } catch {
+      // prefetch is best-effort
+    }
+  }
   return {
     phase,
     heard,
@@ -606,8 +626,9 @@ export function useSpeech(
     sleeping: gpuWake.powerState === 'sleeping',
     waking: gpuWake.powerState === 'waking',
     wakeProgress: gpuWake.wakeProgress,
-    canRead: Boolean(voice) || services.tts,
+    canRead: services.ttsEngine === 'custom',
     speak,
+    prefetch,
     start,
     stop,
   };

@@ -13,6 +13,7 @@ export type Checkpoint = {
   note: string;
   choices?: string[];
   correctIndex?: number;
+  choiceExplanations?: string[];
   explanation?: string;
   fallacy?: string;
 };
@@ -104,6 +105,7 @@ export interface Lesson extends StudentLesson {
   courseId?: string;
   chapterTitle?: string;
   voiceCode?: string;
+  feinVoiceVersion?: string;
   generatedScenes?: GeneratedScene[];
   transcriptRenderedSignature?: string;
 }
@@ -223,6 +225,7 @@ export interface StudentSession {
   userEmail?: string;
   turns: Turn[];
   completed: string[];
+  lastPositionSec?: number;
   finishedAt: string | null;
   reviews?: Record<string, TeacherReview>;
   personalReport?: PersonalReportSummary;

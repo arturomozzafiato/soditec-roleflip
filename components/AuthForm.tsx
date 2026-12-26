@@ -10,32 +10,50 @@ import {
   Eye,
   EyeOff,
   Mail,
-  Settings2,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import { api, json, message } from './api';
-import { SoDiTECxRoleFlipBrand } from './RoleFlipLogo';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import type { PublicUser } from '@/lib/users';
 
-interface OAuthProviderStatus {
-  googleRedirectReady: boolean;
-  googlePopupReady: boolean;
-  googleClientId: string | null;
-  firebaseGoogleReady?: boolean;
-  firebaseConfig?: {
-    apiKey: string;
-    authDomain: string;
-    projectId: string;
-  } | null;
-  hustRedirectReady: boolean;
-  microsoftClientId: string | null;
-  microsoftTenantId: string;
-  canConfigureInUi: boolean;
-  callbackUrls: {
-    origin: string;
-    google: string;
-    hust: string;
+import type { publicOAuthProviderStatus } from '@/lib/oauth';
+
+type OAuthProviderStatus = ReturnType<typeof publicOAuthProviderStatus>;
+type FirebaseConfig = NonNullable<OAuthProviderStatus['firebaseConfig']>;
+type FirebasePopup = () => Promise<string>;
+
+let firebaseModules: Promise<[Record<string, unknown>, Record<string, unknown>]> | undefined;
+
+async function prepareFirebasePopup(config: FirebaseConfig): Promise<FirebasePopup> {
+  const appUrl = 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
+  const authUrl = 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
+  firebaseModules ??= Promise.all([
+    import(/* webpackIgnore: true */ appUrl),
+    import(/* webpackIgnore: true */ authUrl),
+  ]).catch((err) => {
+    firebaseModules = undefined;
+    throw err;
+  });
+  const [appModule, authModule] = await firebaseModules;
+  const getApps = appModule.getApps as () => unknown[];
+  const initializeApp = appModule.initializeApp as (cfg: FirebaseConfig) => unknown;
+  const getApp = appModule.getApp as () => unknown;
+  const getAuth = authModule.getAuth as (app: unknown) => unknown;
+  const GoogleAuthProvider = authModule.GoogleAuthProvider as new () => {
+    setCustomParameters: (params: Record<string, string>) => void;
+  };
+  const signInWithPopup = authModule.signInWithPopup as (
+    auth: unknown,
+    provider: InstanceType<typeof GoogleAuthProvider>,
+  ) => Promise<{ user: { getIdToken: () => Promise<string> } }>;
+  const auth = getAuth(getApps().length ? getApp() : initializeApp(config));
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return async () => {
+    const { user } = await signInWithPopup(auth, provider);
+    return user.getIdToken();
   };
 }
 
@@ -60,7 +78,6 @@ declare global {
               shape?: 'pill' | 'rectangular';
             },
           ) => void;
-          prompt: () => void;
         };
       };
     };
@@ -80,18 +97,31 @@ function previewMssv(email: string): string | null {
   return null;
 }
 
-export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: string }) {
+export default function AuthForm({
+  defaultRedirect = '/',
+  initialProviders,
+  demoEnabled = false,
+}: {
+  defaultRedirect?: string;
+  initialProviders: OAuthProviderStatus;
+  demoEnabled?: boolean;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get('next') || defaultRedirect;
   const queryError = searchParams.get('error') || '';
-  const initialSetup = searchParams.get('setup');
+  const initialSetup = searchParams.get('oauth_setup') === '1' ? searchParams.get('setup') : null;
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [setupFlow, setSetupFlow] = useState<'none' | 'google' | 'hust'>(
     initialSetup === 'google' || initialSetup === 'hust' ? initialSetup : 'none',
   );
-  const [providerStatus, setProviderStatus] = useState<OAuthProviderStatus | null>(null);
+  const [providerStatus, setProviderStatus] = useState(initialProviders);
+  const [firebasePopup, setFirebasePopup] = useState<FirebasePopup | null>(null);
+  const [firebaseLoadFailed, setFirebaseLoadFailed] = useState(false);
+  const [firebaseLoadAttempt, setFirebaseLoadAttempt] = useState(0);
+  const useGsiButton = providerStatus.googlePopupReady && !providerStatus.googleRedirectReady;
+  const firebaseConfig = providerStatus.googleRedirectReady || useGsiButton ? null : providerStatus.firebaseConfig;
 
   // Email/Password state
   const [email, setEmail] = useState('');
@@ -109,11 +139,11 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
   const [copiedUri, setCopiedUri] = useState('');
 
   // Live OAuth setup form inputs (localhost / admin)
-  const [cfgGoogleId, setCfgGoogleId] = useState('');
+  const [cfgGoogleId, setCfgGoogleId] = useState(initialProviders.googleClientId || '');
   const [cfgGoogleSecret, setCfgGoogleSecret] = useState('');
-  const [cfgMsId, setCfgMsId] = useState('');
+  const [cfgMsId, setCfgMsId] = useState(initialProviders.microsoftClientId || '');
   const [cfgMsSecret, setCfgMsSecret] = useState('');
-  const [cfgMsTenant, setCfgMsTenant] = useState('organizations');
+  const [cfgMsTenant, setCfgMsTenant] = useState(initialProviders.microsoftTenantId);
 
   const gsiButtonRef = useRef<HTMLDivElement | null>(null);
 
@@ -121,9 +151,11 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
     (user: PublicUser) => {
       window.dispatchEvent(new CustomEvent('rf-auth-change', { detail: { user } }));
       const rawNext = searchParams.get('next');
+      const safeNext =
+        rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null;
       const destination =
-        rawNext && !(rawNext.startsWith('/teacher') && user.role !== 'teacher')
-          ? rawNext
+        safeNext && !(safeNext.startsWith('/teacher') && user.role !== 'teacher')
+          ? safeNext
           : user.role === 'teacher'
             ? '/teacher'
             : defaultRedirect;
@@ -138,26 +170,19 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
   }, [queryError]);
 
   useEffect(() => {
+    if (!firebaseConfig) return;
     let active = true;
-    fetch('/api/auth/providers', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: OAuthProviderStatus | null) => {
-        if (!active || !data) return;
-        setProviderStatus(data);
-        if (data.googleClientId) setCfgGoogleId(data.googleClientId);
-        if (data.microsoftClientId) setCfgMsId(data.microsoftClientId);
-        if (data.microsoftTenantId) setCfgMsTenant(data.microsoftTenantId);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+    prepareFirebasePopup(firebaseConfig).then(
+      (popup) => { if (active) setFirebasePopup(() => popup); },
+      () => { if (active) setFirebaseLoadFailed(true); },
+    );
+    return () => { active = false; };
+  }, [firebaseConfig, firebaseLoadAttempt]);
 
   // Support Client-ID-only Google Identity Services (when GOOGLE_CLIENT_ID is set without GOOGLE_CLIENT_SECRET)
   useEffect(() => {
     if (
-      !providerStatus?.googlePopupReady ||
+      !providerStatus.googlePopupReady ||
       providerStatus.googleRedirectReady ||
       !providerStatus.googleClientId ||
       setupFlow !== 'none'
@@ -215,72 +240,27 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
     script.defer = true;
     script.onload = initGsi;
     document.head.appendChild(script);
-  }, [finishSignIn, providerStatus, setupFlow]);
+  }, [finishSignIn, mode, providerStatus, setupFlow]);
 
-  async function signInViaFirebasePopup(kind: 'google' | 'microsoft') {
-    const fbCfg = providerStatus?.firebaseConfig;
-    if (!fbCfg) return false;
+  async function signInViaFirebasePopup() {
+    if (!firebasePopup) return;
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
-      const appModUrl = 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
-      const authModUrl = 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
-      // Dynamic runtime ESM import from Google gstatic CDN (zero bundle bloat)
-      const importRuntime = new Function('u', 'return import(u)') as (u: string) => Promise<Record<string, unknown>>;
-      const appMod = await importRuntime(appModUrl);
-      const authMod = await importRuntime(authModUrl);
-      const getApps = appMod.getApps as () => unknown[];
-      const initializeApp = appMod.initializeApp as (c: unknown) => unknown;
-      const getApp = appMod.getApp as () => unknown;
-      const app = getApps().length ? getApp() : initializeApp(fbCfg);
-      const getAuth = authMod.getAuth as (a: unknown) => unknown;
-      const signInWithPopup = authMod.signInWithPopup as (
-        a: unknown,
-        p: unknown,
-      ) => Promise<{ user: { getIdToken: () => Promise<string> } }>;
-
-      let provider: { setCustomParameters?: (p: Record<string, string>) => void };
-      if (kind === 'google') {
-        const GoogleAuthProvider = authMod.GoogleAuthProvider as new () => {
-          setCustomParameters: (p: Record<string, string>) => void;
-        };
-        provider = new GoogleAuthProvider();
-        provider.setCustomParameters?.({ prompt: 'select_account' });
-      } else {
-        const OAuthProvider = authMod.OAuthProvider as new (id: string) => {
-          setCustomParameters: (p: Record<string, string>) => void;
-        };
-        provider = new OAuthProvider('microsoft.com');
-        provider.setCustomParameters?.({
-          prompt: 'select_account',
-          domain_hint: 'sis.hust.edu.vn',
-        });
-      }
-
-      const auth = getAuth(app);
-      const cred = await signInWithPopup(auth, provider);
-      const firebaseIdToken = await cred.user.getIdToken();
+      const firebaseIdToken = await firebasePopup();
       const { user } = await api<{ user: PublicUser }>(
         '/api/auth/oauth',
-        json('POST', {
-          provider: kind === 'google' ? 'firebase_google' : 'firebase_hust',
-          firebaseIdToken,
-        }),
+        json('POST', { provider: 'firebase_google', firebaseIdToken }),
       );
       finishSignIn(user);
-      return true;
     } catch (err) {
-      const errCode = (err as { code?: string })?.code || '';
+      const errCode = (err as { code?: string })?.code;
       if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') {
         setError('Bạn đã đóng cửa sổ xác thực trước khi hoàn tất.');
-      } else if (errCode === 'auth/operation-not-allowed' && kind === 'microsoft') {
-        if (providerStatus?.canConfigureInUi) setSetupFlow('hust');
-        else setError('Cổng Microsoft 365 chưa được bật trong cấu hình dự án.');
+      } else if (errCode === 'auth/popup-blocked') {
+        setError('Trình duyệt đã chặn cửa sổ đăng nhập Google. Hãy cho phép cửa sổ bật lên và thử lại.');
       } else {
         setError(message(err));
       }
-      return true;
     } finally {
       setBusy(false);
     }
@@ -289,28 +269,21 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
   function startGoogleRealSso() {
     setError('');
     setNotice('');
-    if (providerStatus?.googleRedirectReady) {
+    if (providerStatus.googleRedirectReady) {
       setBusy(true);
       const target =
         '/api/auth/google' +
         (nextPath && nextPath !== '/' ? `?next=${encodeURIComponent(nextPath)}` : '');
       window.location.assign(target);
-      return;
-    }
-    if (providerStatus?.firebaseGoogleReady) {
-      void signInViaFirebasePopup('google');
-      return;
-    }
-    if (providerStatus?.googlePopupReady && window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
-      return;
-    }
-    if (providerStatus?.canConfigureInUi) {
+    } else if (firebasePopup) {
+      void signInViaFirebasePopup();
+    } else if (firebaseLoadFailed) {
+      setFirebaseLoadFailed(false);
+      setFirebaseLoadAttempt((attempt) => attempt + 1);
+    } else if (!firebaseConfig && providerStatus.canConfigureInUi) {
       setSetupFlow('google');
-    } else {
-      setError(
-        'Quản trị viên chưa khai báo GOOGLE_CLIENT_ID trên máy chủ. Vui lòng đăng nhập bằng Email & Mật khẩu.',
-      );
+    } else if (!firebaseConfig) {
+      setError('Đăng nhập Google hiện chưa kích hoạt. Bạn có thể dùng email và mật khẩu.');
     }
   }
 
@@ -353,7 +326,9 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
             googleClientSecret: cfgGoogleSecret.trim(),
           }),
         );
-        setProviderStatus((prev) => (prev ? { ...prev, ...updated } : updated));
+        setFirebasePopup(null);
+        setFirebaseLoadFailed(false);
+        setProviderStatus(updated);
         if (updated.googleRedirectReady) {
           const target =
             '/api/auth/google' +
@@ -390,7 +365,9 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
             microsoftTenantId: cfgMsTenant.trim() || 'organizations',
           }),
         );
-        setProviderStatus((prev) => (prev ? { ...prev, ...updated } : updated));
+        setFirebasePopup(null);
+        setFirebaseLoadFailed(false);
+        setProviderStatus(updated);
         if (updated.hustRedirectReady) {
           const params = new URLSearchParams();
           if (nextPath && nextPath !== '/') params.set('next', nextPath);
@@ -443,64 +420,42 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
   }
 
   const detectedMssv = previewMssv(email);
+  const loadingGoogle = Boolean(firebaseConfig && !firebasePopup && !firebaseLoadFailed);
+  const hustReady = providerStatus.hustRedirectReady;
   const googleCallbackUri =
     providerStatus?.callbackUrls.google || 'http://127.0.0.1:3167/api/auth/google/callback';
   const hustCallbackUri =
     providerStatus?.callbackUrls.hust || 'http://127.0.0.1:3167/api/auth/hust/callback';
 
   return (
-    <div className="sd-auth-shell">
-      <div className="sd-auth-card">
-        <div className="sd-auth-head">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <SoDiTECxRoleFlipBrand height={26} compact />
-            {providerStatus?.canConfigureInUi && setupFlow === 'none' && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setSetupFlow('google')}
-                title="Cấu hình Client ID cho Google Gmail & Microsoft 365 Bách khoa"
-                style={{ fontSize: '0.75rem', padding: '4px 10px' }}
-              >
-                <Settings2 size={13} /> Kết nối OAuth
-              </button>
-            )}
-          </div>
-          <h1>{mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h1>
-          <p>Sử dụng Google, Microsoft 365 Bách khoa hoặc Email.</p>
+    <div className={`sd-auth-shell ${mode === 'login' ? 'sd-auth-ambient-login' : 'sd-auth-ambient-register'}`}>
+      <div className="sd-auth-card sd-reveal" style={{ padding: '22px 24px' }}>
+        <div className="sd-auth-head" style={{ marginBottom: 14 }}>
+          <h1 style={{ fontSize: '1.45rem' }}>{mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h1>
+          <p style={{ fontSize: '0.86rem' }}>Học tập cùng trợ lý AI Fein trên RoleFlip.</p>
         </div>
 
-        <div className="sd-auth-segment" role="tablist" aria-label="Chế độ tài khoản">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login' && setupFlow === 'none'}
-            className={mode === 'login' && setupFlow === 'none' ? 'active' : ''}
-            onClick={() => {
-              setMode('login');
+        <div className="mb-3 flex justify-center">
+          <GlassTabs<'login' | 'register'>
+            aria-label="Chế độ tài khoản"
+            size="lg"
+            value={setupFlow === 'none' ? mode : null}
+            onValueChange={(nextMode) => {
+              setMode(nextMode);
               setSetupFlow('none');
               setError('');
             }}
-          >
-            Đăng nhập
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'register' && setupFlow === 'none'}
-            className={mode === 'register' && setupFlow === 'none' ? 'active' : ''}
-            onClick={() => {
-              setMode('register');
-              setSetupFlow('none');
-              setError('');
-            }}
-          >
-            Tạo tài khoản
-          </button>
+            options={[
+              { value: 'login', label: 'Đăng nhập' },
+              { value: 'register', label: 'Tạo tài khoản' },
+            ]}
+            className="w-full [&_[role=radio]]:flex-1 !bg-[#0b3b66]/[0.07]"
+            highlightClassName="bg-white/95 shadow-sm"
+          />
         </div>
 
         {setupFlow === 'none' ? (
-          <>
+          <div key={mode} className="sd-reveal" style={{ display: 'grid', gap: 12 }}>
             {notice && <p className="notice">{notice}</p>}
             {error && (
               <p className="error" role="alert">
@@ -508,81 +463,98 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
               </p>
             )}
 
-            <div className="sd-sso-stack">
-              <button
-                type="button"
-                className="sd-sso-btn"
-                disabled={busy}
-                onClick={() => startHustRealSso('sis.hust.edu.vn')}
-              >
-                <span className="sd-sso-badge hust" aria-hidden="true">
-                  BK
-                </span>
-                <span>
-                  <strong style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    SSO Đại học Bách khoa Hà Nội
-                    <span
-                      className={
-                        'badge ' + (providerStatus?.hustRedirectReady ? 'green' : 'amber')
-                      }
-                      style={{ fontSize: '0.68rem', padding: '1px 7px' }}
-                    >
-                      {providerStatus?.hustRedirectReady ? 'Microsoft 365 Live' : 'Cần Client ID'}
-                    </span>
-                  </strong>
-                  <small>Xác thực Microsoft 365 thật (@sis.hust.edu.vn · @hust.edu.vn)</small>
-                </span>
-                <ArrowRight size={15} />
-              </button>
+            <div
+              className="sd-sso-stack"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: hustReady ? 'repeat(2, minmax(0, 1fr))' : '1fr',
+                gap: 8,
+              }}
+            >
+              {hustReady && (
+                <button
+                  type="button"
+                  className="sd-sso-btn"
+                  disabled={busy}
+                  onClick={() => startHustRealSso('sis.hust.edu.vn')}
+                  style={{ padding: '10px 12px', gap: 10 }}
+                >
+                  <span className="sd-sso-badge hust" aria-hidden="true">
+                    BK
+                  </span>
+                  <span>
+                    <strong style={{ fontSize: '0.84rem' }}>HUST SSO</strong>
+                    <small style={{ fontSize: '0.73rem' }}>Microsoft 365</small>
+                  </span>
+                </button>
+              )}
 
-              {providerStatus?.googlePopupReady && !providerStatus.googleRedirectReady ? (
+              {useGsiButton ? (
                 <div
                   ref={gsiButtonRef}
-                  style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }}
+                  style={{ display: 'flex', justifyContent: 'center', minHeight: 42 }}
                 />
               ) : (
                 <button
                   type="button"
                   className="sd-sso-btn"
-                  disabled={busy}
+                  disabled={busy || loadingGoogle}
+                  aria-busy={loadingGoogle}
                   onClick={startGoogleRealSso}
+                  style={{ padding: '10px 12px', gap: 10 }}
                 >
                   <span className="sd-sso-badge gmail" aria-hidden="true">
                     G
                   </span>
                   <span>
-                    <strong style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      Tiếp tục với Google (Gmail thật)
-                      <span
-                        className={
-                          'badge ' +
-                          (providerStatus?.googleRedirectReady ||
-                          providerStatus?.firebaseGoogleReady ||
-                          providerStatus?.googlePopupReady
-                            ? 'green'
-                            : 'amber')
-                        }
-                        style={{ fontSize: '0.68rem', padding: '1px 7px' }}
-                      >
-                        {providerStatus?.googleRedirectReady ||
-                        providerStatus?.firebaseGoogleReady ||
-                        providerStatus?.googlePopupReady
-                          ? 'Google OAuth Live'
-                          : 'Cần Client ID'}
-                      </span>
+                    <strong style={{ fontSize: '0.84rem' }}>
+                      {firebaseLoadFailed ? 'Thử tải lại đăng nhập Google' : 'Tiếp tục với Google'}
                     </strong>
-                    <small>Chuyển tới trang chọn tài khoản thật của Google (accounts.google.com)</small>
+                    <small style={{ fontSize: '0.73rem' }}>
+                      {loadingGoogle ? 'Đang tải đăng nhập Google…' : 'Tài khoản Gmail'}
+                    </small>
                   </span>
-                  <ArrowRight size={15} />
+                  {!hustReady && <ArrowRight size={15} />}
                 </button>
               )}
             </div>
 
-            <div className="sd-auth-divider">
+            {firebaseLoadFailed && (
+              <p className="error" role="alert">Chưa tải được dịch vụ đăng nhập Google.</p>
+            )}
+
+            <div className="sd-auth-divider" style={{ margin: '12px 0' }}>
               <span>hoặc dùng email &amp; mật khẩu</span>
             </div>
 
-            <form className="fields" onSubmit={handleEmailSubmit}>
+            <form
+              className="fields"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (mode === 'register' && !name.trim()) {
+                  setError('Vui lòng nhập họ và tên.');
+                  return;
+                }
+                if (!email.trim() || !email.includes('@')) {
+                  setError('Vui lòng nhập địa chỉ email hợp lệ.');
+                  return;
+                }
+                if (!password) {
+                  setError('Vui lòng nhập mật khẩu.');
+                  return;
+                }
+                if (mode === 'register' && password.length < 8) {
+                  setError('Mật khẩu cần có ít nhất 8 ký tự.');
+                  return;
+                }
+                if (mode === 'register' && role === 'teacher' && !teacherCode.trim()) {
+                  setError('Vui lòng nhập mã xác thực Giảng viên.');
+                  return;
+                }
+                void handleEmailSubmit(e);
+              }}
+            >
               {mode === 'register' && (
                 <label className="field">
                   Họ và tên
@@ -660,8 +632,9 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
 
               {forgotOpen && mode === 'login' && (
                 <div className="notice" style={{ fontSize: '0.82rem' }}>
-                  Bạn có thể đăng nhập trực tiếp qua <strong>Google (Gmail)</strong> hoặc{' '}
-                  <strong>SSO Microsoft 365 Bách khoa</strong> ở trên mà không cần mật khẩu riêng của hệ thống.
+                  Nếu bạn sử dụng tài khoản Gmail hoặc trường học, hãy bấm{' '}
+                  <strong>Tiếp tục với Google</strong> ở trên để đăng nhập không cần mật khẩu. Với
+                  tài khoản nội bộ, vui lòng liên hệ giảng viên phụ trách để cấp lại mật khẩu.
                 </div>
               )}
 
@@ -672,9 +645,10 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
                     <select
                       value={role}
                       onChange={(e) => setRole(e.target.value as 'student' | 'teacher')}
+                      style={{ height: 42 }}
                     >
-                      <option value="student">Sinh viên / Học viên</option>
-                      <option value="teacher">Giảng viên (mã xác thực)</option>
+                      <option value="student">Sinh viên</option>
+                      <option value="teacher">Giảng viên</option>
                     </select>
                   </label>
 
@@ -702,24 +676,28 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
                 </div>
               )}
 
-              <button type="submit" className="btn primary full" disabled={busy}>
-                {mode === 'login' ? (
-                  <>
-                    <Mail size={16} />
-                    {busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
-                  </>
-                ) : (
-                  <>
-                    <UserPlus size={16} />
-                    {busy ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
-                  </>
-                )}
-              </button>
+              <GlassButton
+                type="submit"
+                size="lg"
+                material="tinted"
+                className="w-full bg-[#0b3b66] text-white"
+                icon={mode === 'login' ? <Mail /> : <UserPlus />}
+                iconPosition="start"
+                disabled={busy}
+              >
+                {mode === 'login'
+                  ? busy
+                    ? 'Đang đăng nhập…'
+                    : 'Đăng nhập'
+                  : busy
+                    ? 'Đang tạo tài khoản…'
+                    : 'Tạo tài khoản'}
+              </GlassButton>
             </form>
 
-            {mode === 'login' && (
+            {mode === 'login' && demoEnabled && (
               <div className="sd-auth-quick">
-                <span>Điền nhanh tài khoản mật khẩu nội bộ:</span>
+                <span>Điền nhanh tài khoản dùng thử:</span>
                 <div>
                   <button
                     type="button"
@@ -728,7 +706,7 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
                       setPassword('Hust@2026');
                     }}
                   >
-                    SV mẫu (Mật khẩu)
+                    SV mẫu
                   </button>
                   <button
                     type="button"
@@ -737,50 +715,12 @@ export default function AuthForm({ defaultRedirect = '/' }: { defaultRedirect?: 
                       setPassword('Hust@2026');
                     }}
                   >
-                    GV mẫu (Mật khẩu)
+                    GV mẫu
                   </button>
                 </div>
               </div>
             )}
-
-            <details style={{ marginTop: 10 }}>
-              <summary style={{ cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, color: '#0b3b66' }}>
-                Đăng nhập quyền Admin (Phòng thu giọng AI)
-              </summary>
-              <form
-                onSubmit={async (ev) => {
-                  ev.preventDefault();
-                  if (!adminCodeInput.trim() || busy) return;
-                  setBusy(true);
-                  setError('');
-                  try {
-                    await api('/api/admin/auth', json('POST', { code: adminCodeInput.trim() }));
-                    window.dispatchEvent(new CustomEvent('rf-auth-change'));
-                    const dest = nextPath && nextPath !== '/' ? nextPath : '/teacher/voice-studio';
-                    router.push(dest);
-                    router.refresh();
-                  } catch (err) {
-                    setError(message(err));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                style={{ display: 'flex', gap: 8, marginTop: 8 }}
-              >
-                <input
-                  type="password"
-                  value={adminCodeInput}
-                  onChange={(e) => setAdminCodeInput(e.target.value)}
-                  placeholder="Nhập mã Admin…"
-                  className="text-input"
-                  style={{ flex: 1 }}
-                />
-                <button type="submit" className="btn primary small" disabled={busy || !adminCodeInput.trim()}>
-                  Vào Admin
-                </button>
-              </form>
-            </details>
-          </>
+          </div>
         ) : (
           <form className="fields" onSubmit={saveOAuthConfigAndLaunch} noValidate>
             <div className="tabs" style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>

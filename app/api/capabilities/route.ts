@@ -1,4 +1,4 @@
-import { customVoiceConfigured, vbeeListening, vbeeSpeaking } from '@/lib/vbee';
+import { customVoiceConfigured, vbeeListening } from '@/lib/vbee';
 import { localSpeechAvailable } from '@/lib/local-speech';
 import { geminiLectureConfigured } from '@/lib/google-transcript';
 
@@ -14,12 +14,11 @@ export async function GET() {
         : gemini
           ? 'gemini'
           : null;
-  const customTts = customVoiceConfigured();
-  const tts = vbeeSpeaking();
+  const tts = customVoiceConfigured() && process.env.ROLEFLIP_FORCE_LOCAL_TTS !== '1';
   return Response.json({
     stt: Boolean(sttEngine),
     sttEngine,
-    ttsEngine: customTts ? 'custom' : tts ? 'vbee' : null,
+    ttsEngine: tts ? 'custom' : null,
     tts,
     gemini,
     ollama: !!process.env.OLLAMA_MODEL,

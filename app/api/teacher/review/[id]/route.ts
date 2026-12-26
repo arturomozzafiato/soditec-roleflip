@@ -9,7 +9,8 @@ export function POST(req: Request, { params }: Context) {
     const b = await body(req);
     if (!['understood', 'developing', 'rephrase'].includes(b.status))
       throw new AppError('Chọn nhận xét hợp lệ.');
-    const note = field(b.note, 700, 'nhận xét của giảng viên');
+    const rawNote = typeof b.note === 'string' ? b.note : '';
+    const note = field(rawNote, 700, 'nhận xét của giảng viên', true);
     const session = reviewSession((await params).id, field(b.checkpointId, 90, 'mốc'), {
       status: b.status,
       note,
@@ -20,7 +21,12 @@ export function POST(req: Request, { params }: Context) {
       createNotification({
         userId: session.userId,
         title: `Giảng viên vừa nhận xét báo cáo bài «${lesson.title}»`,
-        body: note.slice(0, 140),
+        body:
+          note
+            ? note.slice(0, 140)
+            : b.status === 'understood'
+              ? 'Giảng viên xác nhận bạn đã nắm vững mục tiêu điểm dừng này.'
+              : 'Giảng viên đề xuất bạn ôn lại thêm điểm dừng này.',
         href: `/learn/${lesson.id}?session=${session.id}`,
         kind: 'teacher_review',
       });

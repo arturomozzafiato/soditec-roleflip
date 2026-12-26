@@ -25,18 +25,27 @@ import type {
   AuthoredLectureDraft,
   CourseBlueprint,
   CourseGenerationJob,
+  LessonProgressItem,
 } from '@/lib/course-generator';
+import { isLessonCountRange, MAX_COURSE_LESSONS } from '@/lib/course-lesson-count';
 import { stamp, type Lesson } from '@/lib/types';
 import { message } from '@/components/api';
 import { WhiteboardStage } from '@/components/WhiteboardStage';
+import { Switch } from '@/components/liquid-glass/controls/Switch';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
+import { GlassCard } from '@/components/liquid-glass/glass-card';
+import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 
 type HydratedLesson = Lesson & { transcriptDirty?: boolean };
 
+const LESSON_COUNT_PRESETS = ['10–15', '15–20', '20–25', '25–30', '30–40'];
+
 const PIPELINE_STEPS = [
-  { key: 'plan', label: '1. Đề xuất chương & bài' },
-  { key: 'script', label: '2. Duyệt lời giảng' },
-  { key: 'voice', label: '3. Lồng tiếng & bảng trắng' },
-  { key: 'publish', label: '4. Xuất bản' },
+  { key: 'plan', label: 'Đề xuất chương & bài' },
+  { key: 'script', label: 'Duyệt lời giảng' },
+  { key: 'voice', label: 'Lồng tiếng & bảng trắng' },
+  { key: 'publish', label: 'Xuất bản' },
 ] as const;
 
 const JOB_STATUS_LABELS: Record<CourseGenerationJob['status'], string> = {
@@ -108,6 +117,7 @@ export default function AiCourseStudioClient({
   );
   const [activeLessons, setActiveLessons] = useState<HydratedLesson[]>([]);
   const [previewLessonId, setPreviewLessonId] = useState<string | null>(null);
+  const [progressFilter, setProgressFilter] = useState<'all' | 'active' | 'done'>('all');
 
   // Editable states for Gate 1 (Plan) & Gate 2 (Scripts)
   const [editablePlan, setEditablePlan] = useState<CourseBlueprint | null>(null);
@@ -118,11 +128,12 @@ export default function AiCourseStudioClient({
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [customTitle, setCustomTitle] = useState('');
   const [courseCode, setCourseCode] = useState('');
-  const [lessonCountMode, setLessonCountMode] = useState<'auto' | 'custom'>('auto');
-  const [customCount, setCustomCount] = useState('24');
+  const [lessonCountOption, setLessonCountOption] = useState('auto');
+  const [minLessons, setMinLessons] = useState('');
+  const [maxLessons, setMaxLessons] = useState('');
   const [extraNotes, setExtraNotes] = useState('');
   const [autonomousMode, setAutonomousMode] = useState(true);
-  const [autoPublishDone, setAutoPublishDone] = useState(false);
+  const [autoPublishDone, setAutoPublishDone] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -193,44 +204,9 @@ export default function AiCourseStudioClient({
       activeJob.status === 'scripting' ||
       activeJob.status === 'voicing';
     if (isRunning) {
-      let cancelled = false;
       const jobId = activeJob.id;
-
-      // 1. Fast UI progress polling (every 2s)
-      const timer = setInterval(() => {
-        void loadJobDetail(jobId, true);
-      }, 2000);
-
-      // 2. Long-lived Cloud Run CPU keep-alive worker loop (prevents serverless CPU throttling!)
-      const pumpWorker = async () => {
-        while (!cancelled) {
-          try {
-            const res = await fetch(`/api/teacher/ai-course/${encodeURIComponent(jobId)}/work`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'work' }),
-              cache: 'no-store',
-            });
-            if (!res.ok) break;
-            const data = (await res.json().catch(() => null)) as { job?: CourseGenerationJob } | null;
-            if (cancelled) break;
-            await loadJobDetail(jobId, true);
-            const st = data?.job?.status;
-            if (!st || (st !== 'planning' && st !== 'scripting' && st !== 'voicing')) {
-              break;
-            }
-          } catch {
-            if (cancelled) break;
-            await new Promise((r) => setTimeout(r, 2500));
-          }
-        }
-      };
-      void pumpWorker();
-
-      return () => {
-        cancelled = true;
-        clearInterval(timer);
-      };
+      const timer = setInterval(() => void loadJobDetail(jobId, true), 2000);
+      return () => clearInterval(timer);
     } else {
       window.dispatchEvent(new CustomEvent('rf-auth-change'));
     }
@@ -251,6 +227,31 @@ export default function AiCourseStudioClient({
       if (!res.ok) throw new Error(data.error || 'Chưa thể khôi phục tiến trình.');
       await loadJobDetail(activeJob.id, true);
       setNotice('Đã khôi phục tiến trình! Hệ thống tiếp tục xử lý ngay từ bài giảng đang dở.');
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  async function deleteActiveJob() {
+    if (!activeJob) return;
+    setApproving(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch(`/api/teacher/ai-course/${encodeURIComponent(activeJob.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Chưa thể xoá tiến trình khoá học.');
+      setJobs((prev) => prev.filter((j) => j.id !== activeJob.id));
+      setActiveLessons([]);
+      setEditablePlan(null);
+      setEditableScripts([]);
+      setPreviewLessonId(null);
+      setSelectedJobId('new');
+      setNotice('Đã xoá tiến trình khoá học AI. Bạn có thể tải đề cương PDF mới để tạo lại từ đầu.');
     } catch (err) {
       setError(message(err));
     } finally {
@@ -280,10 +281,40 @@ export default function AiCourseStudioClient({
     }
   }
 
+  async function retryCover() {
+    if (!activeJob) return;
+    setApproving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch(`/api/teacher/ai-course/${encodeURIComponent(activeJob.id)}/work`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'generate_cover' }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Chưa thể tạo lại ảnh bìa.');
+      setNotice('Đã lưu ảnh bìa khóa học.');
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setApproving(false);
+      await loadJobDetail(activeJob.id, true);
+    }
+  }
+
   async function startPlanning(e: React.FormEvent) {
     e.preventDefault();
     if (!pdfFile) {
       setError('Vui lòng chọn tệp đề cương PDF (Syllabus) trước khi bắt đầu.');
+      return;
+    }
+    const useRange = !autonomousMode && lessonCountOption !== 'auto';
+    const [min, max] = lessonCountOption === 'custom'
+      ? [Number(minLessons), Number(maxLessons)]
+      : lessonCountOption.split('–').map(Number);
+    if (useRange && !isLessonCountRange(min, max)) {
+      setError(`Nhập khoảng số bài hợp lệ từ 1 đến ${MAX_COURSE_LESSONS}.`);
       return;
     }
     setSubmitting(true);
@@ -292,9 +323,13 @@ export default function AiCourseStudioClient({
     try {
       const form = new FormData();
       form.set('syllabus', pdfFile);
-      form.set('lessonCount', lessonCountMode === 'auto' ? 'auto' : customCount);
+      form.set('lessonCount', useRange ? 'range' : 'auto');
+      if (useRange) {
+        form.set('minLessons', String(min));
+        form.set('maxLessons', String(max));
+      }
       if (autonomousMode) form.set('autonomous', '1');
-      if (autonomousMode && autoPublishDone) form.set('autoPublish', '1');
+      if (autonomousMode) form.set('autoPublish', autoPublishDone ? '1' : '0');
       if (customTitle.trim()) form.set('title', customTitle.trim());
       if (courseCode.trim()) form.set('courseCode', courseCode.trim());
       if (extraNotes.trim()) form.set('extraNotes', extraNotes.trim());
@@ -310,7 +345,9 @@ export default function AiCourseStudioClient({
       setEditableScripts([]);
       setActiveLessons([]);
       setNotice(
-        autonomousMode
+        data.queuedInCloud && autonomousMode
+          ? 'Khóa học đã vào hàng đợi cloud. Bạn có thể đóng trình duyệt trong khi hệ thống tiếp tục tạo khóa.'
+          : autonomousMode
           ? 'Đã bật Autonomous: hệ thống tự động lập đề cương, vẽ bảng trắng và lồng tiếng trọn bộ khoá học từ đầu đến cuối!'
           : 'Đang phân tích đề cương PDF…',
       );
@@ -368,7 +405,7 @@ export default function AiCourseStudioClient({
     }
   }
 
-  async function publishCourse() {
+  async function publishCourse(): Promise<void> {
     if (!activeJob) return;
     setPublishing(true);
     setError('');
@@ -384,7 +421,9 @@ export default function AiCourseStudioClient({
         `Đã xuất bản toàn bộ ${data.publishedCount} bài giảng! Khoá học hiện đã mở công khai trên Trang chủ để sinh viên ghi danh.`,
       );
     } catch (err) {
-      setError(message(err));
+      const msg = message(err);
+      setError(msg);
+      throw new Error(msg);
     } finally {
       setPublishing(false);
     }
@@ -436,19 +475,24 @@ export default function AiCourseStudioClient({
           gap: 12,
         }}
       >
-        <div
+        <ol
+          aria-label="Các bước tạo khoá học"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
             gap: 10,
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
           }}
         >
           {PIPELINE_STEPS.map((st, idx) => {
             const done = activeJob ? idx < stepIdx || activeJob.status === 'completed' : false;
             const active = activeJob ? idx === stepIdx && activeJob.status !== 'completed' : idx === 0;
             return (
-              <div
+              <li
                 key={st.key}
+                aria-current={active ? 'step' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -460,6 +504,7 @@ export default function AiCourseStudioClient({
                 }}
               >
                 <span
+                  aria-hidden="true"
                   style={{
                     width: 22,
                     height: 22,
@@ -480,11 +525,11 @@ export default function AiCourseStudioClient({
                 >
                   {done ? '✓' : idx + 1}
                 </span>
-                <span style={{ minWidth: 0 }}>{st.label}</span>
-              </div>
+                <span style={{ minWidth: 0 }}>{st.label}{done && <span className="sr-only"> (đã hoàn tất)</span>}</span>
+              </li>
             );
           })}
-        </div>
+        </ol>
 
         {jobs.length > 0 && (
           <div
@@ -522,13 +567,29 @@ export default function AiCourseStudioClient({
               </select>
             </label>
             {selectedJobId !== 'new' && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setSelectedJobId('new')}
-              >
-                <Plus size={14} /> Tạo khoá học PDF mới
-              </button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  material="tinted"
+                  className="bg-rose-50 text-rose-700"
+                  icon={<Trash2 size={14} />}
+                  disabled={approving}
+                  onClick={deleteActiveJob}
+                >
+                  Xoá tiến trình
+                </GlassButton>
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  material="tinted"
+                  className="bg-slate-100 text-[#0b3b66]"
+                  icon={<Plus size={14} />}
+                  onClick={() => setSelectedJobId('new')}
+                >
+                  Tạo khoá học PDF mới
+                </GlassButton>
+              </div>
             )}
           </div>
         )}
@@ -559,7 +620,11 @@ export default function AiCourseStudioClient({
                 ? `${(pdfFile.size / (1024 * 1024)).toFixed(2)} MB`
                 : 'Tối đa 20 MB'}
             </span>
-            <span className="btn small" style={{ margin: '6px auto 0', width: 'fit-content' }}>
+            <span
+              data-fein-action="pick-syllabus-pdf"
+              className="btn small"
+              style={{ margin: '6px auto 0', width: 'fit-content' }}
+            >
               {pdfFile ? 'Đổi tệp khác' : 'Chọn tệp PDF'}
             </span>
             <input
@@ -594,30 +659,10 @@ export default function AiCourseStudioClient({
           </div>
 
           <div className="field-pair">
-            <div className="field">
-              <span>Số lượng bài giảng</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select
-                  aria-label="Chế độ số bài giảng"
-                  value={lessonCountMode}
-                  onChange={(e) => setLessonCountMode(e.target.value as 'auto' | 'custom')}
-                >
-                  <option value="auto">Tự động theo đề cương (20–30 bài)</option>
-                  <option value="custom">Tuỳ chọn số bài</option>
-                </select>
-                {lessonCountMode === 'custom' && (
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    aria-label="Số bài cụ thể"
-                    value={customCount}
-                    onChange={(e) => setCustomCount(e.target.value)}
-                    style={{ width: 88 }}
-                  />
-                )}
-              </div>
-            </div>
+            <label className="field">
+              Giọng thuyết minh bài giảng
+              <span>Fein · Khánh Linh</span>
+            </label>
 
             <label className="field">
               Ghi chú sư phạm (tuỳ chọn)
@@ -631,57 +676,79 @@ export default function AiCourseStudioClient({
 
           <div
             style={{
-              padding: '12px 14px',
-              borderRadius: 12,
+              padding: '14px 16px',
+              borderRadius: 14,
               border: autonomousMode ? '1.5px solid rgba(2, 132, 199, 0.4)' : '1px solid rgba(11, 59, 102, 0.14)',
               background: autonomousMode ? 'rgba(240, 249, 255, 0.78)' : '#f8fafc',
               display: 'grid',
-              gap: 8,
+              gap: 12,
             }}
           >
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontWeight: 600, color: '#0b3b66' }}>
-              <input
-                type="checkbox"
-                checked={autonomousMode}
-                onChange={(e) => setAutonomousMode(e.target.checked)}
-                style={{ width: 18, height: 18, accentColor: '#0284c7' }}
-              />
-              <span>Autonomous · Tự động tạo trọn bộ video từ đầu đến cuối (không cần trực duyệt)</span>
-            </label>
-            <span className="fine" style={{ paddingLeft: 28 }}>
-              Sau khi hoàn tất toàn bộ video, bạn vẫn có thể chỉnh sửa tự do mọi kịch bản, hình vẽ bảng trắng, điểm dừng và cập nhật lại video bất cứ lúc nào.
-            </span>
+            <Switch
+              size="md"
+              color="#0284c7"
+              checked={autonomousMode}
+              onChange={setAutonomousMode}
+              label="Tạo tự động trên đám mây (chạy nền khi thoát trang)"
+              description="Khi bật, Fein tự chia khoảng 20–30 bài theo đề cương, viết kịch bản và lồng tiếng song song ngay lập tức (10–20 phút/bài). Tắt để thêm, xoá và chỉnh sửa bài trước khi duyệt."
+            />
             {autonomousMode && (
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingLeft: 28,
-                  fontSize: '0.84rem',
-                  color: '#334155',
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
+              <div style={{ paddingLeft: 12, borderLeft: '2px solid rgba(2, 132, 199, 0.28)' }}>
+                <Switch
+                  size="sm"
+                  color="#16a34a"
                   checked={autoPublishDone}
-                  onChange={(e) => setAutoPublishDone(e.target.checked)}
-                  style={{ width: 16, height: 16, accentColor: '#0284c7' }}
+                  onChange={setAutoPublishDone}
+                  label="Tự động xuất bản khoá học ngay khi dựng xong"
+                  description="Bỏ qua bước duyệt thủ công cuối cùng và mở công khai ngay khi hoàn tất toàn bộ bài giảng."
                 />
-                <span>Tự động xuất bản khoá học ngay khi dựng xong toàn bộ bài giảng</span>
-              </label>
+              </div>
             )}
           </div>
 
-          <button type="submit" className="btn primary" disabled={submitting}>
-            {submitting ? <Loader2 size={16} /> : <Sparkles size={16} />}
+          {!autonomousMode && (
+            <div className="fields">
+              <label className="field">
+                Số lượng bài giảng đề xuất
+                <select value={lessonCountOption} onChange={(e) => setLessonCountOption(e.target.value)}>
+                  <option value="auto">Tự động theo đề cương</option>
+                  {LESSON_COUNT_PRESETS.map((range) => (
+                    <option key={range} value={range}>{range} bài</option>
+                  ))}
+                  <option value="custom">Nhập khoảng số bài</option>
+                </select>
+              </label>
+              {lessonCountOption === 'custom' && (
+                <div className="field-pair">
+                  <label className="field">
+                    Số bài tối thiểu
+                    <input type="number" min={1} max={MAX_COURSE_LESSONS} value={minLessons}
+                      onChange={(e) => setMinLessons(e.target.value)} />
+                  </label>
+                  <label className="field">
+                    Số bài tối đa
+                    <input type="number" min={1} max={MAX_COURSE_LESSONS} value={maxLessons}
+                      onChange={(e) => setMaxLessons(e.target.value)} />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          <GlassButton
+            type="submit"
+            size="md"
+            material="tinted"
+            className="bg-[#0071e3] text-white"
+            disabled={submitting}
+            icon={submitting ? <Loader2 size={16} /> : <Sparkles size={16} />}
+          >
             {submitting
               ? 'Đang khởi tạo…'
               : autonomousMode
-                ? 'Khởi chạy Autonomous tạo trọn bộ khoá học'
+                ? 'Khởi chạy tạo tự động trên đám mây'
                 : 'Phân tích đề cương'}
-          </button>
+          </GlassButton>
         </form>
       </div>
       )}
@@ -721,52 +788,75 @@ export default function AiCourseStudioClient({
               </p>
             </div>
 
-            {activeJob.status === 'failed' && (
-              <div className="actions">
-                <button
+            {(['failed', 'planning', 'scripting', 'voicing'] as CourseGenerationJob['status'][]).includes(activeJob.status) && (
+              <div className="actions" style={{ gap: 8 }}>
+                <GlassButton
                   type="button"
-                  className="btn primary"
+                  size="md"
+                  material="tinted"
+                  className="bg-[#0071e3] text-white"
                   disabled={approving}
+                  icon={approving ? <Loader2 size={16} /> : <RotateCcw size={16} />}
                   onClick={() => void resumeInterruptedJob()}
                 >
-                  {approving ? <Loader2 size={16} /> : <RotateCcw size={16} />}
                   {approving ? 'Đang khôi phục…' : 'Tiếp tục từ bài đang dở'}
-                </button>
+                </GlassButton>
               </div>
             )}
 
             {activeJob.status === 'completed' && (
-              <div className="actions">
-                <button
+              <div className="actions" style={{ gap: 8 }}>
+                <GlassButton
                   type="button"
-                  className="btn"
+                  size="md"
+                  material="tinted"
+                  className="bg-slate-100 text-[#0b3b66]"
                   disabled={approving}
+                  icon={approving ? <Loader2 size={15} /> : <Mic size={15} />}
                   onClick={() => void repairCourseAudio()}
                   title="Tạo lại toàn bộ file âm thanh MP3 đồng nhất cho tất cả bài trong khoá học"
                 >
-                  {approving ? <Loader2 size={15} /> : <Mic size={15} />}
                   {approving ? 'Đang lồng tiếng lại…' : 'Lồng tiếng lại tất cả bài'}
-                </button>
+                </GlassButton>
                 {activeJob.courseId && (
-                  <Link href={'/courses/' + encodeURIComponent(activeJob.courseId)} className="btn">
-                    Xem khoá học <ArrowRight size={15} />
-                  </Link>
+                  <GlassButton
+                    asChild
+                    size="md"
+                    material="tinted"
+                    className="bg-slate-100 text-[#0b3b66]"
+                    icon={<ArrowRight size={15} />}
+                    iconPosition="end"
+                  >
+                    <Link href={'/courses/' + encodeURIComponent(activeJob.courseId)}>
+                      Xem khoá học
+                    </Link>
+                  </GlassButton>
                 )}
                 {allPublished ? (
                   <span className="badge green" style={{ padding: '8px 14px', fontSize: '0.84rem' }}>
                     <CheckCircle2 size={15} /> Đã hiển thị trên Trang chủ
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn primary"
+                  <GlassActionButton
+                    size="md"
+                    material="tinted"
+                    className="bg-[#0071e3] text-white"
                     disabled={publishing || anyTranscriptDirty}
-                    onClick={() => void publishCourse()}
+                    pendingLabel="Đang xuất bản…"
+                    successLabel="Đã xuất bản ✓"
+                    onAction={publishCourse}
                   >
-                    <Check size={16} />
-                    {publishing ? 'Đang xuất bản…' : 'Xuất bản lên Trang chủ'}
-                  </button>
+                    Xuất bản lên Trang chủ
+                  </GlassActionButton>
                 )}
+              </div>
+            )}
+            {activeJob.status === 'completed' && activeJob.coverError && (
+              <div className="actions" style={{ gap: 8 }}>
+                <p className="fine">{activeJob.coverError}</p>
+                <GlassButton type="button" size="md" disabled={approving} onClick={() => void retryCover()}>
+                  Thử tạo lại ảnh bìa
+                </GlassButton>
               </div>
             )}
           </div>
@@ -774,6 +864,256 @@ export default function AiCourseStudioClient({
           <div className="sd-progress-bar">
             <i style={{ width: `${Math.max(5, activeJob.percent)}%` }} />
           </div>
+
+          {(['scripting', 'voicing', 'failed'] as CourseGenerationJob['status'][]).includes(activeJob.status) &&
+            activeJob.lessonProgress &&
+            Object.keys(activeJob.lessonProgress).length > 0 && (() => {
+              const allItems: LessonProgressItem[] = Object.values(activeJob.lessonProgress).sort(
+                (a, b) => a.index - b.index,
+              );
+              const scriptingCount = allItems.filter((x) => x.stage === 'scripting').length;
+              const voicingCount = allItems.filter((x) => x.stage === 'voicing').length;
+              const doneCount = allItems.filter((x) => x.stage === 'done').length;
+              const sumDoneSteps = allItems.reduce(
+                (acc, x) => acc + (x.stage === 'done' ? x.totalSteps || x.doneSteps : x.doneSteps),
+                0,
+              );
+              const sumTotalSteps = allItems.reduce((acc, x) => acc + (x.totalSteps || 0), 0);
+              const elapsedSec =
+                activeJob.voicingStartedAt && sumDoneSteps > 0
+                  ? Math.max(1, (Date.now() - activeJob.voicingStartedAt) / 1000)
+                  : 0;
+              const globalRate = elapsedSec > 0 ? sumDoneSteps / elapsedSec : 0;
+              const remainingSteps = Math.max(0, sumTotalSteps - sumDoneSteps);
+              const etaSec = globalRate > 0.05 && remainingSteps > 0 ? Math.round(remainingSteps / globalRate) : 0;
+
+              const visibleItems = allItems.filter((item) => {
+                if (progressFilter === 'active') {
+                  return item.stage === 'scripting' || item.stage === 'voicing' || item.stage === 'script_ready';
+                }
+                if (progressFilter === 'done') return item.stage === 'done';
+                return true;
+              });
+
+              const stageMeta = (item: LessonProgressItem) => {
+                if (item.stage === 'done') {
+                  return {
+                    label: item.durationSec ? `Hoàn tất · ${stamp(item.durationSec)}` : 'Hoàn tất',
+                    pct: 100,
+                    bar: 'linear-gradient(90deg, #10b981, #059669)',
+                    pillClass: 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25',
+                  };
+                }
+                if (item.stage === 'voicing') {
+                  const pct =
+                    item.totalSteps > 0
+                      ? Math.min(99, Math.max(4, Math.round((item.doneSteps / item.totalSteps) * 100)))
+                      : 8;
+                  return {
+                    label: `Lồng tiếng ${item.doneSteps}/${item.totalSteps || '?'} câu`,
+                    pct,
+                    bar: 'linear-gradient(90deg, #0ea5e9, #6366f1)',
+                    pillClass: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25',
+                  };
+                }
+                if (item.stage === 'script_ready') {
+                  return {
+                    label: `Đã xong kịch bản (${item.totalSteps} câu)`,
+                    pct: 25,
+                    bar: 'linear-gradient(90deg, #38bdf8, #0284c7)',
+                    pillClass: 'bg-sky-500/12 text-sky-700 border-sky-500/25',
+                  };
+                }
+                if (item.stage === 'scripting') {
+                  return {
+                    label: 'Đang viết kịch bản…',
+                    pct: 15,
+                    bar: 'linear-gradient(90deg, #60a5fa, #3b82f6)',
+                    pillClass: 'bg-blue-500/12 text-blue-700 border-blue-500/25',
+                  };
+                }
+                if (item.stage === 'failed') {
+                  return {
+                    label: 'Gặp lỗi',
+                    pct: 100,
+                    bar: 'linear-gradient(90deg, #f43f5e, #e11d48)',
+                    pillClass: 'bg-rose-500/12 text-rose-700 border-rose-500/25',
+                  };
+                }
+                return {
+                  label: 'Đang chờ lượt',
+                  pct: 0,
+                  bar: 'linear-gradient(90deg, #cbd5e1, #94a3b8)',
+                  pillClass: 'bg-slate-500/10 text-slate-600 border-slate-400/25',
+                };
+              };
+
+              return (
+                <GlassCard
+                  tint={0.82}
+                  blur={10}
+                  className="rounded-3xl p-4 sm:p-5 border border-white/70"
+                  style={{ display: 'grid', gap: 14 }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ fontSize: '0.94rem', color: '#0b3b66' }}>
+                        Tiến độ xử lý song song từng bài
+                      </strong>
+                      {scriptingCount > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-blue-500/25 bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                          <Sparkles size={12} /> Viết kịch bản: {scriptingCount}
+                        </span>
+                      )}
+                      {voicingCount > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                          <Mic size={12} /> Lồng tiếng: {voicingCount}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 size={12} /> Xong: {doneCount}/{allItems.length}
+                      </span>
+                      {globalRate >= 0.1 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-slate-300/60 bg-white/75 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                          <Clock3 size={12} /> ~{globalRate.toFixed(1)} câu/s
+                          {etaSec > 0 ? ` · còn ~${etaSec >= 60 ? `${Math.ceil(etaSec / 60)}p` : `${etaSec}s`}` : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    <GlassButtonGroup
+                      aria-label="Lọc tiến độ bài giảng"
+                      size="sm"
+                      material="tinted"
+                      className="bg-white/80"
+                    >
+                      <GlassButtonGroupItem
+                        aria-pressed={progressFilter === 'all'}
+                        className={progressFilter === 'all' ? 'bg-[#0071e3]/15 text-[#0071e3] font-semibold' : ''}
+                        onClick={() => setProgressFilter('all')}
+                      >
+                        Tất cả ({allItems.length})
+                      </GlassButtonGroupItem>
+                      <GlassButtonGroupItem
+                        aria-pressed={progressFilter === 'active'}
+                        className={progressFilter === 'active' ? 'bg-[#0071e3]/15 text-[#0071e3] font-semibold' : ''}
+                        onClick={() => setProgressFilter('active')}
+                      >
+                        Đang chạy ({scriptingCount + voicingCount})
+                      </GlassButtonGroupItem>
+                      <GlassButtonGroupItem
+                        aria-pressed={progressFilter === 'done'}
+                        className={progressFilter === 'done' ? 'bg-[#0071e3]/15 text-[#0071e3] font-semibold' : ''}
+                        onClick={() => setProgressFilter('done')}
+                      >
+                        Đã xong ({doneCount})
+                      </GlassButtonGroupItem>
+                    </GlassButtonGroup>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+                      gap: 10,
+                      maxHeight: 360,
+                      overflowY: 'auto',
+                      paddingRight: 4,
+                    }}
+                  >
+                    {visibleItems.map((item) => {
+                      const meta = stageMeta(item);
+                      const lessonRate =
+                        item.stage === 'voicing' && item.startedAt && item.doneSteps >= 2
+                          ? item.doneSteps / Math.max(1, (Date.now() - item.startedAt) / 1000)
+                          : 0;
+                      return (
+                        <div
+                          key={item.lectureId}
+                          className="rounded-2xl border border-white/75 bg-white/65 backdrop-blur-md px-3.5 py-2.5 shadow-[0_6px_20px_rgba(11,59,102,0.06)] transition-all"
+                          style={{ display: 'grid', gap: 7 }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: '0.8rem',
+                                  fontWeight: 600,
+                                  color: '#0f172a',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                                title={`Bài ${item.index}: ${item.title}`}
+                              >
+                                Bài {item.index}: {item.title}
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                color: '#0b3b66',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {meta.pct}%
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              height: 6,
+                              borderRadius: 999,
+                              background: 'rgba(15, 23, 42, 0.08)',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              style={{
+                                height: '100%',
+                                width: `${meta.pct}%`,
+                                background: meta.bar,
+                                borderRadius: 999,
+                                transition: 'width 400ms ease',
+                              }}
+                            />
+                          </div>
+
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                            }}
+                          >
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.pillClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                            {lessonRate >= 0.1 && (
+                              <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
+                                {lessonRate.toFixed(1)} câu/s
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </GlassCard>
+              );
+            })()}
 
           {/* ============================================================
               GATE 1 UI: TEACHER REVIEWS & APPROVES CHAPTERS + LECTURES
@@ -784,9 +1124,9 @@ export default function AiCourseStudioClient({
                 <div>
                   <strong>Cổng 1 · Kiểm tra &amp; Chỉnh sửa Đề cương Bài giảng</strong>
                   <p className="fine">
-                    Đang chọn <strong>{selectedLectureCount}</strong> bài giảng trên{' '}
-                    {editablePlan.chapters.length} chương. Bạn có thể chọn tất cả hoặc chọn 10 bài đầu
-                    để tạo kịch bản ngay.
+                    Đề xuất ban đầu {activeJob.totalLessons} bài
+                    {activeJob.lessonCountRange && ` (khoảng ${activeJob.lessonCountRange.min}–${activeJob.lessonCountRange.max} bài)`}.
+                    {' '}Đang chọn <strong>{selectedLectureCount}</strong> bài trong bản đang chỉnh sửa.
                   </p>
                 </div>
                 <div className="actions">
@@ -937,7 +1277,7 @@ export default function AiCourseStudioClient({
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={approving || selectedLectureCount < 1}
+                  disabled={approving || selectedLectureCount < 1 || selectedLectureCount > MAX_COURSE_LESSONS}
                   onClick={() => void approvePlanAndWriteScripts()}
                 >
                   {approving ? <Loader2 size={16} /> : <Check size={16} />}

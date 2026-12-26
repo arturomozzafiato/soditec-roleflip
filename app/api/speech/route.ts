@@ -1,4 +1,4 @@
-import { learnerIdentity } from '@/lib/auth';
+import { currentUser, learnerIdentity } from '@/lib/auth';
 import { hasActiveSession } from '@/lib/store';
 import {
   geminiLectureConfigured,
@@ -34,9 +34,16 @@ function reserveTurn(owner: string) {
 
 export async function POST(request: Request) {
   try {
-    const owner = await learnerIdentity();
-    if (!owner || !hasActiveSession(owner))
-      throw new IngestError('Hãy bắt đầu buổi học trước khi gửi giọng nói.', 403);
+    const [owner, user] = await Promise.all([learnerIdentity(), currentUser()]);
+    const forwardedIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'guest';
+    const rateKey =
+      owner && hasActiveSession(owner)
+        ? owner
+        : user?.id
+          ? `user:${user.id}`
+          : owner
+            ? `anon:${owner}`
+            : `ip:${forwardedIp}`;
     const hasGroq = Boolean(process.env.GROQ_API_KEY);
     const hasLocal = !hasGroq && (await localSpeechAvailable());
     const hasGemini = !hasGroq && !hasLocal && geminiLectureConfigured();
@@ -51,7 +58,7 @@ export async function POST(request: Request) {
     const extension = formats[mimeType];
     if (!extension)
       throw new IngestError('Định dạng ghi âm chưa được hỗ trợ. Bạn có thể dùng Chat.', 415);
-    reserveTurn(owner);
+    reserveTurn(rateKey);
     const terms = String(form.get('terms') || '');
     let text = '';
     if (hasGroq) {

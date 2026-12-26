@@ -5,15 +5,17 @@
   --rf-blue: #1267d6;
   --rf-blue-hover: #0d54b0;
   --rf-green: #16a34a;
+  --rf-amber: #d97706;
   --rf-line: rgba(11, 59, 102, 0.09);
   --rf-paper: #ffffff;
   --rf-tint: #edf2f8;
   width: min(1220px, calc(100% - 36px));
   margin: 0 auto;
-  padding: 24px 0 80px;
+  padding: 14px 0 64px;
   color: var(--rf-ink);
   line-height: 1.5;
   overflow-wrap: anywhere;
+  overflow-x: clip;
 }
 
 .rf-learner *, .rf-learner *::before, .rf-learner *::after {
@@ -26,10 +28,10 @@
 }
 
 .rf-learner h1 {
-  font-size: clamp(1.8rem, 3.3vw, 2.55rem);
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
   font-weight: 600;
-  line-height: 1.12;
-  letter-spacing: -0.028em;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
 }
 
 .rf-learner h2 {
@@ -89,10 +91,14 @@
 }
 
 .rf-learner .rf-subtitle {
-  margin-top: 8px;
-  font-size: 0.98rem;
+  margin-top: 6px;
+  font-size: 0.92rem;
   color: var(--rf-muted);
-  max-width: 66ch;
+  max-width: 68ch;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .rf-metadata {
@@ -163,13 +169,24 @@
   align-items: start;
   gap: 22px;
   margin-top: 20px;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .rf-study-main, .rf-study-aside {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-content: start;
   min-width: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 961px) {
+  .rf-study-aside {
+    position: sticky;
+    top: 76px;
+  }
 }
 
 .rf-enroll, .rf-outline, .rf-report, .rf-notice, .rf-player-card, .rf-caption-panel {
@@ -447,7 +464,7 @@
 
 .rf-learner input:not([type='radio']):not([type='range']),
 .rf-learner textarea,
-.rf-learner select {
+.rf-learner select:not(.rf-voice-select) {
   border: 1px solid rgba(0, 0, 0, 0.14);
   border-radius: 12px;
   background: #ffffff;
@@ -529,6 +546,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.rf-send-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .rf-outline-title > span {
@@ -820,6 +843,8 @@
 .rf-fein-dock {
   position: relative;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -832,6 +857,8 @@
 
 .rf-dock-card {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   max-height: none;
   display: flex;
   flex-direction: column;
@@ -926,20 +953,36 @@
 .rf-dialog-body {
   padding: 14px 16px 16px;
   overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: 12px;
+}
+
+.rf-dialog-body > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .rf-conversation {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
-  max-height: 360px;
+  max-height: 240px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 4px;
 }
 
 .rf-turn {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
 }
 
@@ -949,7 +992,10 @@
   white-space: pre-line;
   font-size: 0.9rem;
   line-height: 1.45;
+  min-width: 0;
   max-width: 92%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .rf-fein-message {
@@ -1210,3 +1256,38 @@
     display: none;
   }
 }
+
+.rf-slide-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px 2px 6px;
+  flex-wrap: nowrap;
+}
+
+.rf-slide-strip::-webkit-scrollbar {
+  height: 4px;
+}
+
+.rf-slide-strip-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-learner *,
+  .rf-learner *::before,
+  .rf-learner *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* Clean crisp surface cards so real WebGL2 Liquid Glass controls stand out */

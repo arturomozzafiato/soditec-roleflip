@@ -47,9 +47,11 @@ function localizeGradingName(name: string) {
 export default function StudioClient({
   initialCourses,
   initialCourseId,
+  canDeleteCourses,
 }: {
   initialCourses: LMSCourse[];
   initialCourseId?: string;
+  canDeleteCourses: boolean;
 }) {
   const startCourse =
     initialCourses.find((c) => c.id === initialCourseId) || initialCourses[0];
@@ -107,6 +109,28 @@ export default function StudioClient({
       setCourse(data.course);
       setCourses((prev) => prev.map((c) => (c.id === data.course.id ? data.course : c)));
       setStatusMsg('Đã lưu cấu hình và nội dung học phần thành công.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteCourse() {
+    if (!course || !window.confirm(`Xoá học phần «${course.title}» cùng dữ liệu ghi danh, bài nộp và thảo luận của học phần này?`)) return;
+    setBusy(true);
+    setStatusMsg('');
+    setErrorMsg('');
+    try {
+      const response = await fetch('/api/lms/courses/' + encodeURIComponent(course.id), { method: 'DELETE' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Không thể xoá học phần.');
+      const remaining = courses.filter((item) => item.id !== course.id);
+      setCourses(remaining);
+      setSelectedId(remaining[0]?.id || '');
+      setCourse(remaining[0]);
+      syncActiveCourseBroadcast(remaining[0]?.id || '');
+      setStatusMsg(`Đã xoá học phần «${course.title}».`);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Không thể xoá học phần.');
     } finally {
       setBusy(false);
     }
@@ -286,8 +310,13 @@ export default function StudioClient({
               <Download size={14} /> Sao lưu học phần (JSON)
             </button>
             <button type="button" className="btn primary" disabled={busy} onClick={() => void saveCourse()}>
-              <Save size={15} /> {busy ? 'Đang lưu...' : 'Lưu toàn bộ học phần'}
+              <Save size={15} /> {busy ? 'Đang xử lý…' : 'Lưu toàn bộ học phần'}
             </button>
+            {canDeleteCourses && (
+              <button type="button" className="btn danger" disabled={busy} onClick={() => void deleteCourse()}>
+                <Trash2 size={15} /> Xoá học phần
+              </button>
+            )}
           </div>
         </div>
         )}

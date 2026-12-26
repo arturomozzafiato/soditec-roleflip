@@ -121,7 +121,7 @@ function startWorker() {
   };
 }
 
-type State = { worker?: ReturnType<typeof startWorker>; probe?: Promise<boolean>; checked: number };
+type State = { worker?: ReturnType<typeof startWorker>; probe?: Promise<boolean>; checked: number; available?: boolean };
 const globalRef = globalThis as typeof globalThis & { roleflipLocalSpeech?: State };
 function state() {
   return (globalRef.roleflipLocalSpeech ??= { checked: 0 });
@@ -135,7 +135,8 @@ function worker() {
 export async function localSpeechAvailable(): Promise<boolean> {
   if (process.env.ROLEFLIP_LOCAL_WHISPER === '0') return false;
   const local = state();
-  if (!local.probe || Date.now() - local.checked > 120_000) {
+  const recheckMs = local.available === false ? 1_800_000 : 120_000;
+  if (!local.probe || Date.now() - local.checked > recheckMs) {
     local.checked = Date.now();
     const { binary, args } = command();
     local.probe = promisify(execFile)(binary, [...args, '--probe'], { timeout: 5000, windowsHide: true })
@@ -143,10 +144,12 @@ export async function localSpeechAvailable(): Promise<boolean> {
       .catch(() => false);
   }
   const available = await local.probe;
+  local.available = available;
   if (available) {
     // Load while the learner enters their name and watches the opening segment.
     void worker().ready.catch(() => {
       local.probe = Promise.resolve(false);
+      local.available = false;
       local.checked = Date.now();
     });
   }

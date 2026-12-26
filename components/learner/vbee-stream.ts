@@ -1,3 +1,5 @@
+import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
+
 type VoiceCallbacks = {
   onInterim: (text: string) => void;
   onFinal: (text: string) => void;
@@ -8,17 +10,18 @@ type VoiceCallbacks = {
 
 export async function startVBeeStream(sessionId: string, callbacks: VoiceCallbacks, signal: AbortSignal) {
   signal.throwIfAborted();
-  const microphone = await navigator.mediaDevices.getUserMedia({ audio: {channelCount:1, echoCancellation:true, noiseSuppression:true, autoGainControl:true} });
+  let microphone: MediaStream | undefined;
   let context: AudioContext | undefined, socket: WebSocket | undefined, node: AudioWorkletNode | undefined;
   let quiet: number | undefined, deadline: number | undefined;
   let active = true, speaking = false, ready = false;
   const finalWords: string[] = [];
+  const preReadyFrames: ArrayBuffer[] = [];
   function close() {
     if (!active) return;
     active = false;
     signal.removeEventListener('abort', close);
     window.clearTimeout(deadline);window.clearTimeout(quiet);
-    microphone.getTracks().forEach(track => track.stop());
+    microphone?.getTracks().forEach(track => track.stop());
     node?.disconnect();
     if (context && context.state !== 'closed') void context.close().catch(()=>{});
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
@@ -40,11 +43,13 @@ export async function startVBeeStream(sessionId: string, callbacks: VoiceCallbac
     signal.throwIfAborted();
     context = new AudioContext({ sampleRate:16000 });
     if (context.sampleRate!==16000 || !context.audioWorklet) throw new Error('Thiết bị chưa hỗ trợ mic 16 kHz.');
-    await context.resume();
-    const [, response] = await Promise.all([
+    const [micStream, , , response] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({ audio: {channelCount:1, echoCancellation:true, noiseSuppression:true, autoGainControl:true} }),
+      context.resume(),
       context.audioWorklet.addModule('/audio/fein-pcm.js'),
       fetch('/api/vbee/ticket', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId}),signal}),
     ]);
+    microphone = micStream;
     if (!response.ok) throw new Error('Chưa mở được kết nối VBee.');
     const ticket = await response.json();
     signal.throwIfAborted();
@@ -55,22 +60,37 @@ export async function startVBeeStream(sessionId: string, callbacks: VoiceCallbac
     const mute = context.createGain(); mute.gain.value = 0;
     source.connect(node); node.connect(mute); mute.connect(context.destination);
     node.port.onmessage = ({data}) => {
-      if (ready && active && socket?.readyState===WebSocket.OPEN) {
-        if (socket.bufferedAmount>64000) return fail();
-        socket.send(data);
+      if (!active) return;
+      if (!ready || socket?.readyState!==WebSocket.OPEN) {
+        if (data instanceof ArrayBuffer) {
+          preReadyFrames.push(data);
+          if (preReadyFrames.length > 24) preReadyFrames.shift();
+        }
+        return;
       }
+      if (socket.bufferedAmount>64000) return fail();
+      socket.send(data);
     };
     socket.onmessage = ({data}) => {
       if (!active) return;
       try {
         const event = JSON.parse(data);
-        if (event.type==='ready') {ready=true;window.clearTimeout(deadline);callbacks.onReady();return;}
+        if (event.type==='ready') {
+          ready=true;
+          window.clearTimeout(deadline);
+          while (preReadyFrames.length > 0 && socket?.readyState===WebSocket.OPEN) {
+            const frame = preReadyFrames.shift();
+            if (frame) socket.send(frame);
+          }
+          callbacks.onReady();
+          return;
+        }
         if ((event.type==='interim' || event.type==='final') && typeof event.text==='string' && event.text.trim()) {
           window.clearTimeout(quiet);
           if (!speaking) {speaking=true;callbacks.onSpeechStart?.();}
           if (event.type==='final') {
             finalWords.push(event.text.trim());
-            quiet = window.setTimeout(finish, 800);
+            quiet = window.setTimeout(finish, computeSpeechEndWaitMs(finalWords.join(' '), true));
           }
           callbacks.onInterim(event.type==='final' ? finalWords.join(' ') : [...finalWords,event.text].join(' '));
         } else if (event.type==='end') finish();
@@ -84,7 +104,7 @@ export async function startVBeeStream(sessionId: string, callbacks: VoiceCallbac
       if (!active) return;
       if (ready && socket?.readyState===WebSocket.OPEN) {
         ready=false;
-        microphone.getTracks().forEach(track => track.stop());
+        microphone?.getTracks().forEach(track => track.stop());
         socket.send('done');window.clearTimeout(deadline);deadline=window.setTimeout(finish,4000);
       } else finish();
     }};

@@ -1,0 +1,49 @@
+Traceback (most recent call last):
+  File "C:\Users\ADMIN\Downloads\New folder\RF-HD\record.py", line 24, in rec
+    click(t.get_by_text(x));mark(x,3200)
+                            ^^^^^^^^^^^^
+  File "C:\Users\ADMIN\Downloads\New folder\RF-HD\record.py", line 12, in mark
+    print(n,round(time.time()-start,2),s,flush=True);t.wait_for_timeout(delay)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.11_3.11.2544.0_x64__qbz5n2kfra8p0\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u0111' in position 7: character maps to <undefined>
+Traceback (most recent call last):
+  File "C:\Users\ADMIN\Downloads\New folder\RF-HD\record.py", line 30, in rec
+    t.locator('input[type=file]').set_input_files(next(Path('../public').rglob("latex-buoi1.pdf")));mark('pdf')
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\sync_api\_generated.py", line 17580, in set_input_files
+    self._sync(
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\_impl\_sync_base.py", line 115, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\_impl\_locator.py", line 598, in set_input_files
+    return await self._frame.set_input_files(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\_impl\_frame.py", line 699, in set_input_files
+    await self._channel.send(
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\_impl\_connection.py", line 61, in send
+    return await self._connection.wrap_api_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\playwright\_impl\_connection.py", line 528, in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+playwright._impl._errors.TimeoutError: Locator.set_input_files: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator("input[type=file]")
+
+Traceback (most recent call last):
+  File "C:\Users\ADMIN\Downloads\New folder\RF-HD\record.py", line 40, in rec
+    print(t.locator("body").inner_text()[-380:])
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.11_3.11.2544.0_x64__qbz5n2kfra8p0\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u1ebf' in position 2: character maps to <undefined>
+Traceback (most recent call last):
+  File "C:\Users\ADMIN\Downloads\New folder\RF-HD\record.py", line 20, in rec
+    q=t.get_by_placeholder("Nh\u1eadp câu h\u1ecfi",exact=False);q.press_sequentially("Mình nên b\u1eaft \u0111\u1ea7u h\u1ecdc v\u1edbi RoleFlip th\u1ebf nào?",delay=85);mark('typed',1200);q.press('Enter');mark('send',9500);print(t.locator("body").inner_text()[-380:])
+                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.11_3.11.2544.0_x64__qbz5n2kfra8p0\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u1ead' in position 1: character maps to <undefined>

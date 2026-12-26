@@ -1,0 +1,51 @@
+from pathlib import Path
+exec(Path('human.py').read_text().split('top(2,')[0])
+def page(n,t,label):
+ top(n,'')
+ txt(100,52,label.upper(),26,blue)
+ center(130,t,61)
+def export(n):a.save(f'flow{n}.png')
+page(6,'Một sinh viên mở RoleFlip lần đầu','Từ trang chủ đến bài học')
+center(385,'“Mình nên bắt đầu học',92)
+center(525,'với RoleFlip thế nào?”',92,blue)
+center(845,'Bạn ấy hỏi Fein ngay trên trang chủ.',42,gray);export(6)
+page(8,'Từ danh mục, mình chọn Giải tích I','Chọn môn học')
+im=Image.open(glob.glob('../docs/latex/figures/v2_03*.png')[0]);w,h=im.size
+im=im.crop((int(w*.044),int(h*.18),int(w*.47),int(h*.985)))
+im=ImageOps.contain(im,pos(820,670));a.paste(im,pos(125,280))
+txt(1020,430,'Giải tích I',78,blue);txt(1023,589,'Mở bài đầu tiên để xem',44);txt(1023,658,'khi nào Fein sẽ hỏi.',44);export(8)
+page(9,'Ngay từ đầu, mình đã biết lúc nào sẽ được hỏi','Trong bài Giải tích I')
+z=Image.open(glob.glob('../docs/latex/figures/v2_05_*.png')[0]);w,h=z.size
+z=z.crop((int(w*.659),int(h*.235),int(w*.974),int(h*.92)));z=ImageOps.contain(z,pos(850,660),Image.Resampling.LANCZOS)
+a.paste(z,pos(924,267));txt(128,405,'01:12',145,blue);txt(136,614,'Điểm dừng đầu tiên',49);export(9)
+page(10,'Fein bảo trung vị là 28. Bạn đồng ý không?','Thử một điểm dừng  /  Bài mẫu thống kê')
+for i,v in enumerate([2,4,6,28,100]):
+ x=149+334*i;box(x,373,282,276,ice,38);center(457,str(v),96,blue,x+141)
+center(794,'Bạn sẽ giải thích thế nào cho Fein?',45,gray);export(10)
+page(12,'Cùng một dãy số, hai cách tính khác nhau','Vì sao Fein nhầm?')
+for i,v in enumerate([2,4,6,28,100]):
+ x=149+334*i;box(x,314,282,240,mint if i==2 else 'white',36);center(380,str(v),96,green if i==2 else gray,x+141)
+center(639,'Trung vị là 6, số đứng giữa dãy đã sắp xếp.',50,green)
+center(796,'Trung bình  =  (2 + 4 + 6 + 28 + 100) ÷ 5  =  28',44,gray);export(12)
+page(13,'Chọn đúng 6 rồi, Fein còn hỏi gì nữa?','Hội thoại minh họa')
+box(525,284,1250,210,ice,48);txt(579,325,'Người học',30,blue);txt(579,399,'“Em chọn 6 vì nó đứng giữa.”',50)
+box(145,563,1555,258,mint,48);txt(202,605,'Fein',32,green);txt(202,685,'“Nếu đảo thứ tự các số, em làm gì trước?”',49)
+center(923,'Bước dễ quên nhất là sắp xếp dãy số.',36,gray);export(13)
+page(14,'Khi học bằng giọng nói, mình phải chờ bao lâu?','Hội thoại với Fein')
+center(350,'0,55–0,85 giây',173,blue);center(652,'để nghe câu đầu khi máy chủ đã sẵn sàng',50)
+center(923,'Thời gian chờ âm thanh mở đầu  •  Báo cáo RoleFlip, mục 2.4',28,gray);export(14)
+for n,f,t,tag,crop in [(16,10,'Thầy cô duyệt những gì trước khi mở lớp?','Biên tập bản nháp  /  Ví dụ Giải tích I',(.06,.12,.92,.92)),(17,9,'RoleFlip đã dựng 24 bài cho môn Điện tử','Một khóa đã dựng xong',(.055,.31,.94,.99))]:
+ page(n,t,tag);im=Image.open(glob.glob('../docs/latex/figures/v2_%02d_*.png'%f)[0]).convert('RGB')
+ im=im.crop(tuple(int(v*[im.width,im.height][i%2]) for i,v in enumerate(crop)));im=ImageOps.contain(im,pos(1670,680),Image.Resampling.LANCZOS)
+ w=im.width/S;hh=im.height/S;x=(1920-w)/2;y=604-hh/2
+ box(x-15,y-15,w+30,hh+30,'white',19);a.paste(im,pos(x,y));export(n)
+page(21,'Một lớp 50 người cần bao nhiêu tiền mỗi tháng?','Dự toán vận hành')
+center(320,'1.222.000 đồng',145,blue);center(555,'50 người  ×  3 bài mỗi ngày  ×  30 ngày',53)
+center(790,'4.500 lượt học, khoảng 272 đồng mỗi lượt tính cả hạ tầng',38,green);export(21)
+page(22,'Người học thấy trải nghiệm này thế nào?','Khảo sát sau khi học thử')
+for i in range(30):
+ x=225+i%10*156;y=268+i//10*123;d.ellipse(pos(x,y,x+78,y+78),fill=green if i<28 else '#d4dce8')
+center(680,'28/30',118,green);center(846,'đánh giá trải nghiệm tốt hoặc rất tốt',45);export(22)
+page(23,'Thời gian học thêm có đáng không?','Góp ý từ cùng nhóm 30 người')
+center(311,'10/30',162,blue);center(577,'thấy học với Fein lâu hơn xem video',53)
+center(812,'Liệu hai ngày sau, các bạn có nhớ bài lâu hơn?',43,gray);export(23)
