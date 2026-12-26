@@ -1,14 +1,15 @@
-import { isTeacher, requireTeacher } from '@/lib/auth';
+import { isTeacher, lmsStudentIdentity, requireTeacher } from '@/lib/auth';
 import { body, route } from '@/lib/http';
 import { createLMSCourse, listLMSCourses, listPublishedLMSCourses, listStudentEnrollments } from '@/lib/lms-store';
 
 export async function GET(req: Request) {
   return route(async () => {
     const url = new URL(req.url);
-    const studentId = url.searchParams.get('studentId') || '202614819';
+    const teacher = await isTeacher();
+    const studentId = (teacher && url.searchParams.get('studentId')) || (await lmsStudentIdentity());
     return {
-      courses: (await isTeacher()) ? listLMSCourses() : listPublishedLMSCourses(),
-      enrollments: listStudentEnrollments(studentId),
+      courses: teacher ? listLMSCourses() : listPublishedLMSCourses(),
+      enrollments: studentId ? listStudentEnrollments(studentId) : [],
     };
   });
 }

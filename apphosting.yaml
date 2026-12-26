@@ -85,5 +85,12 @@ env:
     secret: R2_ACCESS_KEY_ID
   - variable: R2_SECRET_ACCESS_KEY
     secret: R2_SECRET_ACCESS_KEY
+  # Uncomment after creating the secret and verifying the sender domain at Resend; enables password reset by email.
+  # - variable: ROLEFLIP_MAIL_FROM
+  #   value: RoleFlip <no-reply@trinhnhatminh.id.vn>
+  # - variable: RESEND_API_KEY
+  #   secret: RESEND_API_KEY
+  #   availability:
+  #     - RUNTIME
   - variable: ROLEFLIP_COOKIE_SECRET
     secret: ROLEFLIP_COOKIE_SECRET

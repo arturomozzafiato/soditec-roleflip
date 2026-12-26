@@ -1,3 +1,4 @@
+import { guardAiCall } from '@/lib/ai-guard';
 import { feinVoiceSample } from '@/lib/fein-voices';
 import {
   consumePrewarmedClauseAudio,
@@ -39,6 +40,7 @@ export async function POST(req: Request) {
     if (prewarmed && prewarmed.byteLength > 256) {
       return feinGpuAudioResponse(prewarmed, { tts_prewarm: Date.now() - t0 });
     }
+    await guardAiCall(req, 'tts');
     const audio = await feinGpuSpeech(spokenTarget, { nfeStep: 16, format: 'wav' });
     setPrewarmedClauseAudio(spokenTarget, Promise.resolve(audio));
     return feinGpuAudioResponse(audio, { tts_total: Date.now() - t0 });

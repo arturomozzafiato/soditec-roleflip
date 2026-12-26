@@ -22,6 +22,7 @@ import {
 } from '@/components/liquid-glass/glass-button-group';
 import { RoleFlipLockup } from './RoleFlipLogo';
 import { MathText } from './MathText';
+import { feinGreeting } from '@/lib/fein-greeting';
 import { DEFAULT_FEIN_VOICE_ID } from '@/lib/fein-voice-profiles';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
 import {
@@ -72,6 +73,8 @@ const QUICK_PROMPTS = [
 export default function FeinGlobalAssistant() {
   const pathname = usePathname();
   const isLessonRoom = pathname.startsWith('/learn/') || pathname === '/demo';
+  // Fein would cover the fields on a narrow screen, and signing in does not need it.
+  const isAuthPage = pathname === '/login' || pathname === '/reset-password';
 
   const { powerState, wakeProgress } = useFeinGpuWakeState();
   const [open, setOpen] = useState(false);
@@ -87,12 +90,13 @@ export default function FeinGlobalAssistant() {
   const [activeSpokenText, setActiveSpokenText] = useState('');
   const [agentToast, setAgentToast] = useState('');
   const [micHint, setMicHint] = useState('');
+  const [micBlocked, setMicBlocked] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<FeinMessage[]>([
     {
       id: 'fein-ready',
       role: 'assistant',
-      text: 'Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.',
+      text: feinGreeting({ listening: false, micBlocked: false }),
       ttsTicket: 'fein-greeting',
     },
   ]);
@@ -730,7 +734,9 @@ export default function FeinGlobalAssistant() {
           void sendQuestion(clean, true);
         };
 
+        // Fires only once the browser has granted the microphone.
         rec.onstart = () => {
+          setMicBlocked(false);
           setListening(true);
         };
 
@@ -751,7 +757,8 @@ export default function FeinGlobalAssistant() {
         };
 
         rec.onerror = (ev) => {
-          if (ev?.error === 'not-allowed') {
+          if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(ev?.error || '')) {
+            setMicBlocked(true);
             setMicHint('Hãy cấp quyền Micro cho trình duyệt để Sâu Fein nghe bạn nói tự động nhé.');
           }
           setListening(false);
@@ -770,7 +777,6 @@ export default function FeinGlobalAssistant() {
         };
 
         recRef.current = rec;
-        setListening(true);
         rec.start();
         return;
       } catch {
@@ -872,9 +878,11 @@ export default function FeinGlobalAssistant() {
           };
 
           mediaRecRef.current = mr;
+          setMicBlocked(false);
           setListening(true);
           mr.start();
         } catch {
+          setMicBlocked(true);
           setMicHint('Hãy cấp quyền Micro để trò chuyện trực tiếp bằng giọng nói cùng Sâu Fein.');
           setListening(false);
         }
@@ -968,15 +976,20 @@ export default function FeinGlobalAssistant() {
     }
   }, [messages, liveTranscript, thinking]);
 
-  // When entering a video lesson room, collapse global Fein silently so only the tiny corner badge remains until clicked
+  // Collapse Fein silently in a lesson room (only the corner badge stays) and on sign-in pages (nothing stays).
   useEffect(() => {
-    if (!isLessonRoom) return;
+    if (!isLessonRoom && !isAuthPage) return;
     pendingListenAfterWakeRef.current = false;
     stopListening();
     stopSpeaking();
     setShowChat(false);
     setOpen(false);
-  }, [isLessonRoom, stopListening, stopSpeaking]);
+  }, [isAuthPage, isLessonRoom, stopListening, stopSpeaking]);
+
+  if (isAuthPage) return null;
+
+  const greeting = feinGreeting({ listening, micBlocked });
+  const shownMessages = messages.map((m) => (m.id === 'fein-ready' ? { ...m, text: greeting } : m));
 
   return (
     <>
@@ -1065,7 +1078,7 @@ export default function FeinGlobalAssistant() {
                 ref={scrollRef}
                 className="sd-fein-liquid-messages"
               >
-                {messages.map((m) => (
+                {shownMessages.map((m) => (
                   <div
                     key={m.id}
                     className={m.role === 'user' ? 'sd-fein-bubble-user' : 'sd-fein-bubble-bot'}
@@ -1277,7 +1290,9 @@ export default function FeinGlobalAssistant() {
                       ? '🎙️ Fein đang nghe bạn…'
                       : mood === 'thinking'
                         ? '💭 Fein đang suy nghĩ…'
-                        : 'Chạm Fein để nói'}
+                        : micBlocked
+                          ? 'Micro đang tắt · hãy nhập câu hỏi'
+                          : 'Chạm Fein để nói'}
             </span>
 
             {/* Unified WebGL2 Liquid Glass Companion Toolbar */}

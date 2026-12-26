@@ -16,6 +16,7 @@ import {
 import { api, json, message } from './api';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { validateAuthForm, type AuthField, type AuthFieldErrors } from '@/lib/auth-form';
 import type { PublicUser } from '@/lib/users';
 
 import type { publicOAuthProviderStatus } from '@/lib/oauth';
@@ -101,10 +102,12 @@ export default function AuthForm({
   defaultRedirect = '/',
   initialProviders,
   demoEnabled = false,
+  resetByEmail = false,
 }: {
   defaultRedirect?: string;
   initialProviders: OAuthProviderStatus;
   demoEnabled?: boolean;
+  resetByEmail?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -135,6 +138,7 @@ export default function AuthForm({
   const [adminCodeInput, setAdminCodeInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(queryError);
+  const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
   const [notice, setNotice] = useState('');
   const [copiedUri, setCopiedUri] = useState('');
 
@@ -152,7 +156,8 @@ export default function AuthForm({
       window.dispatchEvent(new CustomEvent('rf-auth-change', { detail: { user } }));
       const rawNext = searchParams.get('next');
       const safeNext =
-        rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null;
+        rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.includes('\\')
+          ? rawNext : null;
       const destination =
         safeNext && !(safeNext.startsWith('/teacher') && user.role !== 'teacher')
           ? safeNext
@@ -413,6 +418,56 @@ export default function AuthForm({
     }
   }
 
+  function submitEmailForm(e: React.FormEvent) {
+    e.preventDefault();
+    const errors = validateAuthForm(mode, { name, email, password, role, teacherCode });
+    setFieldErrors(errors);
+    const first = Object.keys(errors)[0];
+    if (first) {
+      setError('');
+      document.getElementById(`sd-auth-${first}`)?.focus();
+      return;
+    }
+    void handleEmailSubmit(e);
+  }
+
+  async function sendResetLink() {
+    const problem = validateAuthForm('login', { name, email, password: '-', role, teacherCode }).email;
+    if (problem) {
+      setFieldErrors({ email: problem });
+      document.getElementById('sd-auth-email')?.focus();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('/api/auth/forgot', json('POST', { email }));
+      setForgotOpen(false);
+      setNotice(
+        `Nếu ${email.trim()} đã có tài khoản, liên kết đặt lại mật khẩu sẽ tới hộp thư trong vài phút. Hãy kiểm tra cả mục Thư rác.`,
+      );
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const clearFieldError = (field: AuthField) =>
+    setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+  const invalidProps = (field: AuthField) => ({
+    id: `sd-auth-${field}`,
+    'aria-invalid': Boolean(fieldErrors[field]),
+    'aria-describedby': fieldErrors[field] ? `sd-auth-${field}-error` : undefined,
+  });
+  const fieldError = (field: AuthField) =>
+    fieldErrors[field] && (
+      <small id={`sd-auth-${field}-error`} className="sd-field-error">
+        {fieldErrors[field]}
+      </small>
+    );
+
   function copyCallbackUrl(uri: string) {
     void navigator.clipboard?.writeText(uri);
     setCopiedUri(uri);
@@ -444,6 +499,7 @@ export default function AuthForm({
               setMode(nextMode);
               setSetupFlow('none');
               setError('');
+              setFieldErrors({});
             }}
             options={[
               { value: 'login', label: 'Đăng nhập' },
@@ -530,55 +586,42 @@ export default function AuthForm({
             <form
               className="fields"
               noValidate
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (mode === 'register' && !name.trim()) {
-                  setError('Vui lòng nhập họ và tên.');
-                  return;
-                }
-                if (!email.trim() || !email.includes('@')) {
-                  setError('Vui lòng nhập địa chỉ email hợp lệ.');
-                  return;
-                }
-                if (!password) {
-                  setError('Vui lòng nhập mật khẩu.');
-                  return;
-                }
-                if (mode === 'register' && password.length < 8) {
-                  setError('Mật khẩu cần có ít nhất 8 ký tự.');
-                  return;
-                }
-                if (mode === 'register' && role === 'teacher' && !teacherCode.trim()) {
-                  setError('Vui lòng nhập mã xác thực Giảng viên.');
-                  return;
-                }
-                void handleEmailSubmit(e);
-              }}
+              onSubmit={submitEmailForm}
             >
               {mode === 'register' && (
-                <label className="field">
-                  Họ và tên
+                <div className="field">
+                  <label htmlFor="sd-auth-name">Họ và tên</label>
                   <input
+                    {...invalidProps('name')}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      clearFieldError('name');
+                    }}
                     placeholder="Ví dụ: Nguyễn Minh Anh"
                     required
                     autoComplete="name"
                   />
-                </label>
+                  {fieldError('name')}
+                </div>
               )}
 
-              <label className="field">
-                Email
+              <div className="field">
+                <label htmlFor="sd-auth-email">Email</label>
                 <input
+                  {...invalidProps('email')}
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearFieldError('email');
+                  }}
                   placeholder="ban@sis.hust.edu.vn hoặc ban@gmail.com"
                   required
                   autoComplete="email"
                 />
-              </label>
+                {fieldError('email')}
+              </div>
 
               <div className="field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -587,6 +630,7 @@ export default function AuthForm({
                     <button
                       type="button"
                       className="sd-text-action"
+                      aria-expanded={forgotOpen}
                       onClick={() => setForgotOpen((v) => !v)}
                     >
                       Quên mật khẩu?
@@ -595,10 +639,13 @@ export default function AuthForm({
                 </div>
                 <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                   <input
-                    id="sd-auth-password"
+                    {...invalidProps('password')}
                     type={showPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearFieldError('password');
+                    }}
                     placeholder={mode === 'register' ? 'Tối thiểu 8 ký tự' : 'Nhập mật khẩu'}
                     required
                     minLength={mode === 'register' ? 8 : 1}
@@ -623,7 +670,8 @@ export default function AuthForm({
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                {mode === 'register' && password.length > 0 && password.length < 8 && (
+                {fieldError('password')}
+                {!fieldErrors.password && mode === 'register' && password.length > 0 && password.length < 8 && (
                   <small style={{ color: '#b45309' }}>
                     Cần thêm {8 - password.length} ký tự nữa (tối thiểu 8 ký tự).
                   </small>
@@ -633,8 +681,23 @@ export default function AuthForm({
               {forgotOpen && mode === 'login' && (
                 <div className="notice" style={{ fontSize: '0.82rem' }}>
                   Nếu bạn sử dụng tài khoản Gmail hoặc trường học, hãy bấm{' '}
-                  <strong>Tiếp tục với Google</strong> ở trên để đăng nhập không cần mật khẩu. Với
-                  tài khoản nội bộ, vui lòng liên hệ giảng viên phụ trách để cấp lại mật khẩu.
+                  <strong>Tiếp tục với Google</strong> ở trên để đăng nhập không cần mật khẩu.{' '}
+                  {resetByEmail ? (
+                    <>
+                      Nếu dùng mật khẩu, hãy nhập email ở trên rồi{' '}
+                      <button
+                        type="button"
+                        className="sd-text-action"
+                        disabled={busy}
+                        onClick={() => void sendResetLink()}
+                      >
+                        gửi liên kết đặt lại mật khẩu
+                      </button>
+                      .
+                    </>
+                  ) : (
+                    'Với tài khoản nội bộ, vui lòng liên hệ giảng viên phụ trách để cấp lại mật khẩu.'
+                  )}
                 </div>
               )}
 
@@ -662,16 +725,21 @@ export default function AuthForm({
                       />
                     </label>
                   ) : (
-                    <label className="field">
-                      Mã xác thực Giảng viên
+                    <div className="field">
+                      <label htmlFor="sd-auth-teacherCode">Mã xác thực Giảng viên</label>
                       <input
+                        {...invalidProps('teacherCode')}
                         type="password"
                         value={teacherCode}
-                        onChange={(e) => setTeacherCode(e.target.value)}
+                        onChange={(e) => {
+                          setTeacherCode(e.target.value);
+                          clearFieldError('teacherCode');
+                        }}
                         placeholder="Nhập mã giảng viên"
                         required
                       />
-                    </label>
+                      {fieldError('teacherCode')}
+                    </div>
                   )}
                 </div>
               )}

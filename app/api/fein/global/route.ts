@@ -1,5 +1,8 @@
+import { guardAiCall } from '@/lib/ai-guard';
 import { currentUser, isTeacher } from '@/lib/auth';
+import { FEIN_GREETING_IDLE } from '@/lib/fein-greeting';
 import {
+  consumePrewarmedClauseAudio,
   setPrewarmedClauseAudio,
   signGlobalFeinTicket,
   splitFastSpokenClauses,
@@ -45,13 +48,16 @@ function prewarmSentenceOnGpu(sentence: string, voiceId: FeinVoiceId): void {
   setPrewarmedClauseAudio(target, p, voiceId);
 }
 
-export function GET() {
+export function GET(req: Request) {
   return route(async () => {
-    void warmupCustomVoiceServer().catch(() => {});
-    prewarmSentenceOnGpu(
-      'Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.',
-      DEFAULT_FEIN_VOICE_ID,
-    );
+    // Every page view calls this, so reuse the greeting audio and skip quietly once the quota is spent.
+    if (!consumePrewarmedClauseAudio(FEIN_GREETING_IDLE, DEFAULT_FEIN_VOICE_ID)) {
+      const allowed = await guardAiCall(req, 'tts').then(() => true, () => false);
+      if (allowed) {
+        void warmupCustomVoiceServer().catch(() => {});
+        prewarmSentenceOnGpu(FEIN_GREETING_IDLE, DEFAULT_FEIN_VOICE_ID);
+      }
+    }
     return {
       ok: true,
       ready: true,
@@ -61,12 +67,13 @@ export function GET() {
 
 export async function POST(req: Request) {
   try {
-    void warmupCustomVoiceServer().catch(() => {});
     const data = await body(req);
     const message = String(data.message || '').replace(/\s+/g, ' ').trim();
     if (!message || message.length > 1200) {
       throw new AppError('Hãy nói hoặc nhập câu hỏi từ 1 đến 1.200 ký tự cho Fein.', 400);
     }
+    await guardAiCall(req, 'chat');
+    void warmupCustomVoiceServer().catch(() => {});
 
     const wantStream = data.stream === true;
     const voiceId = DEFAULT_FEIN_VOICE_ID;

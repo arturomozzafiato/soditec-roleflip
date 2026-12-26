@@ -15,7 +15,9 @@ export default async function HomePage() {
     isTeacher(),
   ]);
   const courses = listPublishedLMSCourses();
-  const enrolledIds = studentId ? listStudentEnrollments(studentId).map((e) => e.courseId) : [];
+  const signedIn = Boolean(user) || teacher;
+  // Guests may still carry an old `guest:…` enrollment that they can never open.
+  const enrolledIds = signedIn && studentId ? listStudentEnrollments(studentId).map((e) => e.courseId) : [];
 
   return (
     <main className="sd-container">
@@ -75,6 +77,7 @@ export default async function HomePage() {
           enrolledIds={enrolledIds}
           studentId={studentId}
           isTeacher={teacher}
+          signedIn={signedIn}
         />
       </section>
     </main>

@@ -525,6 +525,15 @@
   color: var(--apple-muted);
 }
 
+.field .sd-field-error {
+  color: #b42318;
+  font-weight: 500;
+}
+
+.field input[aria-invalid='true']:not(:focus) {
+  border-color: #b42318;
+}
+
 .field textarea {
   resize: vertical;
 }
@@ -995,12 +1004,10 @@
   border-radius: 26px;
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.86) 0%,
-    rgba(242, 249, 255, 0.80) 52%,
-    rgba(230, 244, 255, 0.84) 100%
+    #ffffff 0%,
+    #f2f9ff 52%,
+    #e6f4ff 100%
   );
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
   border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow:
     0 20px 52px rgba(11, 35, 64, 0.16),
@@ -1301,26 +1308,26 @@
   font-weight: 600;
   padding: 3px 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 1);
   border: 1px solid rgba(11, 59, 102, 0.14);
   color: #334155;
   box-shadow: 0 2px 8px rgba(11, 59, 102, 0.06);
 }
 
 .sd-fein-chat-stage-pill.is-listening {
-  background: rgba(255, 241, 242, 0.92);
+  background: rgba(255, 241, 242, 1);
   border-color: rgba(225, 29, 72, 0.32);
   color: #be123c;
 }
 
 .sd-fein-chat-stage-pill.is-speaking {
-  background: rgba(239, 246, 255, 0.94);
+  background: rgba(239, 246, 255, 1);
   border-color: rgba(2, 132, 199, 0.35);
   color: #0b3b66;
 }
 
 .sd-fein-chat-stage-pill.is-sleeping {
-  background: rgba(241, 245, 249, 0.92);
+  background: rgba(241, 245, 249, 1);
   border-color: rgba(100, 116, 139, 0.28);
   color: #334155;
 }

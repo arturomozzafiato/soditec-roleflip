@@ -1,4 +1,4 @@
-import { isAdmin, isTeacher, requireTeacher } from '@/lib/auth';
+import { isAdmin, isTeacher, requireLmsStudentIdentity, requireTeacher } from '@/lib/auth';
 import { databaseCloudSyncEnabled, flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { AppError } from '@/lib/store';
 import { body, route } from '@/lib/http';
@@ -7,6 +7,7 @@ import {
   deleteLMSCourse,
   getEnrollment,
   getLMSCourse,
+  isCoursePublic,
   listDiscussions,
   listExamAttempts,
   saveLMSCourse,
@@ -17,13 +18,15 @@ type Ctx = { params: Promise<{ courseId: string }> };
 
 export async function GET(req: Request, { params }: Ctx) {
   return route(async () => {
+    const ownId = await requireLmsStudentIdentity();
     const { courseId } = await params;
     const id = decodeURIComponent(courseId);
     const course = getLMSCourse(id);
     const url = new URL(req.url);
     const teacher = await isTeacher();
+    if (!teacher && !isCoursePublic(course)) throw new AppError('Không tìm thấy khoá học.', 404);
     const viewAs = teacher && url.searchParams.get('viewAs') ? url.searchParams.get('viewAs')! : 'learner';
-    const studentId = url.searchParams.get('studentId') || '202614819';
+    const studentId = (teacher && url.searchParams.get('studentId')) || ownId;
     const enrollment = getEnrollment(id, studentId);
     const progress = computeStudentProgress(course, studentId);
     const examAttempts = listExamAttempts(id, studentId);
