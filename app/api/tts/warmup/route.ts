@@ -1,3 +1,5 @@
+import { guardAiCall } from '@/lib/ai-guard';
+import { AppError } from '@/lib/store';
 import { probeOrWakeCustomVoiceGpu } from '@/lib/vbee';
 
 export const runtime = 'nodejs';
@@ -22,6 +24,16 @@ export async function POST(req: Request) {
     }
   } catch {
     // default trigger mode
+  }
+
+  try {
+    await guardAiCall(req, 'wake');
+  } catch (err) {
+    if (!(err instanceof AppError)) throw err;
+    return Response.json(
+      { ok: false, awake: false, state: 'sleeping', error: err.message },
+      { status: err.status, headers: { 'Cache-Control': 'private, no-store' } },
+    );
   }
 
   const result = await probeOrWakeCustomVoiceGpu(mode);

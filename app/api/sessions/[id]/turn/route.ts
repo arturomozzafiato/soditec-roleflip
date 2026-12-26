@@ -1,3 +1,4 @@
+import { guardAiCall } from '@/lib/ai-guard';
 import { currentUser, requireLearner } from '@/lib/auth';
 import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { grantHelpAudio } from '@/lib/help-audio';
@@ -24,6 +25,7 @@ export async function POST(req: Request, { params }: Context) {
       return Response.json({ session }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     const cp = requireNext(session, lesson, checkpointId);
+    await guardAiCall(req, 'chat');
     const t0 = Date.now();
 
     if (!wantStream) {

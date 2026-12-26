@@ -1,3 +1,5 @@
+import { guardAiCall } from '@/lib/ai-guard';
+import { isFeinGreeting } from '@/lib/fein-greeting';
 import { consumePrewarmedClauseAudio, verifyGlobalFeinTicket } from '@/lib/fein-global-ticket';
 import { body, field } from '@/lib/http';
 import { AppError } from '@/lib/store';
@@ -10,9 +12,7 @@ export async function POST(req: Request) {
   try {
     const b = await body(req);
     const fullText = field(b.text, 2000, 'lời nói của Fein');
-    const isDefaultGreeting =
-      fullText === 'Chào bạn! Fein đang nghe đây — hãy nói trực tiếp điều bạn muốn tìm hiểu nhé.';
-    if (!isDefaultGreeting && !verifyGlobalFeinTicket(fullText, b.ttsTicket)) {
+    if (!isFeinGreeting(fullText) && !verifyGlobalFeinTicket(fullText, b.ttsTicket)) {
       throw new AppError('Thẻ xác thực giọng nói Fein không hợp lệ hoặc đã hết hạn.', 403);
     }
     const rawClause = typeof b.clause === 'string' ? b.clause.trim() : '';
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     if (prewarmed && prewarmed.byteLength > 256) {
       return feinGpuAudioResponse(prewarmed, { tts_prewarm: Date.now() - t0 });
     }
+    await guardAiCall(req, 'tts');
     const audio = await feinGpuSpeech(spokenTarget, {
       nfeStep: 16,
       format: b.fast === false ? 'mp3' : 'wav',

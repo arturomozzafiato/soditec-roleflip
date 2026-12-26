@@ -1,5 +1,6 @@
+import { guardAiCall } from '@/lib/ai-guard';
 import { currentUser, learnerIdentity } from '@/lib/auth';
-import { hasActiveSession } from '@/lib/store';
+import { AppError, hasActiveSession } from '@/lib/store';
 import {
   geminiLectureConfigured,
   geminiSpeechTranscript,
@@ -59,6 +60,12 @@ export async function POST(request: Request) {
     if (!extension)
       throw new IngestError('Định dạng ghi âm chưa được hỗ trợ. Bạn có thể dùng Chat.', 415);
     reserveTurn(rateKey);
+    try {
+      await guardAiCall(request, 'speech');
+    } catch (err) {
+      if (err instanceof AppError) throw new IngestError(err.message, err.status);
+      throw err;
+    }
     const terms = String(form.get('terms') || '');
     let text = '';
     if (hasGroq) {

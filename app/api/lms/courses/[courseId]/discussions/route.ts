@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { currentUser, ensureLmsStudentIdentity, isTeacher } from '@/lib/auth';
+import { currentUser, isTeacher, requireLmsStudentIdentity } from '@/lib/auth';
 import { body, route } from '@/lib/http';
 import { getLMSCourse, listDiscussions, saveDiscussion } from '@/lib/lms-store';
 import { AppError } from '@/lib/store';
@@ -17,6 +17,7 @@ function inBlackout(course: ReturnType<typeof getLMSCourse>): boolean {
 
 export async function GET(_req: Request, { params }: Ctx) {
   return route(async () => {
+    await requireLmsStudentIdentity();
     const { courseId } = await params;
     const id = decodeURIComponent(courseId);
     const course = getLMSCourse(id);
@@ -35,13 +36,18 @@ export async function POST(req: Request, { params }: Ctx) {
     const [staff, user, sessionStudentId] = await Promise.all([
       isTeacher(),
       currentUser(),
-      ensureLmsStudentIdentity(),
+      requireLmsStudentIdentity(),
     ]);
     if (inBlackout(course) && !staff)
       throw new AppError('Chức năng thảo luận đang tạm khoá trong thời gian thi (Discussion Blackout).', 403);
 
     const data = (await body(req)) as Record<string, unknown>;
     const action = String(data.action || 'create_post');
+    // Only staff may post under another name.
+    const authorName =
+      (staff && data.authorName ? String(data.authorName) : '') ||
+      user?.name ||
+      (staff ? 'Giảng viên SoDiTEC' : 'Học viên SoDiTEC');
 
     if (action === 'reply') {
       const postId = String(data.postId || '');
@@ -55,7 +61,7 @@ export async function POST(req: Request, { params }: Ctx) {
           ...post.replies,
           {
             id: 'rep-' + randomUUID().slice(0, 8),
-            authorName: String(data.authorName || (staff ? 'Giảng viên SoDiTEC' : 'Trịnh Nhật Minh')),
+            authorName,
             authorRole: staff ? 'staff' : 'student',
             body: replyBody,
             createdAt: new Date().toISOString(),
@@ -73,9 +79,7 @@ export async function POST(req: Request, { params }: Ctx) {
       courseId: id,
       unitId: data.unitId ? String(data.unitId) : null,
       authorId: sessionStudentId,
-      authorName: String(
-        data.authorName || user?.name || (staff ? 'Giảng viên SoDiTEC' : 'Học viên SoDiTEC'),
-      ),
+      authorName,
       authorRole: staff ? 'staff' : 'student',
       title,
       body: content,

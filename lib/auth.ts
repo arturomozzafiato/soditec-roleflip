@@ -10,7 +10,7 @@ import {
   type FeinVoiceId,
 } from './fein-voice-profiles';
 import { AppError, secret } from './store';
-import { getUserById, type PublicUser } from './users';
+import { getUserById, isUserSessionCurrent, type PublicUser } from './users';
 
 function equal(a: string, b: string) {
   const x = Buffer.from(a),
@@ -21,7 +21,7 @@ function sign(value: string) {
   const key = process.env.ROLEFLIP_COOKIE_SECRET?.trim() || secret('cookie-key');
   return createHmac('sha256', key).update(value).digest('base64url');
 }
-async function read(name: string) {
+async function readGrant(name: string) {
   const raw = (await cookies()).get(name)?.value || '';
   const [id, deadline, mac] = raw.split('.');
   if (
@@ -32,7 +32,10 @@ async function read(name: string) {
     !equal(sign([name, id, deadline].join('.')), mac)
   )
     return null;
-  return id;
+  return { id, deadline: Number(deadline) };
+}
+async function read(name: string) {
+  return (await readGrant(name))?.id ?? null;
 }
 async function grant(name: string, id: string, days: number) {
   const age = days * 86400,
@@ -46,8 +49,10 @@ async function grant(name: string, id: string, days: number) {
   });
 }
 
+const USER_SESSION_DAYS = 30;
+
 export async function grantUserSession(user: PublicUser) {
-  await grant('rf_user', user.id, 30);
+  await grant('rf_user', user.id, USER_SESSION_DAYS);
   const adminProfile = findAdminVoiceProfileByEmail(user.email);
   if (user.role === 'admin' || adminProfile) {
     await grant('rf_admin', 'admin', 30);
@@ -71,9 +76,10 @@ export async function clearUserSession() {
 
 export const currentUser = cache(async (): Promise<PublicUser | null> => {
   await restoreDatabaseFromR2IfNeeded();
-  const userId = await read('rf_user');
-  if (!userId) return null;
-  return getUserById(userId);
+  const session = await readGrant('rf_user');
+  if (!session) return null;
+  if (!isUserSessionCurrent(session.id, session.deadline - USER_SESSION_DAYS * 86_400_000)) return null;
+  return getUserById(session.id);
 });
 
 export async function lmsStudentIdentity(): Promise<string> {
@@ -84,10 +90,15 @@ export async function lmsStudentIdentity(): Promise<string> {
   return guest ? `guest:${guest.slice(0, 12)}` : '';
 }
 
-export async function ensureLmsStudentIdentity(): Promise<string> {
+/**
+ * Identity for anything that writes to a course. Guests are refused: the server used to store them as
+ * `guest:…` students that no one could sign in to. Lecturers using only an access code keep a preview identity.
+ */
+export async function requireLmsStudentIdentity(): Promise<string> {
   const user = await currentUser();
   if (user?.mssv) return user.mssv;
   if (user) return user.email;
+  if (!(await isTeacher())) throw new AppError('Vui lòng đăng nhập để tiếp tục.', 401);
   const learner = await ensureLearner();
   if (learner.startsWith('user:')) return learner;
   return `guest:${learner.slice(0, 12)}`;

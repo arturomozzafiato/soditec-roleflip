@@ -71,6 +71,7 @@ export default async function CoursesCatalogPage({
         studentId={studentId}
         initialEnrolledOnly={onlyEnrolled}
         isTeacher={teacher}
+        signedIn
       />
     </main>
   );

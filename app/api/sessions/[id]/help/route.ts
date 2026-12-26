@@ -1,3 +1,4 @@
+import { guardAiCall } from '@/lib/ai-guard';
 import { requireLearner } from '@/lib/auth';
 import { field, body, route, type Context } from '@/lib/http';
 import { formatServerTimingHeader, recordLatencyEvent } from '@/lib/latency-telemetry';
@@ -27,6 +28,7 @@ export async function POST(req: Request, { params }: Context) {
       : [];
     const question = field(data.question, 1000, 'câu hỏi');
     const wantStream = data.stream === true;
+    await guardAiCall(req, 'chat');
     const t0 = Date.now();
 
     if (!wantStream) {

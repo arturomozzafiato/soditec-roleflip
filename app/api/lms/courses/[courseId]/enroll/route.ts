@@ -1,4 +1,4 @@
-import { currentUser, ensureLmsStudentIdentity, isTeacher, requireTeacher } from '@/lib/auth';
+import { currentUser, isTeacher, requireLmsStudentIdentity, requireTeacher } from '@/lib/auth';
 import { body, route } from '@/lib/http';
 import {
   enrollStudent,
@@ -29,7 +29,7 @@ export async function POST(req: Request, { params }: Ctx) {
     const data = (await body(req)) as Record<string, unknown>;
     const action = String(data.action || 'enroll');
     const [user, staff] = await Promise.all([currentUser(), isTeacher()]);
-    const sessionStudentId = await ensureLmsStudentIdentity();
+    const sessionStudentId = await requireLmsStudentIdentity();
     const studentId = staff && data.studentId ? String(data.studentId) : sessionStudentId;
 
     const displayName =

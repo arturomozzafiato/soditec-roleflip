@@ -4,6 +4,7 @@ import AuthForm from '@/components/AuthForm';
 import { isolatedDemo } from '@/lib/demo-access';
 import { isAdmin } from '@/lib/auth';
 import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
+import { mailConfigured } from '@/lib/mailer';
 import { publicOAuthProviderStatus } from '@/lib/oauth';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export default async function LoginPage() {
         <AuthForm
           initialProviders={providers}
           demoEnabled={allowDemo}
+          resetByEmail={mailConfigured()}
         />
       </Suspense>
     </main>

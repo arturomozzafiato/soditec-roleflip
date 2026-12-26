@@ -1,4 +1,4 @@
-import { ensureLmsStudentIdentity, isTeacher } from '@/lib/auth';
+import { requireLmsStudentIdentity, isTeacher } from '@/lib/auth';
 import { body, route } from '@/lib/http';
 import {
   computeStudentProgress,
@@ -117,7 +117,7 @@ export async function POST(req: Request, { params }: Ctx) {
     const course = getLMSCourse(id);
     const data = (await body(req)) as Record<string, unknown>;
     const staff = await isTeacher();
-    const sessionStudentId = await ensureLmsStudentIdentity();
+    const sessionStudentId = await requireLmsStudentIdentity();
     const studentId = staff && data.studentId ? String(data.studentId) : sessionStudentId;
     const action = String(data.action || 'problem');
 

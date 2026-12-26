@@ -1,7 +1,8 @@
 'use client';
 
-import Link from 'next/link';
-import { useState } from 'react';
+import Link, { useLinkStatus } from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -18,6 +19,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import type { EnrollmentTrack, LMSCourse } from '@/lib/lms-types';
+import { rememberEnroll, takePendingEnroll } from '@/lib/pending-enroll';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 
@@ -88,19 +90,28 @@ function coverVisualForCourse(course: LMSCourse) {
   };
 }
 
+/** Opening a course can wait on the server, so the button says so instead of looking dead. */
+function EnterCourseLabel() {
+  const { pending } = useLinkStatus();
+  return <span aria-live="polite">{pending ? 'Đang mở…' : 'Vào học'}</span>;
+}
+
 export default function CatalogClient({
   courses,
   enrolledIds: initialEnrolled,
   studentId = '',
   initialEnrolledOnly = false,
   isTeacher = false,
+  signedIn,
 }: {
   courses: LMSCourse[];
   enrolledIds: string[];
   studentId?: string;
   initialEnrolledOnly?: boolean;
   isTeacher?: boolean;
+  signedIn: boolean;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState('');
   const [orgFilter, setOrgFilter] = useState('all');
   const [pacingFilter, setPacingFilter] = useState('all');
@@ -134,8 +145,18 @@ export default function CatalogClient({
     setEnrolledOnly(false);
   }
 
-  async function enroll(course: LMSCourse, track: EnrollmentTrack) {
+  function signInToEnroll(courseId: string) {
+    rememberEnroll(courseId);
+    router.push('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search));
+  }
+
+  async function enroll(course: LMSCourse) {
     if (busyId) return;
+    if (!signedIn) {
+      signInToEnroll(course.id);
+      return;
+    }
+    const track: EnrollmentTrack = course.enrollmentTracks.includes('honor') ? 'honor' : 'audit';
     setBusyId(course.id);
     setMessage('');
     try {
@@ -145,6 +166,10 @@ export default function CatalogClient({
         body: JSON.stringify({ action: 'enroll', ...(studentId ? { studentId } : {}), track }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        signInToEnroll(course.id);
+        return;
+      }
       if (!res.ok) {
         setMessage(data.error || 'Không thể ghi danh khoá học.');
         return;
@@ -157,6 +182,18 @@ export default function CatalogClient({
       setBusyId(null);
     }
   }
+
+  // Finish the enrollment a visitor started before signing in.
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (!signedIn || resumedRef.current) return;
+    resumedRef.current = true;
+    const courseId = takePendingEnroll();
+    const course = courses.find((c) => c.id === courseId);
+    if (course && !course.invitationOnly && !enrolledIds.includes(course.id)) void enroll(course);
+    // Runs once per visit; `enroll` is a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn]);
 
   if (courses.length === 0) {
     return (
@@ -388,7 +425,9 @@ export default function CatalogClient({
                         iconPosition="start"
                         className="bg-[#0b3b66] text-white"
                       >
-                        <Link href={'/courses/' + encodeURIComponent(course.id)}>Vào học</Link>
+                        <Link href={'/courses/' + encodeURIComponent(course.id)}>
+                          <EnterCourseLabel />
+                        </Link>
                       </GlassButton>
                     ) : course.invitationOnly ? (
                       <span className="sd-chip amber">
@@ -402,9 +441,7 @@ export default function CatalogClient({
                         iconPosition="start"
                         className="bg-[#1267d6] text-white"
                         disabled={busyId === course.id}
-                        onClick={() =>
-                          void enroll(course, course.enrollmentTracks.includes('honor') ? 'honor' : 'audit')
-                        }
+                        onClick={() => void enroll(course)}
                       >
                         {busyId === course.id ? 'Đang ghi danh…' : 'Ghi danh ngay'}
                       </GlassButton>

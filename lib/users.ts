@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { findAdminVoiceProfileByEmail } from './fein-voice-profiles';
 import { AppError, db } from './store';
 
@@ -70,7 +70,16 @@ function usersDb() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS password_resets (
+      user_id TEXT PRIMARY KEY,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
   `);
+  const columns = d.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'sessions_valid_from')) {
+    d.exec('ALTER TABLE users ADD COLUMN sessions_valid_from INTEGER NOT NULL DEFAULT 0');
+  }
 
   const now = '2026-01-15T08:00:00.000Z';
   const ins = d.prepare(
@@ -232,20 +241,34 @@ export function registerUser(input: {
   if (name.length < 2 || name.length > 80) {
     throw new AppError('Vui lòng nhập họ và tên (từ 2 đến 80 ký tự).', 400);
   }
-  const matchedAdmin = findAdminVoiceProfileByEmail(email);
-  const role: UserRole = matchedAdmin ? 'admin' : input.role === 'teacher' ? 'teacher' : 'student';
+  // This form does not prove who owns the address, so it must never create or take over an account
+  // that carries rights: admins and existing Google/SSO accounts sign in through their provider.
+  if (findAdminVoiceProfileByEmail(email)) {
+    throw new AppError('Email này dành cho quản trị viên. Vui lòng bấm “Tiếp tục với Google”.', 403);
+  }
+  const role: UserRole = input.role === 'teacher' ? 'teacher' : 'student';
   const d = usersDb();
-  const existing = d.prepare('SELECT id, password_hash FROM users WHERE email = ?').get(email) as
-    | { id: string; password_hash: string | null }
+  const existing = d.prepare('SELECT password_hash FROM users WHERE email = ?').get(email) as
+    | { password_hash: string | null }
     | undefined;
-  if (existing && existing.password_hash) {
-    throw new AppError('Email này đã được đăng ký. Vui lòng đăng nhập.', 409);
+  if (existing) {
+    throw new AppError(
+      existing.password_hash
+        ? 'Email này đã được đăng ký. Vui lòng đăng nhập.'
+        : 'Email này đã có tài khoản qua Google hoặc SSO Bách khoa. Vui lòng đăng nhập bằng cách đó.',
+      409,
+    );
   }
 
   const rawMssv = String(input.mssv || '').trim();
-  const mssv = rawMssv
+  let mssv = rawMssv
     ? rawMssv.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24)
     : extractHustMssv(email);
+  // Course progress is keyed by student ID, so sharing one would open another student's work.
+  if (mssv && d.prepare('SELECT 1 FROM users WHERE mssv = ?').get(mssv)) {
+    if (!rawMssv) mssv = null;
+    else throw new AppError('Mã số sinh viên này đã thuộc một tài khoản khác. Hãy kiểm tra lại hoặc để trống.', 409);
+  }
 
   const provider: AuthProvider = email.endsWith('@sis.hust.edu.vn')
     ? 'sis_sso'
@@ -257,20 +280,60 @@ export function registerUser(input: {
 
   const salt = randomBytes(16).toString('base64url');
   const passwordHash = hashPassword(password, salt);
-  const id = existing?.id || randomUUID();
+  const id = randomUUID();
   const createdAt = new Date().toISOString();
 
-  if (existing) {
-    d.prepare(
-      'UPDATE users SET name = ?, role = ?, provider = ?, mssv = ?, password_hash = ?, salt = ? WHERE id = ?',
-    ).run(name, role, provider, mssv || null, passwordHash, salt, id);
-  } else {
-    d.prepare(
-      'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, email, name, role, provider, mssv || null, passwordHash, salt, createdAt);
-  }
+  d.prepare(
+    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, email, name, role, provider, mssv || null, passwordHash, salt, createdAt);
 
   return { id, email, name, role, provider, mssv: mssv || null, createdAt };
+}
+
+export const RESET_MINUTES = 30;
+
+function resetTokenHash(token: string) {
+  return createHash('sha256').update(token).digest('base64url');
+}
+
+/** Returns a one-time token for the owner of the mailbox, or null when no account uses this email. */
+export function createPasswordReset(emailInput: unknown): { email: string; name: string; token: string } | null {
+  const user = getUserByEmail(normalizeEmail(emailInput));
+  if (!user) return null;
+  const token = randomBytes(32).toString('base64url');
+  usersDb()
+    .prepare('INSERT OR REPLACE INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
+    .run(user.id, resetTokenHash(token), Date.now() + RESET_MINUTES * 60_000);
+  return { email: user.email, name: user.name, token };
+}
+
+export function resetPasswordWithToken(tokenInput: unknown, passwordInput: unknown): void {
+  const password = String(passwordInput || '');
+  if (password.length < 8 || password.length > 128) {
+    throw new AppError('Mật khẩu cần có từ 8 đến 128 ký tự.', 400);
+  }
+  const d = usersDb();
+  const row = d
+    .prepare('DELETE FROM password_resets WHERE token_hash = ? RETURNING user_id, expires_at')
+    .get(resetTokenHash(String(tokenInput || ''))) as { user_id: string; expires_at: number } | undefined;
+  if (!row || row.expires_at < Date.now()) {
+    throw new AppError('Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.', 400);
+  }
+  const salt = randomBytes(16).toString('base64url');
+  d.prepare('UPDATE users SET password_hash = ?, salt = ?, sessions_valid_from = ? WHERE id = ?').run(
+    hashPassword(password, salt),
+    salt,
+    Date.now(),
+    row.user_id,
+  );
+}
+
+/** False for sessions opened before the last password reset. */
+export function isUserSessionCurrent(userId: string, issuedAt: number): boolean {
+  const row = usersDb().prepare('SELECT sessions_valid_from FROM users WHERE id = ?').get(userId) as
+    | { sessions_valid_from: number }
+    | undefined;
+  return Boolean(row && issuedAt >= row.sessions_valid_from);
 }
 
 export function loginWithPassword(emailInput: unknown, passwordInput: unknown): PublicUser {
