@@ -373,20 +373,12 @@ function ReportView({
             <p>Khi học viên hoàn thành bài giảng này, bài nộp sẽ hiển thị tại đây.</p>
           </div>
         ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
-              gap: 16,
-              alignItems: 'start',
-            }}
-          >
+          <div className="report-split">
             {/* Left Roster Column */}
             <div
               style={{
                 display: 'grid',
                 gap: 10,
-                maxWidth: 420,
               }}
             >
               <label className="studio-search" style={{ width: '100%', maxWidth: 'none', margin: 0 }}>

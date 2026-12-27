@@ -613,7 +613,7 @@ export default function AiCourseStudioClient({
 
       {/* Step 1 Upload Form */}
       {!activeJob && (
-      <div style={{ maxWidth: 720 }}>
+      <div>
         <form className="panel fields" noValidate onSubmit={startPlanning}>
           <div>
             <h2>Tải lên đề cương PDF</h2>

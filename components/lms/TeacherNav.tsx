@@ -6,12 +6,12 @@ import { usePathname } from 'next/navigation';
 import { BookOpenCheck, Database, Layers, Mic, Sparkles, UsersRound, Video } from 'lucide-react';
 
 const tabs = [
-  { href: '/teacher', label: 'Bài giảng & Báo cáo', icon: Video, exact: true },
-  { href: '/teacher/ai-course', label: 'Tạo khoá học AI (PDF)', icon: Sparkles, exact: false },
-  { href: '/teacher/voice-studio', label: 'Phòng thu Giọng AI', icon: Mic, exact: false },
+  { href: '/teacher', label: 'Bài giảng & báo cáo', icon: Video, exact: true },
+  { href: '/teacher/ai-course', label: 'Tạo từ PDF', icon: Sparkles, exact: false },
+  { href: '/teacher/voice-studio', label: 'Phòng thu giọng', icon: Mic, exact: false },
   { href: '/teacher/studio', label: 'Soạn khoá học', icon: Layers, exact: false },
   { href: '/teacher/libraries', label: 'Ngân hàng câu hỏi', icon: Database, exact: false },
-  { href: '/teacher/instructor', label: 'Quản lý lớp & thi', icon: UsersRound, exact: false },
+  { href: '/teacher/instructor', label: 'Lớp & thi', icon: UsersRound, exact: false },
 ];
 
 export default function TeacherNav({
@@ -72,7 +72,7 @@ export default function TeacherNav({
         })}
       </nav>
       <Link href={targetHref} className="sd-btn-outline">
-        <BookOpenCheck size={14} /> Xem trang học viên
+        <BookOpenCheck size={14} /> Trang học viên
       </Link>
     </div>
   );

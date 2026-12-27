@@ -67,7 +67,8 @@ export function GlassButton({
   size = 'md',
   icon,
   iconPosition = 'end',
-  tint,
+  // The kit's own 0.6 looks grey and pressed-in on this site's pale blue pages.
+  tint = 0.85,
   pull = true,
   asChild = false,
   tempo,

@@ -21,6 +21,7 @@ import {
 import type { CourseCard } from '@/lib/lms-course';
 import type { EnrollmentTrack } from '@/lib/lms-types';
 import { rememberEnroll, takePendingEnroll } from '@/lib/pending-enroll';
+import CourseArt from './CourseArt';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 
@@ -361,13 +362,7 @@ export default function CatalogClient({
                           {roleflip > 0 ? `${roleflip} bài cùng Fein` : `${Math.max(1, units)} chuyên đề`}
                         </span>
                       </div>
-                      <div
-                        className="sd-course-art-watermark"
-                        aria-hidden="true"
-                        style={{ opacity: 0.14, bottom: 38 }}
-                      >
-                        {course.number}
-                      </div>
+                      <CourseArt number={course.number} />
                     </div>
                   )}
                   <div className="sd-course-badges">

@@ -291,7 +291,7 @@ export default function TeacherPersonalVoiceStudio({
                     ? 'linear-gradient(90deg, #16a34a, #0284c7)'
                     : 'linear-gradient(90deg, #1267d6, #38a3f1)',
                 transformOrigin: 'left',
-                transform: `scaleX(${Math.max(0.02, progressPct / 100)})`,
+                transform: `scaleX(${progressPct / 100})`,
                 transition: 'transform 340ms cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             />

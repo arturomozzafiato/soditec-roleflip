@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { demo } from '../lib/demo';
 import { dsaLessons } from '../lib/dsa-demo';
 import { lessonHelp, lessonHelpDetailed, evaluateTurn, pronunciationForVBee, suggestCheckpoints } from '../lib/fein';
+import { OFF_TOPIC_REPLY } from '../lib/fein-scope';
 import { getLessonKnowledgeGraph } from '../lib/knowledge-graph';
 import { clearLearnedPronunciations } from '../lib/vbee-pronunciation';
 import type { Checkpoint, Lesson, Turn } from '../lib/types';
@@ -372,6 +373,36 @@ test('on-demand help previews later concepts and prioritizes related earlier mat
   assert.match(answer,/Khái niệm đầu tiên/);
   assert.doesNotMatch(answer,/tương lai/);
   assert.match(await lessonHelp(lesson,7,'bằng chứng tương lai',[]),/Phần sau của video/);
+});
+
+test('Fein turns down a question that has nothing to do with learning', async () => {
+  const lesson = { ...demo, slides: [], segments: [{ start: 0, end: 10, text: 'Số trung bình là tổng chia cho số phần tử.' }] };
+  const heard: string[] = [];
+  const ask = (question: string) =>
+    lessonHelpDetailed(lesson, 10, question, [], { onLeadSentence: (lead) => void heard.push(lead) });
+  let topic = 'off_topic';
+  // A model that breaks the rule and tells the joke anyway.
+  const joke = () => ({ topic, reply: 'Có một con vịt đi vào quán nước. Rồi nó gọi cà phê.', source: 0 });
+
+  fakeGemini(joke);
+  const plain = await ask('Kể một trò đùa đi');
+  assert.equal(plain.reply, OFF_TOPIC_REPLY);
+  assert.equal(plain.evidence, '');
+  assert.equal(plain.sketch, undefined, 'nothing is drawn on the board');
+
+  globalThis.fetch = async () =>
+    new Response(
+      [...JSON.stringify(joke())]
+        .map((text) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`)
+        .join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    );
+  assert.equal((await ask('Kể một trò đùa đi')).reply, OFF_TOPIC_REPLY);
+  assert.deepEqual(heard, [], 'the joke is never spoken');
+
+  topic = 'learning';
+  assert.match((await ask('Số trung bình là gì?')).reply, /con vịt/);
+  assert.deepEqual(heard, ['Có một con vịt đi vào quán nước.']);
 });
 
 test('all Fein speaking paths use gemini-api-hydrogen-low-thinking mapped to Hydrogen LOW thinking', async () => {

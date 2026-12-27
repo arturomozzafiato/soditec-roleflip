@@ -7,6 +7,7 @@ import {
   signGlobalFeinTicket,
   splitFastSpokenClauses,
 } from '@/lib/fein-global-ticket';
+import { OFF_TOPIC, OFF_TOPIC_SENTENCES, TOPIC_RULES, TOPIC_SCHEMA } from '@/lib/fein-scope';
 import { DEFAULT_FEIN_VOICE_ID, type FeinVoiceId } from '@/lib/fein-voice-profiles';
 import {
   FEIN_SITE_MAP_PROMPT,
@@ -44,7 +45,7 @@ function cleanSpokenSentence(raw: string, ensurePeriod = true): string {
 
 function prewarmSentenceOnGpu(sentence: string, voiceId: FeinVoiceId): void {
   const target = sentence.replace(/\s+/g, ' ').trim();
-  if (!target) return;
+  if (!target || consumePrewarmedClauseAudio(target, voiceId)) return;
   const p = feinGpuSpeech(target, { nfeStep: 16, format: 'wav' }).catch(() => null);
   setPrewarmedClauseAudio(target, p, voiceId);
 }
@@ -118,9 +119,11 @@ export async function POST(req: Request) {
       let suggestedLinks: Array<{ label: string; href: string }> = [];
       let actions: FeinWebAction[] = [];
       let leadDispatched = false;
+      let offTopic = false;
 
       if (geminiKey) {
         const systemInstruction = `Bạn là Fein (chú sâu xanh) — Trợ lý AI Giọng nói Song ngữ (Việt – Anh) phản xạ tức thì của RoleFlip.
+${TOPIC_RULES}
 QUY TẮC TRẢ LỜI 2 TẦNG TỨC THÌ (lead + detail):
 - "lead": BẮT BUỘC là 1 câu mở đầu ĐỘC LẬP, HOÀN CHỈNH, thật gọn (chỉ 5 đến 9 chữ, kết thúc bằng dấu chấm "." hoặc chấm than "!"), đi thẳng vào trọng tâm câu trả lời để GPU phát tiếng ngay lập tức (VD: "Phương trình này có một nghiệm duy nhất." hoặc "Mình giải thích cực dễ hiểu ngay nhé!").
 - "detail": 1 câu giải thích trọn vẹn, mượt mà nối tiếp theo sau (10 đến 24 chữ, kết thúc bằng dấu chấm "."). Để chuỗi rỗng "" nếu câu "lead" đã trả lời đủ ý.
@@ -135,6 +138,7 @@ ${FEIN_SITE_MAP_PROMPT}`;
         const schema = {
           type: 'object',
           properties: {
+            topic: TOPIC_SCHEMA,
             lead: { type: 'string' },
             detail: { type: 'string' },
             actions: {
@@ -162,8 +166,8 @@ ${FEIN_SITE_MAP_PROMPT}`;
               },
             },
           },
-          required: ['lead', 'detail', 'actions', 'suggestedLinks'],
-          propertyOrdering: ['lead', 'detail', 'actions', 'suggestedLinks'],
+          required: ['topic', 'lead', 'detail', 'actions', 'suggestedLinks'],
+          propertyOrdering: ['topic', 'lead', 'detail', 'actions', 'suggestedLinks'],
         };
 
         const contents = [
@@ -221,9 +225,11 @@ ${FEIN_SITE_MAP_PROMPT}`;
                 if (!chunkText) return;
                 rawJson += chunkText;
 
-                // As soon as `"lead": "..."` closes (~350-450ms!), immediately send Sentence 1 to GPU + browser!
-                if (!leadDispatched) {
-                  const leadMatch = rawJson.match(/\{\s*"lead"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+                // The first sentence goes to the GPU and the browser as soon as it is complete, once the topic allows it.
+                const topic = rawJson.match(/^\s*\{\s*"topic"\s*:\s*"(\w+)"/)?.[1];
+                if (topic === OFF_TOPIC) offTopic = true;
+                if (!leadDispatched && topic && !offTopic) {
+                  const leadMatch = rawJson.match(/^\s*\{\s*"topic"\s*:\s*"\w+"\s*,\s*"lead"\s*:\s*"((?:[^"\\]|\\.)*)"/);
                   if (leadMatch) {
                     const decodedLead = JSON.parse(`"${leadMatch[1]}"`) as string;
                     const cleanedLead = cleanSpokenSentence(decodedLead, true);
@@ -255,12 +261,19 @@ ${FEIN_SITE_MAP_PROMPT}`;
                 processSseLine(line);
                 nl = sseBuf.indexOf('\n');
               }
+              if (offTopic) {
+                // Nothing after this point would be shown, so stop paying for it.
+                await reader.cancel().catch(() => {});
+                break;
+              }
             }
-            if (sseBuf.trim()) processSseLine(sseBuf);
+            if (!offTopic && sseBuf.trim()) processSseLine(sseBuf);
+            if (offTopic) break;
 
             const trimmedJson = rawJson.trim();
             if (!trimmedJson) continue;
             const parsed = JSON.parse(trimmedJson) as {
+              topic?: string;
               lead?: string;
               detail?: string;
               reply?: string;
@@ -268,6 +281,10 @@ ${FEIN_SITE_MAP_PROMPT}`;
               suggestedLinks?: Array<{ label?: string; href?: string }>;
             };
 
+            if (parsed.topic === OFF_TOPIC) {
+              offTopic = true;
+              break;
+            }
             if (!leadOut && parsed.lead) {
               leadOut = cleanSpokenSentence(parsed.lead, true);
               if (leadOut) {
@@ -327,6 +344,8 @@ ${FEIN_SITE_MAP_PROMPT}`;
       if (!leadOut) {
         if (actions.length) {
           leadOut = 'Fein làm ngay đây!';
+        } else if (offTopic) {
+          [leadOut, detailOut] = OFF_TOPIC_SENTENCES;
         } else {
           leadOut = 'Fein chưa trả lời được lúc này.';
           detailOut = 'Bạn thử hỏi lại sau ít giây, hoặc mở bài giảng để học tiếp nhé.';

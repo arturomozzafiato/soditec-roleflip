@@ -1,10 +1,14 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { OFF_TOPIC_SENTENCES } from './fein-scope';
 import { DEFAULT_FEIN_VOICE_ID, normalizeFeinVoiceId, type FeinVoiceId } from './fein-voice-profiles';
 import { secret } from './store';
 
 // Short-lived in-memory pre-synthesis cache so Sentence 1 & Sentence 2 GPU audio start generating BEFORE browser round-trip!
 const MAX_PREWARM_ENTRIES = 80;
 const PREWARM_TTL_MS = 90_000;
+/** Refusals always sound the same, so asking for jokes all day must not keep the GPU busy. */
+const REFUSAL_TTL_MS = 24 * 3_600_000;
+const refusals = new Set<string>(OFF_TOPIC_SENTENCES);
 const inflightClauseAudio = new Map<string, { exp: number; promise: Promise<Buffer | null> }>();
 
 function cacheKey(clause: string, voiceId?: unknown): string {
@@ -34,7 +38,8 @@ export function setPrewarmedClauseAudio(
     }
     return buf;
   });
-  inflightClauseAudio.set(key, { exp: now + PREWARM_TTL_MS, promise: guarded });
+  const keepMs = refusals.has(clause) ? REFUSAL_TTL_MS : PREWARM_TTL_MS;
+  inflightClauseAudio.set(key, { exp: now + keepMs, promise: guarded });
 }
 
 export function consumePrewarmedClauseAudio(

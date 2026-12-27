@@ -1590,7 +1590,7 @@ export default function VoiceStudioClient({
         </div>
 
         <div className="sd-progress-bar" title={`${overallProgressPct}% mốc 3 giờ`}>
-          <i style={{ width: `${Math.max(2, overallProgressPct)}%` }} />
+          <i style={{ width: `${overallProgressPct}%` }} />
         </div>
 
         <div

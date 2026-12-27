@@ -90,6 +90,9 @@ const QUICK_PROMPTS = [
   'Gợi ý phương pháp tự học hiệu quả.',
 ];
 
+/** The greeting already says that the microphone is off, so this says how to turn it on. */
+const MIC_BLOCKED_HINT = 'Muốn nói với Fein: bấm biểu tượng bên trái địa chỉ trang web, rồi cho phép Micro.';
+
 export default function FeinGlobalAssistant() {
   const pathname = usePathname();
   const isLessonRoom = pathname.startsWith('/learn/') || pathname === '/demo';
@@ -659,7 +662,7 @@ export default function FeinGlobalAssistant() {
         rec.onerror = (ev) => {
           if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(ev?.error || '')) {
             setMicBlocked(true);
-            setMicHint('Hãy cấp quyền Micro cho trình duyệt để Sâu Fein nghe bạn nói tự động nhé.');
+            setMicHint(MIC_BLOCKED_HINT);
             setShowChat(true);
           }
           release();
@@ -802,7 +805,7 @@ export default function FeinGlobalAssistant() {
           mr.start();
         } catch {
           setMicBlocked(true);
-          setMicHint('Hãy cấp quyền Micro để trò chuyện trực tiếp bằng giọng nói cùng Sâu Fein.');
+          setMicHint(MIC_BLOCKED_HINT);
           setListening(false);
           setShowChat(true);
         }
@@ -1211,7 +1214,7 @@ export default function FeinGlobalAssistant() {
             </span>
 
             {/* Unified WebGL2 Liquid Glass Companion Toolbar */}
-            <GlassButtonGroup aria-label="Điều khiển Sâu Fein" size="md" material="clear">
+            <GlassButtonGroup aria-label="Điều khiển Sâu Fein" size="md" material="clear" tint={0.85}>
               <GlassButtonGroupItem
                 disabled={powerState === 'waking'}
                 onClick={() => {

@@ -129,6 +129,15 @@
   gap: 12px;
 }
 
+.sd-apple-hero p {
+  text-wrap: pretty;
+}
+
+/* The lesson room is wider than other pages, and the header and footer line up with it. */
+body:has(.rf-learner) :is(.sd-navwrap, .sd-footer-inner) {
+  max-width: 1284px;
+}
+
 .sd-primary-nav {
   display: flex;
   align-items: center;

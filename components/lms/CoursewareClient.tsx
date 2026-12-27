@@ -210,6 +210,7 @@ export default function CoursewareClient({
   const [postBody, setPostBody] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [discError, setDiscError] = useState('');
+  const [asking, setAsking] = useState(false);
 
   const topRef = useRef<HTMLDivElement>(null);
   function openUnit(unitId: string | undefined) {
@@ -332,6 +333,7 @@ export default function CoursewareClient({
         setDiscussions((d) => [data.post, ...d]);
         setPostTitle('');
         setPostBody('');
+        setAsking(false);
       },
       setDiscError,
     );
@@ -400,6 +402,7 @@ export default function CoursewareClient({
                 <Eye size={14} color="#0071e3" />
                 <span style={{ whiteSpace: 'nowrap' }}>Chế độ xem:</span>
                 <select
+                  className="pointer-coarse:min-h-11"
                   aria-label="Chế độ xem khoá học"
                   value={viewAs}
                   onChange={(e) => setViewAs(e.target.value as 'learner' | 'staff')}
@@ -1135,14 +1138,21 @@ export default function CoursewareClient({
       {/* TAB 4: DISCUSSION */}
       {tab === 'discussion' && (
         <div style={{ display: 'grid', gap: 18 }}>
-          <form
+          {!asking && discError && <p role="alert" className="sd-page-error">{discError}</p>}
+          {!asking && (
+            <button type="button" className="sd-btn-primary" style={{ width: 'fit-content' }} onClick={() => setAsking(true)}>
+              <MessageSquare size={14} /> Đặt câu hỏi
+            </button>
+          )}
+          {asking && <form
             onSubmit={createDiscussion}
             style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 18, padding: 20, display: 'grid', gap: 10 }}
           >
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 750, color: '#003366' }}>Tạo chủ đề thảo luận mới</h3>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#003366' }}>Đặt câu hỏi cho lớp</h3>
             {discError && <div role="alert" style={{ color: '#be123c', fontSize: '0.88rem' }}>{discError}</div>}
             <input
               aria-label="Tiêu đề chủ đề"
+              autoFocus
               maxLength={200}
               value={postTitle}
               onChange={(e) => setPostTitle(e.target.value)}
@@ -1160,10 +1170,15 @@ export default function CoursewareClient({
               style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10 }}
               required
             />
-            <button type="submit" className="sd-btn-primary" style={{ width: 'fit-content' }} disabled={busy === 'post'}>
-              <Send size={14} /> {busy === 'post' ? 'Đang đăng…' : 'Đăng chủ đề'}
-            </button>
-          </form>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="submit" className="sd-btn-primary" disabled={busy === 'post'}>
+                <Send size={14} /> {busy === 'post' ? 'Đang đăng…' : 'Đăng câu hỏi'}
+              </button>
+              <button type="button" className="sd-btn-outline" onClick={() => setAsking(false)}>
+                Huỷ
+              </button>
+            </div>
+          </form>}
 
           {!discussions.length && (
             <p style={{ textAlign: 'center', color: '#52637a', padding: 16 }}>Chưa có chủ đề nào. Hãy đặt câu hỏi đầu tiên.</p>
@@ -1195,7 +1210,7 @@ export default function CoursewareClient({
                     fontSize: '0.86rem',
                   }}
                 >
-                  <strong>{rep.authorName}</strong>
+                  <strong>{rep.authorName.replace(/\s*\(Giảng viên\)$/, '')}</strong>
                   {rep.authorRole === 'staff' && ' · Giảng viên'}
                   <p style={{ marginTop: 4, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{rep.body}</p>
                 </div>

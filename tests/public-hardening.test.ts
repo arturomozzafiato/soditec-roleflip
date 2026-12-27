@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { OFF_TOPIC_REPLY } from '../lib/fein-scope';
 
 // Drives the real Next.js server, because every bug here was reachable from outside without an account.
 const dataDir = mkdtempSync(join(tmpdir(), 'roleflip-public-'));
@@ -20,6 +22,24 @@ let log = '';
 
 const COURSE = 'course-v1:SoDiTEC+Latex01+2023-10';
 const enrollPath = `/api/lms/courses/${encodeURIComponent(COURSE)}/enroll`;
+
+/** Stands in for Gemini, and tells the joke even though it knows that the question is off topic. */
+const fakeGemini = `
+const real = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  if (!String(url?.url ?? url).includes('generativelanguage.googleapis.com')) return real(url, options);
+  const asked = JSON.parse(options.body).contents.at(-1).parts[0].text;
+  const answer = {
+    topic: /trò đùa|mở danh mục/i.test(asked) ? 'off_topic' : 'learning',
+    lead: 'Có một con vịt vào quán.', detail: 'Nó gọi cà phê.', actions: [],
+    suggestedLinks: [{ label: 'Khoá học', href: '/courses' }],
+  };
+  const parts = JSON.stringify(answer).match(/.{1,9}/gs);
+  return new Response(
+    parts.map((text) => 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }) + '\\n\\n').join(''),
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
+};`;
 
 function post(path: string, value: unknown, headers: Record<string, string> = {}) {
   return fetch(base + path, {
@@ -58,6 +78,7 @@ before(async () => {
     cpSync(name, join(appDir, name), { recursive: true });
   }
   symlinkSync(resolve('node_modules'), join(appDir, 'node_modules'), 'junction');
+  writeFileSync(join(appDir, 'fake-gemini.mjs'), fakeGemini);
 
   mailServer = createServer((req, res) => {
     let raw = '';
@@ -89,6 +110,8 @@ before(async () => {
       RESEND_API_URL: `http://127.0.0.1:${(mailServer.address() as AddressInfo).port}/emails`,
       ROLEFLIP_MAIL_FROM: 'RoleFlip <no-reply@example.com>',
       ROLEFLIP_AI_GUEST_PER_MINUTE: '3',
+      GEMINI_API_KEY: 'test-only',
+      NODE_OPTIONS: `--import ${pathToFileURL(join(appDir, 'fake-gemini.mjs')).href}`,
     } as unknown as NodeJS.ProcessEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -180,6 +203,30 @@ test('a guest who floods Fein is stopped, while a signed-in student is not', asy
   assert.deepEqual(codes, [200, 200, 200, 429, 429]);
   const { cookie } = await newStudent();
   assert.equal((await post('/api/fein/global', { message: 'chào' }, { ...guest, cookie })).status, 200);
+});
+
+test('the assistant turns down jokes, but still answers questions and opens pages', async () => {
+  const guest = { 'x-forwarded-for': '203.0.113.77' };
+  type Answer = { type?: string; reply?: string; lead?: string; actions?: unknown[]; suggestedLinks?: unknown[] };
+  const ask = async (message: string) =>
+    (await (await post('/api/fein/global', { message, stream: true }, guest)).text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Answer);
+
+  const joke = await ask('Kể cho mình một trò đùa đi Fein ơi');
+  assert.equal(joke.at(-1)?.reply, OFF_TOPIC_REPLY);
+  assert.deepEqual(joke.at(-1)?.suggestedLinks, []);
+  assert.ok(joke.every((line) => !/vịt|cà phê/.test(line.lead ?? '')), 'the joke is never shown or spoken');
+
+  const lesson = await ask('Đệ quy là gì vậy Fein?');
+  assert.equal(lesson[0].lead, 'Có một con vịt vào quán.');
+  assert.match(lesson.at(-1)?.reply ?? '', /cà phê/);
+
+  // Opening a page needs no AI, so a wrong topic must not get in the way.
+  const command = await ask('Mở danh mục khoá học');
+  assert.equal(command.at(-1)?.reply, 'Fein làm ngay đây!');
+  assert.equal(command.at(-1)?.actions?.length, 1);
 });
 
 test('a forgotten password can be reset once by email, and old sessions end', async () => {

@@ -9,7 +9,7 @@
   --rf-line: rgba(11, 59, 102, 0.09);
   --rf-paper: #ffffff;
   --rf-tint: #edf2f8;
-  width: min(1220px, calc(100% - 36px));
+  width: min(1220px, calc(100% - clamp(28px, 8vw, 64px)));
   margin: 0 auto;
   padding: 14px 0 64px;
   color: var(--rf-ink);
@@ -1440,13 +1440,14 @@
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  scrollbar-width: thin;
-  padding: 2px 2px 6px;
+  /* The open board scrolls into the middle by itself, so the arrows and the track of a scroll bar only add noise. */
+  scrollbar-width: none;
+  padding: 2px;
   flex-wrap: nowrap;
 }
 
 .rf-slide-strip::-webkit-scrollbar {
-  height: 4px;
+  display: none;
 }
 
 .rf-slide-strip-pill {

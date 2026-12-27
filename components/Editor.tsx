@@ -1498,7 +1498,7 @@ export default function Editor({
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Video size={16} />
-                {timeText(draft.duration)}
+                {stamp(draft.duration)}
               </span>
               <span aria-hidden="true">·</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

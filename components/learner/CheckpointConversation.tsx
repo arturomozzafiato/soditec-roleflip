@@ -638,7 +638,7 @@ export function CheckpointConversation({
                       </span>
                       <button
                         type="button"
-                        className="shrink-0 font-semibold text-[#0b3b66] hover:underline disabled:opacity-40"
+                        className="shrink-0 font-semibold text-[#0b3b66] hover:underline disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:px-2"
                         disabled={
                           sending ||
                           speech.phase === 'requesting' ||

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { DEFAULT_FEIN_VOICE_ID } from './fein-voice-profiles';
-import { setPrewarmedClauseAudio, splitFastSpokenClauses } from './fein-global-ticket';
+import { consumePrewarmedClauseAudio, setPrewarmedClauseAudio, splitFastSpokenClauses } from './fein-global-ticket';
 import { formatServerTimingHeader, recordLatencyEvent } from './latency-telemetry';
 import { customVoiceUrl } from './vbee';
 import { normalizeBilingualCustomSpeech } from './vbee-pronunciation';
@@ -158,6 +158,7 @@ export function feinGpuAudioResponse(audio: Buffer, timing?: Record<string, numb
 export function prewarmSpokenTextClauses(text: string): void {
   if (!text.trim() || !customVoiceUrl()) return;
   for (const clause of splitFastSpokenClauses(text).slice(0, 2)) {
+    if (consumePrewarmedClauseAudio(clause)) continue;
     setPrewarmedClauseAudio(clause, feinGpuSpeech(clause, { nfeStep: 16, format: 'wav' }).catch(() => null));
   }
 }

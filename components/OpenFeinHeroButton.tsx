@@ -45,7 +45,7 @@ export default function OpenFeinHeroButton({ variant = 'button' }: { variant?: '
               {heroMood === 'waking'
                 ? `🌅 Sâu Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`
                 : heroMood === 'sleeping'
-                  ? '💤 Sâu Fein đang ngủ · Chạm để đánh thức Fein'
+                  ? '💤 Fein đang ngủ · Chạm để gọi dậy'
                   : '🎙️ Nói chuyện với Fein'}
             </span>
           </button>

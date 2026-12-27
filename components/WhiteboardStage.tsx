@@ -503,8 +503,8 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       }
       const bgm = bgmAudioRef.current;
       if (!bgm) return;
-      // Background music at 100% slider caps at 1.5% actual audio volume (0.015) so voice always stays crisp
-      const effectiveBgm = clamp((masterVolume / 100) * (bgmVolume / 100) * 0.015, 0, 0.015);
+      // The slider at 100% plays the music at 5% of its own volume, so the lecturer stays clear.
+      const effectiveBgm = clamp((masterVolume / 100) * (bgmVolume / 100) * 0.05, 0, 0.05);
       bgm.volume = effectiveBgm;
       bgm.muted = effectiveBgm <= 0;
       // iPhones ignore `volume`, and music at full volume would drown out the lecturer.

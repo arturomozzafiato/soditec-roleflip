@@ -432,6 +432,7 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <input
                     type="radio"
+                    className="size-5 shrink-0"
                     name="dap-an-dung"
                     aria-label={`Phương án ${i + 1} là đáp án đúng`}
                     checked={qCorrect === i}

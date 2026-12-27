@@ -796,6 +796,26 @@
   background: #fafafa;
   padding: 16px;
   scroll-margin: 68px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.report-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .report-split {
+    grid-template-columns: 320px minmax(0, 1fr);
+    gap: 24px;
+  }
+  .report-split > :first-child {
+    position: sticky;
+    top: 84px;
+  }
 }
 
 .teacher-studio .studio-cp.trap { border-left-color: #ff9f0a; }

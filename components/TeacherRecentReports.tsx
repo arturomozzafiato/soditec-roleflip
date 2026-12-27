@@ -131,7 +131,7 @@ export default function TeacherRecentReports({
           material="clear"
           icon={<RefreshCw />}
           iconPosition="start"
-          className="text-[#0b3b66]"
+          className="text-[#0b3b66] pointer-coarse:!h-11"
           disabled={loading}
           onClick={() => void refresh()}
         >
