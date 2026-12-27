@@ -269,8 +269,9 @@ export function r2PresignedGetUrl(
   return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }
 
-export async function r2GetObjectBuffer(objectKey: string): Promise<Buffer | null> {
-  const url = r2PresignedGetUrl(objectKey, 300);
+/** `direct` reads from the bucket itself: for private objects and for keys that are written again. */
+export async function r2GetObjectBuffer(objectKey: string, direct = false): Promise<Buffer | null> {
+  const url = r2PresignedGetUrl(objectKey, 300, direct ? { direct: true } : undefined);
   if (!url) return null;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(30_000), cache: 'no-store' });

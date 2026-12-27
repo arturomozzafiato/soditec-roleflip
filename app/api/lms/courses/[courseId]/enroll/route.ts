@@ -1,6 +1,7 @@
 import { currentUser, isTeacher, requireLmsStudentIdentity, requireTeacher } from '@/lib/auth';
 import { body, route } from '@/lib/http';
 import {
+  defaultTrack,
   enrollStudent,
   getEnrollment,
   getLMSCourse,
@@ -10,7 +11,8 @@ import {
   unenrollStudent,
 } from '@/lib/lms-store';
 import { AppError } from '@/lib/store';
-import type { EnrollmentTrack } from '@/lib/lms-types';
+import { getUserByStudentId } from '@/lib/users';
+import type { EnrollmentTrack, LMSCourse } from '@/lib/lms-types';
 
 type Ctx = { params: Promise<{ courseId: string }> };
 
@@ -22,125 +24,113 @@ export async function GET(_req: Request, { params }: Ctx) {
   });
 }
 
+function trackFrom(course: LMSCourse, value: unknown): EnrollmentTrack {
+  const track = (value || defaultTrack(course)) as EnrollmentTrack;
+  if (!course.enrollmentTracks.includes(track)) throw new AppError('Khoá học không mở hình thức ghi danh này.');
+  return track;
+}
+
 export async function POST(req: Request, { params }: Ctx) {
   return route(async () => {
     const { courseId } = await params;
     const id = decodeURIComponent(courseId);
     const data = (await body(req)) as Record<string, unknown>;
     const action = String(data.action || 'enroll');
-    const [user, staff] = await Promise.all([currentUser(), isTeacher()]);
-    const sessionStudentId = await requireLmsStudentIdentity();
-    const studentId = staff && data.studentId ? String(data.studentId) : sessionStudentId;
+    const [user, staff, ownId] = await Promise.all([currentUser(), isTeacher(), requireLmsStudentIdentity()]);
+    const course = getLMSCourse(id);
 
-    const displayName =
-      (staff && data.studentName ? String(data.studentName) : '') ||
-      user?.name ||
-      'Học viên trải nghiệm';
-    const displayEmail =
-      (staff && data.email ? String(data.email) : '') ||
-      user?.email ||
-      `${studentId.replace(/[^a-zA-Z0-9._-]/g, '-')}@guest.soditec.vn`;
+    const enrollMe = (track: EnrollmentTrack) =>
+      enrollStudent(id, ownId, user?.name || 'Giảng viên xem thử', user?.email || '', track, staff);
 
-    if (action === 'enroll') {
-      const enrollment = enrollStudent(
-        id,
-        studentId,
-        displayName,
-        displayEmail,
-        (data.track as EnrollmentTrack) || 'audit',
-        false,
-      );
-      return { enrollment };
-    }
+    if (action === 'enroll') return { enrollment: enrollMe(trackFrom(course, data.track)) };
 
     if (action === 'unenroll') {
-      unenrollStudent(id, studentId);
+      unenrollStudent(id, ownId);
       return { ok: true };
     }
 
-    if (action === 'toggle_email') {
-      const existing =
-        getEnrollment(id, studentId) ||
-        enrollStudent(id, studentId, displayName, displayEmail, 'audit', false);
-      return { enrollment: saveEnrollment({ ...existing, emailOptIn: Boolean(data.emailOptIn) }) };
-    }
-
-    if (action === 'bookmark') {
-      const existing =
-        getEnrollment(id, studentId) ||
-        enrollStudent(id, studentId, displayName, displayEmail, 'audit', false);
+    if (action === 'toggle_email' || action === 'bookmark' || action === 'complete_unit') {
       const unitId = String(data.unitId || '');
-      const set = new Set(existing.bookmarkedUnitIds);
-      if (set.has(unitId)) set.delete(unitId);
-      else set.add(unitId);
-      return { enrollment: saveEnrollment({ ...existing, bookmarkedUnitIds: Array.from(set) }) };
-    }
-
-    if (action === 'complete_unit') {
-      const existing =
-        getEnrollment(id, studentId) ||
-        enrollStudent(id, studentId, displayName, displayEmail, 'audit', false);
-      const unitId = String(data.unitId || '');
-      const set = new Set(existing.completedUnitIds);
-      if (unitId) set.add(unitId);
-      return { enrollment: saveEnrollment({ ...existing, completedUnitIds: Array.from(set) }) };
-    }
-
-    // Teacher-only enrollment actions
-    await requireTeacher();
-    if (action === 'batch_enroll') {
-      const raw = String(data.mssvList || '');
-      const ids = raw
-        .split(/[\r\n,;]+/)
-        .map((x) => x.trim())
-        .filter(Boolean);
-      if (!ids.length) {
-        throw new AppError('Vui lòng nhập ít nhất một Mã số sinh viên (MSSV) trước khi ghi danh.');
+      if (action !== 'toggle_email') {
+        const exists = course.sections.some((s) => s.subsections.some((sub) => sub.units.some((u) => u.id === unitId)));
+        if (!exists) throw new AppError('Không tìm thấy bài học này trong khoá học.', 404);
       }
+      const mine = getEnrollment(id, ownId) || enrollMe(defaultTrack(course));
+      if (action === 'toggle_email') return { enrollment: saveEnrollment({ ...mine, emailOptIn: Boolean(data.emailOptIn) }) };
+      if (action === 'complete_unit') {
+        return {
+          enrollment: saveEnrollment({
+            ...mine,
+            completedUnitIds: Array.from(new Set([...mine.completedUnitIds, unitId])),
+          }),
+        };
+      }
+      const bookmarkedUnitIds = mine.bookmarkedUnitIds.includes(unitId)
+        ? mine.bookmarkedUnitIds.filter((x) => x !== unitId)
+        : [...mine.bookmarkedUnitIds, unitId];
+      return { enrollment: saveEnrollment({ ...mine, bookmarkedUnitIds }) };
+    }
+
+    // Everything below changes other people's enrollment.
+    await requireTeacher();
+    const studentId = String(data.studentId || '').trim();
+    const chosen = () => {
+      const enrollment = getEnrollment(id, studentId);
+      if (!enrollment) throw new AppError('Không tìm thấy học viên trong lớp.', 404);
+      return enrollment;
+    };
+
+    if (action === 'batch_enroll') {
+      const ids = Array.from(
+        new Set(
+          String(data.mssvList || '')
+            .split(/[\s,;]+/)
+            .filter(Boolean),
+        ),
+      );
+      if (!ids.length) throw new AppError('Vui lòng nhập ít nhất một Mã số sinh viên (MSSV) trước khi ghi danh.');
+      if (ids.length > 500) throw new AppError('Mỗi lần chỉ ghi danh tối đa 500 sinh viên.');
       const invalid = ids.find((mssv) => !/^[A-Za-z0-9._-]{4,24}$/.test(mssv));
       if (invalid) {
         throw new AppError(
           `Mã số sinh viên "${invalid}" không hợp lệ. Vui lòng nhập MSSV chuẩn (4–24 ký tự chữ/số, ví dụ: 202615001).`,
         );
       }
-      const track = (data.track as EnrollmentTrack) || 'honor';
-      const added = ids.map((mssv) =>
-        enrollStudent(id, mssv, `Sinh viên ${mssv}`, `${mssv}@sis.hust.edu.vn`, track, true),
-      );
-      return { addedCount: added.length, enrollments: listCourseEnrollments(id) };
+      const track = trackFrom(course, data.track);
+      let addedCount = 0;
+      for (const mssv of ids) {
+        if (getEnrollment(id, mssv)) continue;
+        const account = getUserByStudentId(mssv);
+        enrollStudent(id, mssv, account?.name || `MSSV ${mssv}`, account?.email || '', track, true);
+        addedCount++;
+      }
+      return { addedCount, alreadyEnrolled: ids.length - addedCount, enrollments: listCourseEnrollments(id) };
     }
 
     if (action === 'unenroll_student') {
-      const targetId = String(data.studentId || '').trim();
-      if (!targetId) throw new AppError('Không xác định được học viên cần xoá khỏi lớp.');
-      unenrollStudent(id, targetId);
+      chosen();
+      unenrollStudent(id, studentId);
       return { ok: true, enrollments: listCourseEnrollments(id) };
     }
 
     if (action === 'switch_track') {
-      const existing = getEnrollment(id, studentId);
-      if (!existing) return { ok: false };
-      return {
-        enrollment: saveEnrollment({
-          ...existing,
-          track: (data.track as EnrollmentTrack) || 'honor',
-        }),
-      };
+      return { enrollment: saveEnrollment({ ...chosen(), track: trackFrom(course, data.track) }) };
     }
 
     if (action === 'assign_cohort') {
-      const existing = getEnrollment(id, studentId);
-      if (!existing) return { ok: false };
+      const enrollment = chosen();
       const cohortId = data.cohortId ? String(data.cohortId) : null;
-      const course = getLMSCourse(id);
-      for (const c of course.cohorts) {
-        c.memberIds = c.memberIds.filter((m) => m !== studentId);
-        if (cohortId && c.id === cohortId) c.memberIds.push(studentId);
-      }
-      saveLMSCourse(course);
-      return { enrollment: saveEnrollment({ ...existing, cohortId }) };
+      if (cohortId && !course.cohorts.some((c) => c.id === cohortId)) throw new AppError('Không tìm thấy nhóm lớp.', 404);
+      saveLMSCourse({
+        ...course,
+        cohorts: course.cohorts.map((c) => {
+          const others = c.memberIds.filter((m) => m !== studentId);
+          return { ...c, memberIds: c.id === cohortId ? [...others, studentId] : others };
+        }),
+      });
+      return { enrollment: saveEnrollment({ ...enrollment, cohortId }) };
     }
 
-    return { ok: true };
+    throw new AppError('Thao tác ghi danh không hợp lệ.');
   });
 }

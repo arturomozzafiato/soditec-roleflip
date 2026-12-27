@@ -1,13 +1,13 @@
 /**
  * Official RoleFlip Brand Mark (Sâu Fein Mascot) & RoleFlip Lockup.
- * - Uses Sâu Fein (`/fein-avatar/Fein-SoDiTEC.png`) as the official RoleFlip mascot & logo mark
- *   without any bounding box, paired with the RoleFlip wordmark.
+ * - Uses Sâu Fein as the official RoleFlip mascot & logo mark without any bounding box, paired with the
+ *   RoleFlip wordmark. `icon-192.png` is `/fein-avatar/Fein-SoDiTEC.png` (1.5 MB) at the size shown here.
  */
 
 export function RoleFlipMark({ size = 30 }: { size?: number }) {
   return (
     <img
-      src="/fein-avatar/Fein-SoDiTEC.png"
+      src="/brand/icon-192.png"
       alt="RoleFlip"
       width={size}
       height={size}

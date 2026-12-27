@@ -1,5 +1,5 @@
 import { listLMSCourses, listPublishedLMSCourses } from './lms-store';
-import { listLessons } from './store';
+import { readLessons } from './store';
 import type { Lesson, PrerequisiteBridge } from './types';
 
 function normVi(text: string): string {
@@ -155,7 +155,7 @@ export function findPrerequisiteBridge(input: {
   allowFallbackToLessonPrereq?: boolean;
 }): PrerequisiteBridge | undefined {
   const publicCourseIds = new Set(listPublishedLMSCourses().map((c) => c.id));
-  const published = listLessons().filter(
+  const published = readLessons().filter(
     (l) => l.id !== input.currentLesson.id && isEligibleGraphLesson(l, publicCourseIds),
   );
   if (!published.length) return undefined;
@@ -300,7 +300,7 @@ export function getLessonKnowledgeGraph(lessonId: string): {
   unlocks: Array<{ lessonId: string; lessonTitle: string; courseTitle?: string }>;
 } {
   const publicCourseIds = new Set(listPublishedLMSCourses().map((c) => c.id));
-  const all = listLessons().filter((l) => isEligibleGraphLesson(l, publicCourseIds));
+  const all = readLessons().filter((l) => isEligibleGraphLesson(l, publicCourseIds));
   const current = all.find((l) => l.id === lessonId);
   if (!current) return { prerequisites: [], unlocks: [] };
 

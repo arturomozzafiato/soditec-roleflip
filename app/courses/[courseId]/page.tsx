@@ -1,6 +1,9 @@
-import { notFound } from 'next/navigation';
-import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
+import { notFound, redirect } from 'next/navigation';
+import { currentUser, isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
+import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
+import { learnerCourse, learnerPost } from '@/lib/lms-course';
 import {
+  canOpenCourse,
   computeStudentProgress,
   getEnrollment,
   getLMSCourse,
@@ -11,6 +14,16 @@ import {
 import CoursewareClient from '@/components/lms/CoursewareClient';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ courseId: string }> }) {
+  try {
+    await restoreDatabaseFromR2IfNeeded();
+    const course = getLMSCourse(decodeURIComponent((await params).courseId));
+    return { title: isCoursePublic(course) ? course.title : 'Khoá học' };
+  } catch {
+    return { title: 'Khoá học' };
+  }
+}
 
 export default async function CoursewarePage({
   params,
@@ -26,8 +39,10 @@ export default async function CoursewarePage({
   } catch {
     notFound();
   }
-  const [teacher, studentId] = await Promise.all([isTeacher(), lmsStudentIdentity()]);
+  const [teacher, studentId, user] = await Promise.all([isTeacher(), lmsStudentIdentity(), currentUser()]);
   if (!teacher && !isCoursePublic(course)) notFound();
+  // The introduction page explains that this course is by invitation.
+  if (!teacher && !canOpenCourse(course, studentId)) redirect('/courses/' + encodeURIComponent(id) + '/about');
   const enrollment = getEnrollment(id, studentId);
   const progress = computeStudentProgress(course, studentId);
   const attempts = listExamAttempts(id, studentId);
@@ -35,13 +50,14 @@ export default async function CoursewarePage({
 
   return (
     <CoursewareClient
-      course={course}
+      course={teacher ? course : learnerCourse(course, attempts)}
       initialEnrollment={enrollment}
       initialProgress={progress}
       initialAttempts={attempts}
-      initialDiscussions={discussions}
+      initialDiscussions={teacher ? discussions : discussions.map(learnerPost)}
       isTeacher={teacher}
-      defaultStudentId={studentId}
+      studentName={user?.name || 'Giảng viên xem thử'}
+      serverNow={Date.now()}
     />
   );
 }

@@ -15,7 +15,7 @@
   --apple-surface-alt: #edf2f8;
   --apple-ink: #0c2340;
   --apple-muted: #52637a;
-  --apple-subtle: #6e7f96;
+  --apple-subtle: #5b6c83;
   --apple-line: rgba(11, 59, 102, 0.09);
   --apple-blue: #1267d6;
   --apple-blue-hover: #0d54b0;
@@ -376,7 +376,15 @@
 
 .sd-footer nav {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.sd-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  white-space: nowrap;
 }
 
 .sd-footer nav a:hover {
@@ -476,6 +484,8 @@
 .fields {
   min-width: 0;
   display: grid;
+  /* An automatic column grows to its widest list box and pushes the page off a phone's screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -587,7 +597,8 @@
   font-weight: 500;
 }
 
-.tab[aria-pressed='true'] {
+.tab[aria-pressed='true'],
+.tab[aria-selected='true'] {
   background: var(--apple-surface);
   color: var(--apple-ink);
   font-weight: 600;
@@ -626,7 +637,7 @@
 
 .badge.amber {
   background: rgba(255, 159, 10, 0.14);
-  color: #a16207;
+  color: #854d0e;
 }
 
 .time-chip {
@@ -838,6 +849,33 @@
 .sd-fein-worm-fab:hover .sd-fein-worm-fab-tip {
   opacity: 1;
   transform: translateX(0);
+}
+
+/* `hidden` still lets the browser scroll the board inside its frame when it brings a focused button into view. */
+.rf-wb-stage {
+  overflow: hidden;
+  overflow: clip;
+}
+
+/* Tailwind makes every svg a block, which put an icon inside a sentence on a line of its own. */
+:where(p, strong, small, span, li, dt, h2, h3, legend, button, a) > svg.lucide {
+  display: inline-block;
+  vertical-align: -0.14em;
+}
+
+/* On a phone the launcher hides less of the page, whose buttons sit at the right edge. */
+@media (max-width: 680px) {
+  .sd-fein-worm-fab:not(.is-mini) {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: 54px;
+    height: 54px;
+    border-radius: 18px;
+  }
+  .sd-fein-worm-fab:not(.is-mini) > :first-child {
+    flex-shrink: 0;
+    scale: 0.76;
+  }
 }
 
 /* Expanded Floating Fein Companion (NO dark backdrop! Liquid Glass anchored at bottom-right) */
@@ -1716,7 +1754,7 @@
   .sd-fein-liquid-panel,
   .rf-player-card,
   .rf-outline,
-  .rf-study-side,
+  .rf-study-aside,
   .rf-no-print {
     display: none !important;
   }

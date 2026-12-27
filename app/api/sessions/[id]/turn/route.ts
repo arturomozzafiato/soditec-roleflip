@@ -2,10 +2,11 @@ import { guardAiCall } from '@/lib/ai-guard';
 import { currentUser, requireLearner } from '@/lib/auth';
 import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { grantHelpAudio } from '@/lib/help-audio';
-import { body, field, route, type Context } from '@/lib/http';
+import { body, field, publicMessage, route, type Context } from '@/lib/http';
 import { formatServerTimingHeader, recordLatencyEvent } from '@/lib/latency-telemetry';
 import { getSession, getLesson, isReplay, recordTurn, requireNext } from '@/lib/store';
-import { evaluateTurn } from '@/lib/fein';
+import { AiQuotaUsedUp } from '@/lib/ai-quota';
+import { evaluateTurn, turnAiNeed } from '@/lib/fein';
 import { prewarmSpokenTextClauses } from '@/lib/fein-gpu-tts';
 import { splitFastSpokenClauses } from '@/lib/fein-global-ticket';
 
@@ -25,7 +26,18 @@ export async function POST(req: Request, { params }: Context) {
       return Response.json({ session }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     const cp = requireNext(session, lesson, checkpointId);
-    await guardAiCall(req, 'chat');
+    // A used-up AI quota must not stop the lesson: a multiple-choice answer is checked against the key, and an
+    // explanation is kept for the lecturer.
+    const need = turnAiNeed(cp);
+    let useAi = need !== 'none';
+    if (useAi) {
+      try {
+        await guardAiCall(req, 'chat');
+      } catch (error) {
+        if (need === 'required' && !(error instanceof AiQuotaUsedUp)) throw error;
+        useAi = false;
+      }
+    }
     const t0 = Date.now();
 
     if (!wantStream) {
@@ -36,6 +48,7 @@ export async function POST(req: Request, { params }: Context) {
         answer,
         session.turns.filter((t) => t.checkpointId === checkpointId),
         {
+          useAi,
           onLeadSentence(lead) {
             if (leadSent) return;
             leadSent = true;
@@ -87,6 +100,7 @@ export async function POST(req: Request, { params }: Context) {
             answer,
             session.turns.filter((t) => t.checkpointId === checkpointId),
             {
+              useAi,
               onLeadSentence(lead) {
                 const clean = lead.trim();
                 if (leadSent || !clean) return;
@@ -124,7 +138,7 @@ export async function POST(req: Request, { params }: Context) {
         } catch (err) {
           sendLine({
             type: 'error',
-            error: err instanceof Error ? err.message : 'Chưa gửi được câu trả lời.',
+            error: publicMessage(err, 'Chưa gửi được câu trả lời. Hãy thử lại.'),
           });
         } finally {
           if (!closed) {

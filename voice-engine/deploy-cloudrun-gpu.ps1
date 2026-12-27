@@ -35,5 +35,5 @@ gcloud run deploy $ServiceName `
   --concurrency $Concurrency `
   --timeout 300 `
   --set-env-vars "R2_MODEL_BASE_URL=https://media.trinhnhatminh.id.vn/voice-model,R2_PUBLIC_BASE_URL=https://media.trinhnhatminh.id.vn,DEFAULT_FEIN_VOICE_ID=linh,VOICE_BASE_ANCHOR_IDS=linh" `
-  --update-secrets "COURSE_GPU_API_KEY=${ApiKeySecret}:latest"
+  --update-secrets "CUSTOM_TTS_API_KEY=${ApiKeySecret}:latest,COURSE_GPU_API_KEY=${ApiKeySecret}:latest"
 if ($LASTEXITCODE -ne 0) { throw "GPU service deployment failed." }

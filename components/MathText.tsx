@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import katex from 'katex';
 import { formatMathForWhiteboard } from '@/lib/math-format';
 
@@ -9,6 +9,12 @@ const LITERAL_LATEX_DOC_CMD =
 
 const BARE_LATEX_MATH_CMD =
   /\\(?:d?frac|sqrt|int|sum|prod|lim|partial|alpha|beta|gamma|delta|epsilon|varepsilon|theta|vartheta|lambda|mu|pi|sigma|tau|phi|varphi|omega|mathbb|overline|bar|vec|overrightarrow|iff|implies|Leftrightarrow|Rightarrow|rightarrow|Leftarrow|leftarrow|mapsto|leq|le|leqslant|geq|ge|geqslant|neq|ne|approx|equiv|cong|simeq|sim|propto|pm|mp|times|cdot|div|circ|oplus|otimes|perp|parallel|in|notin|subset|subseteq|subsetneq|supset|supseteq|setminus|cup|cap|bigcup|bigcap|emptyset|varnothing|forall|exists|nexists|land|wedge|lor|vee|lnot|neg|infty|nabla|ldots|dots|cdots)\b/;
+
+/** Lecturers also type powers without formula marks: "O(n^2)" reads as "O(n²)". */
+const plainPowers = (text: string) =>
+  text.replace(/(?<=[\p{L}\p{N})])\^(\d+|n(?![\p{L}\p{N}]))/gu, (_, power: string) =>
+    [...power].map((c) => (c === 'n' ? 'ⁿ' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)])).join(''),
+  );
 
 type MathSegment =
   | { kind: 'text'; value: string }
@@ -59,7 +65,7 @@ function renderKatex(expr: string, displayMode: boolean): string {
   }
 }
 
-export function MathText({
+export const MathText = memo(function MathText({
   text,
   className,
 }: {
@@ -75,12 +81,13 @@ export function MathText({
     }
     const split = splitMathSegments(raw);
     const hasExplicitMath = split.some((p) => p.kind !== 'text');
-    if (hasExplicitMath) return split;
+    if (hasExplicitMath)
+      return split.map((p) => (p.kind === 'text' ? { ...p, value: plainPowers(p.value) } : p));
     // Fallback for bare LaTeX math commands without `$...$` delimiters
     if (BARE_LATEX_MATH_CMD.test(raw)) {
       return [{ kind: 'text' as const, value: formatMathForWhiteboard(raw) }];
     }
-    return [{ kind: 'text' as const, value: raw }];
+    return [{ kind: 'text' as const, value: plainPowers(raw) }];
   }, [text]);
 
   if (!segments.length) return null;
@@ -108,4 +115,4 @@ export function MathText({
       })}
     </span>
   );
-}
+});

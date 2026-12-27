@@ -54,6 +54,8 @@ export type Evaluation = {
   transcriptSimilarity?: number;
   roteSuspected?: boolean;
   deepeningAsked?: boolean;
+  /** Nobody judged this answer: the AI did not reply. The learner moves on and the lecturer decides. */
+  unmarked?: boolean;
   sketch?: FeinCoDrawSketch;
   prerequisite?: PrerequisiteBridge;
 };
@@ -209,7 +211,8 @@ export function computeTranscriptSignature(segments: Segment[]): string {
 }
 export type TeacherReview = { status: Status; note: string };
 export interface PersonalReportSummary {
-  masteryScore: number;
+  /** null while nobody has judged any answer: there is no score to show yet. */
+  masteryScore: number | null;
   activeRecallLevel: 'deep' | 'solid' | 'needs_review';
   totalTurns: number;
   roteFlagsCount: number;
@@ -240,6 +243,20 @@ export const statusNames: Record<Status, string> = {
   developing: 'Cần củng cố',
   rephrase: 'Cần diễn đạt lại',
 };
+export const unmarkedName = 'Chờ giảng viên chấm';
+/** How many answers let the learner move on without anyone having judged them. */
+export function waitingCount(session: Pick<StudentSession, 'completed' | 'turns' | 'reviews'>): number {
+  return session.completed.filter(
+    (id) => !session.reviews?.[id]?.status && session.turns.findLast((t) => t.checkpointId === id)?.evaluation.unmarked,
+  ).length;
+}
+/** The share of the lesson a learner has shown they understand, or null when nobody has judged an answer yet. */
+export function masteryOf(session: StudentSession, checkpointCount: number): number | null {
+  if (session.personalReport) return session.personalReport.masteryScore;
+  const waiting = waitingCount(session);
+  if (waiting && waiting === session.completed.length) return null;
+  return Math.round(((session.completed.length - waiting) / Math.max(1, checkpointCount - waiting)) * 100);
+}
 export function stamp(seconds: number) {
   const n = Math.max(0, Math.floor(seconds || 0));
   return [Math.floor(n / 60), n % 60].map((x) => String(x).padStart(2, '0')).join(':');

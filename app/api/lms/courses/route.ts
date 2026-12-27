@@ -1,5 +1,6 @@
 import { isTeacher, lmsStudentIdentity, requireTeacher } from '@/lib/auth';
 import { body, route } from '@/lib/http';
+import { courseCard } from '@/lib/lms-course';
 import { createLMSCourse, listLMSCourses, listPublishedLMSCourses, listStudentEnrollments } from '@/lib/lms-store';
 
 export async function GET(req: Request) {
@@ -8,7 +9,7 @@ export async function GET(req: Request) {
     const teacher = await isTeacher();
     const studentId = (teacher && url.searchParams.get('studentId')) || (await lmsStudentIdentity());
     return {
-      courses: teacher ? listLMSCourses() : listPublishedLMSCourses(),
+      courses: teacher ? listLMSCourses() : listPublishedLMSCourses().map(courseCard),
       enrollments: studentId ? listStudentEnrollments(studentId) : [],
     };
   });

@@ -2,20 +2,17 @@ import { clientAddress } from '@/lib/ai-guard';
 import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
 import { body, route } from '@/lib/http';
 import { mailConfigured, sendMail } from '@/lib/mailer';
+import { countAttempt } from '@/lib/rate-limit';
 import { AppError } from '@/lib/store';
 import { createPasswordReset, RESET_MINUTES } from '@/lib/users';
 
-const WINDOW_MS = 3_600_000;
-const requests = new Map<string, number[]>();
-
-function throttle(key: string, max: number) {
-  const now = Date.now();
-  for (const [k, times] of requests) if (times[times.length - 1] <= now - WINDOW_MS) requests.delete(k);
-  const recent = (requests.get(key) || []).filter((at) => at > now - WINDOW_MS);
-  if (recent.length >= max)
-    throw new AppError('Bạn đã yêu cầu nhiều lần. Hãy kiểm tra hộp thư hoặc thử lại sau một giờ.', 429);
-  requests.set(key, [...recent, now]);
-}
+const throttle = (key: string, max: number) =>
+  countAttempt(
+    `forgot:${key}`,
+    max,
+    3_600_000,
+    'Bạn đã yêu cầu nhiều lần. Hãy kiểm tra hộp thư hoặc thử lại sau một giờ.',
+  );
 
 export function POST(req: Request) {
   return route(async () => {

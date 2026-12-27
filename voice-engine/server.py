@@ -56,7 +56,7 @@ R2_PUBLIC_ROOT = os.environ.get(
     "R2_PUBLIC_BASE_URL",
     re.sub(r"/voice-model[^/]*$", "", R2_MODEL_BASE_URL) or "https://media.trinhnhatminh.id.vn",
 ).rstrip("/")
-API_SECRET = os.environ.get("CUSTOM_TTS_API_KEY", "").strip()
+API_SECRET = (os.environ.get("CUSTOM_TTS_API_KEY", "") or os.environ.get("COURSE_GPU_API_KEY", "")).strip()
 COURSE_GPU_SECRET = os.environ.get("COURSE_GPU_API_KEY", "").strip() or API_SECRET
 DEFAULT_FEIN_VOICE_ID = os.environ.get("DEFAULT_FEIN_VOICE_ID", "linh").strip().lower() or "linh"
 VOICE_BASE_ANCHOR_IDS = {
@@ -99,6 +99,11 @@ def _normalize_voice_id(raw: str | None) -> str:
     if re.fullmatch(r"tv_[a-z0-9_-]{2,40}", clean):
         return clean
     return DEFAULT_FEIN_VOICE_ID if DEFAULT_FEIN_VOICE_ID in VALID_VOICE_IDS else "minh"
+
+
+def _spoken_voice_id(voice_id: str) -> str:
+    """The voice that is really heard: without its own anchor, a voice is spoken by the base one."""
+    return voice_id if voice_id == "minh" or voice_id in _voice_profiles_cache else "minh"
 
 
 def _clear_dit_cache(mdl: Any = None) -> None:
@@ -326,6 +331,9 @@ def resolve_voice_runtime(
 
 def _check_auth(authorization: str | None) -> None:
     if not API_SECRET:
+        # On Cloud Run a missing key is a deployment mistake, never an open door to a paid GPU.
+        if os.environ.get("K_SERVICE"):
+            raise HTTPException(status_code=503, detail="Voice API key is not configured")
         return
     expected = f"Bearer {API_SECRET}"
     if (authorization or "").strip() != expected:
@@ -729,7 +737,7 @@ def synthesize_mp3(payload: TtsPayload, authorization: str | None = Header(defau
         headers={
             "Cache-Control": "private, no-store",
             "X-TTS-Provider": provider_tag,
-            "X-Fein-Voice-Id": vid,
+            "X-Fein-Voice-Id": _spoken_voice_id(vid),
             "X-Fein-Queue-Ms": str(queue_ms),
             "X-Fein-Infer-Ms": str(infer_ms),
             "X-Fein-Batch-Size": str(batch_used),
@@ -869,6 +877,6 @@ def synthesize_stream(payload: TtsPayload, authorization: str | None = Header(de
         headers={
             "Cache-Control": "private, no-store",
             "X-TTS-Provider": "custom-bilingual-f5-stream-v8-fp32",
-            "X-Fein-Voice-Id": vid,
+            "X-Fein-Voice-Id": _spoken_voice_id(vid),
         },
     )

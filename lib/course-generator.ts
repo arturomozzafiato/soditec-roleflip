@@ -2,8 +2,8 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isLessonCountRange, MAX_COURSE_LESSONS, type LessonCountRange } from './course-lesson-count';
 import { CloudSnapshotError, databaseCloudSyncEnabled, flushDatabaseCloudSyncNow, scheduleDatabaseCloudSync } from './db-cloud-sync';
 import { CloudMediaUploadError } from './cloud-storage';
-import { SEED_COURSES } from './lms-seed';
-import { getLMSCourse, saveLMSCourse } from './lms-store';
+import { blankCourse, getLMSCourse, saveLMSCourse } from './lms-store';
+import { remapCheckpoints } from './checkpoint-timeline';
 import type { CourseSection, LMSCourse } from './lms-types';
 import { AppError, db, forceSaveLessonAudioRepair, forceUpdateDraftLesson, getLesson, saveLesson, secret, transaction } from './store';
 import {
@@ -88,6 +88,8 @@ export interface AuthoredLectureDraft {
 
 export interface CourseJobLessonRef {
   lessonId: string;
+  /** The planned lecture this lesson was made for. Older jobs only have `draftIndex`. */
+  lectureId?: string;
   chapterIndex: number;
   chapterTitle: string;
   title: string;
@@ -153,7 +155,7 @@ export interface CourseGenerationJob {
   updatedAt: string;
 }
 
-let jobsInitialized = false;
+let jobsInitializedDb: ReturnType<typeof db> | undefined;
 const activeRunners = new Map<string, Promise<void>>();
 
 function clamp(v: number, lo: number, hi: number) {
@@ -170,7 +172,7 @@ function escapeCourseHtml(text: string): string {
 
 function jobsDb() {
   const d = db();
-  if (jobsInitialized) return d;
+  if (jobsInitializedDb === d) return d;
   d.exec(`
     CREATE TABLE IF NOT EXISTS course_jobs (
       id TEXT PRIMARY KEY,
@@ -192,17 +194,46 @@ function jobsDb() {
   } catch {
     // Column already exists
   }
-  jobsInitialized = true;
+  jobsInitializedDb = d;
   return d;
 }
 
+/** Updates a job. A runner whose job was deleted gets an error here instead of bringing the job back. */
 function saveJob(job: CourseGenerationJob): CourseGenerationJob {
   job.updatedAt = new Date().toISOString();
-  jobsDb()
-    .prepare('INSERT OR REPLACE INTO course_jobs (id, owner_id, created_at, data) VALUES (?, ?, ?, ?)')
-    .run(job.id, job.ownerId, job.createdAt, JSON.stringify(job));
+  const { changes } = jobsDb().prepare('UPDATE course_jobs SET data = ? WHERE id = ?').run(JSON.stringify(job), job.id);
+  if (!changes) throw new AppError('Tiến trình tạo khoá học này đã bị xoá.', 404);
   scheduleDatabaseCloudSync();
   return job;
+}
+
+function jobExists(jobId: string): boolean {
+  return Boolean(jobsDb().prepare('SELECT 1 FROM course_jobs WHERE id = ?').get(jobId));
+}
+
+/** Remembers the runner of a job. An older runner that ends late must not clear its successor. */
+function trackRunner(jobId: string, work: Promise<void>): void {
+  const runner = work.finally(() => {
+    if (activeRunners.get(jobId) === runner) activeRunners.delete(jobId);
+  });
+  activeRunners.set(jobId, runner);
+}
+
+function plannedLessons(plan: CourseBlueprint | undefined): ProposedLecture[] {
+  return plan?.chapters.flatMap((chapter) => chapter.lessons.filter((lesson) => lesson.included !== false)) ?? [];
+}
+
+/** True when a planned lecture still has no script. Such a job must go back to writing, not on to voicing. */
+function isMissingScripts(job: CourseGenerationJob): boolean {
+  const written = new Set(getJobDraftScripts(job.id).map((draft) => draft.lectureId));
+  return plannedLessons(job.proposedPlan).some((lesson) => !written.has(lesson.id));
+}
+
+function findLessonRef(job: CourseGenerationJob, lectureId: string, index: number): CourseJobLessonRef | undefined {
+  return (
+    job.lessons.find((ref) => ref.lectureId === lectureId) ??
+    job.lessons.find((ref, i) => !ref.lectureId && (ref.draftIndex ?? i) === index)
+  );
 }
 
 export function getCourseJob(id: string): CourseGenerationJob {
@@ -267,10 +298,10 @@ export function saveJobDraftScripts(jobId: string, drafts: AuthoredLectureDraft[
   jobsDb()
     .prepare(
       `INSERT INTO course_job_sources (job_id, syllabus_text, extra_notes, scripts_json)
-       VALUES (?, '', '', ?)
+       SELECT id, '', '', ? FROM course_jobs WHERE id = ?
        ON CONFLICT(job_id) DO UPDATE SET scripts_json = excluded.scripts_json`,
     )
-    .run(jobId, JSON.stringify(drafts));
+    .run(JSON.stringify(drafts), jobId);
   scheduleDatabaseCloudSync();
 }
 
@@ -428,6 +459,13 @@ async function callGeminiCarbonJson<T>(
         if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
           lastFailure = `finishReason=${candidate.finishReason}`;
           console.warn('[RoleFlip course authoring]', { model, attempt, finishReason: candidate.finishReason });
+          if (candidate.finishReason === 'MAX_TOKENS' && Number(generationConfig.maxOutputTokens) < 65_536) {
+            generationConfig.maxOutputTokens = Math.min(65_536, Number(generationConfig.maxOutputTokens) * 2);
+            rotatedImmediately = true;
+            continue;
+          }
+          // The same request gets the same refusal, so try the next model.
+          if (candidate.finishReason !== 'OTHER' && candidate.finishReason !== 'MALFORMED_FUNCTION_CALL') break;
           continue;
         }
         const text = candidate?.content?.parts
@@ -514,6 +552,7 @@ const blueprintSchema: JsonSchema = {
 function normalizeBlueprint(raw: unknown, fallbackTitle?: string): CourseBlueprint {
   const o = (raw || {}) as Record<string, unknown>;
   const chaptersRaw = Array.isArray(o.chapters) ? o.chapters : [];
+  const usedIds = new Set<string>();
   const chapters: ProposedChapter[] = chaptersRaw
     .map((ch, cIdx) => {
       const co = (ch || {}) as Record<string, unknown>;
@@ -524,8 +563,11 @@ function normalizeBlueprint(raw: unknown, fallbackTitle?: string): CourseBluepri
           const topics = Array.isArray(lo.keyTopics)
             ? lo.keyTopics.map((k) => cleanText(k, 90)).filter(Boolean).slice(0, 5)
             : [];
+          const givenId = typeof lo.id === 'string' ? lo.id.slice(0, 80) : '';
+          const id = givenId && !usedIds.has(givenId) ? givenId : `lec-${cIdx + 1}-${lIdx + 1}-${randomUUID().slice(0, 8)}`;
+          usedIds.add(id);
           return {
-            id: typeof lo.id === 'string' && lo.id ? lo.id : `lec-${cIdx + 1}-${lIdx + 1}-${randomUUID().slice(0, 4)}`,
+            id,
             title: cleanText(lo.title, 140) || `Bài ${lIdx + 1}`,
             summary: cleanText(lo.summary, 320) || 'Lý thuyết trọng tâm và ví dụ vận dụng trên bảng trắng.',
             keyTopics: topics.length >= 2 ? topics : ['Khái niệm nền tảng', 'Cơ chế hoạt động', 'Ví dụ thực hành'],
@@ -690,6 +732,8 @@ const boardSchema: JsonSchema = {
               zone: { type: 'string', enum: ['inside', 'left', 'intersection', 'right', 'outside'] },
               curve: { type: 'string', enum: CURVE_KINDS },
               asVector: { type: 'boolean' },
+              coord: { type: 'array', items: { type: 'number' } },
+              value: { type: 'number' },
               from: { type: 'integer' },
               to: { type: 'integer' },
             },
@@ -746,7 +790,7 @@ function getBoardRules(): string {
      + Các bước tiếp dùng type="draw_item" để VẼ VẬT THỂ CỤ THỂ VÀO GIỎ/TẬP (icon: "apple" | "orange" | "banana" | "grape" | "strawberry" | "watermelon" | "book" | "ball" | "star" | "coin" | "cube" | "person" | "laptop" | "flask" | "gem"; zone: "inside" | "left" | "intersection" | "right" | "outside"; text ngắn ≤ 16 ký tự VD "Táo ∈ A", "Sách ∉ A"). Kết hợp type="write" (style="formula"/"bullet", text ≤ 44 ký tự) ghi sang cột phải!
   2. layout="graph" (VẼ ĐỒ THỊ HÀM SỐ / TRỤC TOẠ ĐỘ Oxy / VECTƠ / BIỂU ĐỒ CỘT bên trái + biến đổi bên phải):
      + Bước đầu dùng type="plot_axes" (text chỉ ghi ký hiệu 2 trục ngắn gọn cách nhau bởi |, VD: "x | y" hoặc "t | f(t)").
-     + Dùng type="plot_curve" (curve: "linear" | "quadratic" | "cubic" | "sine" | "cosine" | "exp" | "log" | "sqrt" | "hyperbola" | "bell"; text ngắn ≤ 18 ký tự VD "y = 2x + 1", "y = x²"); type="plot_point" (text ≤ 16 ký tự VD "A(2, 4)", asVector: true nếu vẽ vectơ); hoặc type="plot_bar" (text ≤ 14 ký tự VD "Nhóm A: 75"). Kết hợp type="write" (text ≤ 44 ký tự) ghi nhận xét bên phải.
+     + Dùng type="plot_curve" (curve: "linear" | "quadratic" | "cubic" | "sine" | "cosine" | "exp" | "log" | "sqrt" | "hyperbola" | "bell"; text ngắn ≤ 24 ký tự là ĐÚNG công thức theo x với hệ số cụ thể, VD "y = 2x + 1", "y = x² - 4x + 3", "y = 2sin(x)": hệ thống vẽ đường cong từ chính công thức này); type="plot_point" (text ≤ 16 ký tự VD "A(2, 4)", coord: [2, 4], asVector: true nếu vẽ vectơ); hoặc type="plot_bar" (text ≤ 14 ký tự VD "Nhóm A: 75", value: 75). Kết hợp type="write" (text ≤ 44 ký tự) ghi nhận xét bên phải.
   3. layout="diagram_graph" (VẼ ĐỒ THỊ ĐỈNH - CẠNH / CÂY NHỊ PHÂN / QUAN HỆ):
      + Dùng type="graph_vertex" (text CỰC NGẮN ≤ 14 ký tự để nằm gọn trong đỉnh, VD: "Tập U", "Tập A", "Root (8)", "v₁") và type="graph_edge" (from: chỉ số đỉnh nguồn 0..N-1, to: chỉ số đỉnh đích, text ngắn ≤ 14 ký tự VD "A ∩ B", "w = 5") kèm type="write" giải thích bên phải.
   4. layout="flow" (type="node" vẽ các khối quy trình nối mũi tên, text ≤ 28 ký tự/node), layout="compare" (type="left" / "right" so sánh 2 cột Đúng vs Sai, ≤ 42 ký tự), layout="code" (type="code"), layout="notes" (type="write" với style: heading | bullet | formula | result | plain; với formula/result đóng khung ≤ 48 ký tự).
@@ -1074,6 +1118,35 @@ function scriptDepthIssue(script: WhiteboardScript, minWords = 1000, maxWords = 
   if (words < minWords || words > maxWords) return `Lời giảng có ${words} từ, cần khoảng ${minWords}–${maxWords} từ.`;
 }
 
+/**
+ * The answers of a multiple-choice question without blanks and repeats. The key stays on the same answer.
+ * Returns null when no usable question is left, because a guessed key would mark right answers as wrong.
+ */
+export function cleanChoices(
+  cp: Pick<RawAuthoredCheckpoint, 'choices' | 'correctIndex' | 'choiceExplanations'>,
+): { choices: string[]; correctIndex: number; choiceExplanations: string[] } | null {
+  const answers = new Map<string, { text: string; explanation: string; correct: boolean }>();
+  (Array.isArray(cp.choices) ? cp.choices : []).forEach((raw, i) => {
+    const text = cleanText(raw, 380);
+    if (!text) return;
+    const correct = i === cp.correctIndex;
+    const explanation = cleanText(cp.choiceExplanations?.[i], 600);
+    // Upper and lower case differ in code and in formulas, so `T` and `t` are two answers.
+    const known = answers.get(text);
+    if (!known) answers.set(text, { text, explanation, correct });
+    else if (correct) Object.assign(known, { correct, explanation: explanation || known.explanation });
+  });
+  const wrong = [...answers.values()].filter((answer) => !answer.correct).slice(0, 3);
+  const kept = [...answers.values()].filter((answer) => answer.correct || wrong.includes(answer));
+  const correctIndex = kept.findIndex((answer) => answer.correct);
+  if (kept.length < 2 || correctIndex < 0) return null;
+  return {
+    choices: kept.map((answer) => answer.text),
+    correctIndex,
+    choiceExplanations: kept.map((answer) => answer.explanation),
+  };
+}
+
 export function repairCheckpoints(
   raw: RawAuthoredCheckpoint[],
   boards: WhiteboardBoard[],
@@ -1128,48 +1201,19 @@ export function repairCheckpoints(
       item.explanation =
         cleanText(cp?.explanation, 1200) || 'Cần kiểm tra đầy đủ điều kiện áp dụng trước khi kết luận.';
     } else if (mode === 'apply') {
-      const uniqueChoices: string[] = [];
-      const uniqueExps: string[] = [];
-      const rawChoices = Array.isArray(cp?.choices) ? cp!.choices : [];
-      const rawExps = Array.isArray(cp?.choiceExplanations) ? cp!.choiceExplanations : [];
-      for (let i = 0; i < rawChoices.length; i++) {
-        const c = cleanText(rawChoices[i], 380);
-        if (!c || uniqueChoices.some((x) => x.toLocaleLowerCase('vi') === c.toLocaleLowerCase('vi'))) continue;
-        uniqueChoices.push(c);
-        uniqueExps.push(cleanText(rawExps[i], 600));
-        if (uniqueChoices.length >= 4) break;
-      }
-      const fillerChoices = [
-        'Kiểm tra điều kiện áp dụng trước khi biến đổi',
-        'Áp dụng công thức trực tiếp mà không kiểm tra giả thiết',
-        'Bỏ qua bước trung gian và suy đoán kết quả cuối',
-        'Thay giá trị ngẫu nhiên không theo quy tắc vừa học',
-      ];
-      let fi = 0;
-      while (uniqueChoices.length < 4) {
-        const candidate = fillerChoices[fi++ % fillerChoices.length];
-        if (!uniqueChoices.some((x) => x.toLocaleLowerCase('vi') === candidate.toLocaleLowerCase('vi'))) {
-          uniqueChoices.push(candidate);
-          uniqueExps.push(
-            uniqueChoices.length === 1
-              ? 'Đây là bước đúng theo quy trình đã hướng dẫn.'
-              : 'Phương án này bỏ qua hoặc làm sai quy trình vừa giảng.',
-          );
-        } else {
-          const alt = `Phương án ${String.fromCharCode(65 + uniqueChoices.length)}`;
-          uniqueChoices.push(alt);
-          uniqueExps.push('Phương án này chưa bám sát quy trình vừa giảng.');
-        }
-      }
-      const rawCorrect = Number(cp?.correctIndex);
-      const correctIndex = Number.isInteger(rawCorrect) && rawCorrect >= 0 && rawCorrect <= 3 ? rawCorrect : 0;
-      item.choices = uniqueChoices.slice(0, 4);
-      item.correctIndex = correctIndex;
-      item.choiceExplanations = uniqueExps.slice(0, 4).map((exp, idx) =>
-        exp || (idx === correctIndex ? 'Đáp án đúng theo ví dụ vừa giảng.' : 'Phương án này chưa đúng với quy trình đã học.'),
-      );
+      // An unusable question stays without choices. The grounding check then asks for a new one.
+      const usable = cleanChoices(cp ?? {});
+      item.choices = usable?.choices ?? [];
+      item.correctIndex = usable?.correctIndex;
+      item.choiceExplanations = usable?.choiceExplanations.map(
+        (explanation, idx) =>
+          explanation ||
+          (idx === usable.correctIndex
+            ? 'Đáp án đúng theo ví dụ vừa giảng.'
+            : 'Phương án này chưa đúng với quy trình đã học.'),
+      ) ?? [];
       item.explanation =
-        cleanText(cp?.explanation, 1200) || item.choiceExplanations[correctIndex];
+        cleanText(cp?.explanation, 1200) || (usable && item.choiceExplanations[usable.correctIndex]) || '';
     }
     return item;
   };
@@ -1280,7 +1324,7 @@ function checkpointGroundingIssue(checkpoints: RawAuthoredCheckpoint[], boards: 
     if (checkpoint.mode === 'apply') {
       const choices = Array.isArray(checkpoint.choices) ? checkpoint.choices.map((choice) => cleanText(choice, 380)) : [];
       if (boards[index].kind !== 'example' || choices.length !== 4 || choices.some((choice) => !choice) ||
-        new Set(choices.map((choice) => choice.toLocaleLowerCase('vi'))).size !== 4 ||
+        new Set(choices).size !== 4 ||
         !Number.isInteger(checkpoint.correctIndex) || checkpoint.correctIndex! < 0 || checkpoint.correctIndex! > 3 ||
         !Array.isArray(checkpoint.choiceExplanations) || checkpoint.choiceExplanations.length !== 4 ||
         checkpoint.choiceExplanations.some((explanation) => !cleanText(explanation, 600))) {
@@ -1451,7 +1495,9 @@ function buildCheckpoints(
     const reviewStart = Number(
       Math.max(0, Math.min(at - 0.2, prevEnd || stepTimings[0]?.start || 0)).toFixed(2),
     );
-    const mode: Mode = ['teach', 'trap', 'apply'].includes(r.mode) ? r.mode : 'teach';
+    const usable = r.mode === 'apply' ? cleanChoices(r) : null;
+    // Without a reliable key the question is asked as an open one.
+    const mode: Mode = r.mode === 'trap' || usable ? r.mode : 'teach';
     const cp: Checkpoint = {
       id: `cp-${idx + 1}-${randomUUID().slice(0, 6)}`,
       at,
@@ -1464,27 +1510,11 @@ function buildCheckpoints(
     if (mode === 'trap') {
       cp.fallacy = cleanText(r.fallacy, 280) || 'Nhầm lẫn điều kiện áp dụng.';
       cp.explanation = cleanText(r.explanation, 1200) || 'Đối chiếu lại quy tắc trên bảng trắng.';
-    } else if (mode === 'apply') {
-      const choices: string[] = [];
-      for (const c of r.choices || []) {
-        const v = cleanText(c, 380);
-        if (v && !choices.some((x) => x.toLocaleLowerCase('vi') === v.toLocaleLowerCase('vi')))
-          choices.push(v);
-      }
-      while (choices.length < 4) choices.push(`Phương án ${String.fromCharCode(65 + choices.length)}`);
-      cp.choices = choices.slice(0, 4);
-      cp.correctIndex =
-        Number.isInteger(r.correctIndex) && r.correctIndex! >= 0 && r.correctIndex! < 4
-          ? r.correctIndex
-          : 0;
-      if (Array.isArray(r.choiceExplanations) && r.choiceExplanations.length >= cp.choices.length) {
-        const exps = r.choiceExplanations.slice(0, cp.choices.length).map((e) => cleanText(e, 600));
-        if (exps.every((e) => e.length > 0)) {
-          cp.choiceExplanations = exps;
-        }
-      }
-      cp.explanation =
-        cleanText(r.explanation, 1200) || `Đáp án đúng: ${cp.choices[cp.correctIndex!]}.`;
+    } else if (usable) {
+      cp.choices = usable.choices;
+      cp.correctIndex = usable.correctIndex;
+      if (usable.choiceExplanations.every(Boolean)) cp.choiceExplanations = usable.choiceExplanations;
+      cp.explanation = cleanText(r.explanation, 1200) || `Đáp án đúng: ${usable.choices[usable.correctIndex]}.`;
     }
     out.push(cp);
   }
@@ -1553,18 +1583,20 @@ export async function startSyllabusCourseJob(input: {
     createdAt: now,
     updatedAt: now,
   };
-  saveJob(job);
+  jobsDb()
+    .prepare('INSERT INTO course_jobs (id, owner_id, created_at, data) VALUES (?, ?, ?, ?)')
+    .run(job.id, job.ownerId, job.createdAt, JSON.stringify(job));
+  scheduleDatabaseCloudSync();
   if (courseTasksEnabled()) return job;
   await flushDatabaseCloudSyncNow().catch(() => {});
 
-  const runner = runPlanningPhase(id, {
+  trackRunner(id, runPlanningPhase(id, {
     syllabusText,
     customTitle: input.customTitle,
     courseCode: input.courseCode,
     extraNotes: input.extraNotes,
     autoApprove: autonomous,
-  }).finally(() => activeRunners.delete(id));
-  activeRunners.set(id, runner);
+  }));
   return job;
 }
 
@@ -1622,23 +1654,20 @@ function spawnRunnerForActiveJob(job: CourseGenerationJob): void {
   const jobId = job.id;
   if (job.status === 'planning') {
     const { syllabusText, extraNotes } = getJobSource(jobId);
-    const runner = runPlanningPhase(jobId, {
+    trackRunner(jobId, runPlanningPhase(jobId, {
       syllabusText,
       customTitle: job.courseTitle !== 'Đang phân tích đề cương PDF…' ? job.courseTitle : undefined,
       extraNotes,
       courseCode: job.requestedCourseCode,
       autoApprove: Boolean(job.autonomous),
-    }).finally(() => activeRunners.delete(jobId));
-    activeRunners.set(jobId, runner);
-  } else if (job.status === 'scripting') {
-    const runner = runScriptingPhase(jobId, Boolean(job.autonomous)).finally(() => activeRunners.delete(jobId));
-    activeRunners.set(jobId, runner);
+    }));
+  } else if (job.status === 'voicing' && typeof job.repairedUpTo === 'number') {
+    trackRunner(jobId, runAudioRepairPhase(jobId));
+  } else if (job.status === 'scripting' || (job.status === 'voicing' && isMissingScripts(job))) {
+    // The automatic mode voices the first lectures while the last ones are still being written.
+    trackRunner(jobId, runScriptingPhase(jobId, Boolean(job.autonomous)));
   } else if (job.status === 'voicing') {
-    const runner =
-      typeof job.repairedUpTo === 'number'
-        ? runAudioRepairPhase(jobId).finally(() => activeRunners.delete(jobId))
-        : runVoicingPhase(jobId).finally(() => activeRunners.delete(jobId));
-    activeRunners.set(jobId, runner);
+    trackRunner(jobId, runVoicingPhase(jobId));
   }
 }
 
@@ -1681,12 +1710,7 @@ export function resumeCourseJob(jobId: string, startRunner = true): CourseGenera
   let job = getCourseJob(jobId);
   if (job.status === 'failed') {
     const drafts = getJobDraftScripts(jobId);
-    const plannedCount =
-      job.proposedPlan?.chapters.reduce(
-        (sum, ch) => sum + ch.lessons.filter((l) => l.included !== false).length,
-        0,
-      ) ?? 0;
-    const allDraftsReady = drafts.length > 0 && (plannedCount === 0 || drafts.length >= plannedCount);
+    const allDraftsReady = drafts.length > 0 && !isMissingScripts(job);
     if (typeof job.repairedUpTo === 'number' || (allDraftsReady && (job.lessons.length > 0 || job.courseId || job.percent >= 58))) {
       job = saveJob({
         ...job,
@@ -1740,7 +1764,6 @@ export function repairCourseJobAudio(jobId: string, startRunner = true): CourseG
 
 async function runAudioRepairPhase(jobId: string) {
   let job = getCourseJob(jobId);
-  const drafts = getJobDraftScripts(jobId);
   const total = job.lessons.length;
   if (!total) return;
 
@@ -1757,134 +1780,31 @@ async function runAudioRepairPhase(jobId: string) {
       const builtBatch = await Promise.all(
         batchIndices.map(async (i) => {
           const ref = job.lessons[i];
-          const draft = drafts[i];
-          const num = i + 1;
-
-          let existing: Lesson | null = null;
-          try {
-            existing = getLesson(ref.lessonId);
-          } catch {
-            existing = null;
-          }
-
-          const script =
-            existing?.whiteboard?.boards?.length
-              ? existing.whiteboard
-              : draft?.script?.boards?.length
-                ? draft.script
-                : existing
-                  ? legacyScriptFromSegments(existing.title, existing.segments)
-                  : null;
-
-          if (!script) throw new AppError(`Không tìm thấy kịch bản cho bài «${ref.title}».`, 404);
-
           const basePct = 60 + (batchStart / Math.max(1, total)) * 39;
           const spanPct = (39 * batchIndices.length) / Math.max(1, total);
-
-          const built = await buildInteractiveWhiteboardLesson(script, {
-            requireCourseDuration: Boolean(existing && isCourseLectureDuration(existing.duration)),
-            onProgress: (done, count) => {
-              if (done === 1 || done % 8 === 0 || done === count) {
-                const latest = getCourseJob(jobId);
-                job = saveJob({
-                  ...latest,
-                  percent: Math.round(basePct + spanPct * (done / Math.max(1, count))),
-                  currentStep: `Đang lồng tiếng lại Bài ${num}/${total} «${ref.title}» (${done}/${count} câu)…`,
-                });
-              }
-            },
+          const repaired = await revoiceLesson(ref.lessonId, (done, count) => {
+            if (done === 1 || done % 8 === 0 || done === count) {
+              const latest = getCourseJob(jobId);
+              job = saveJob({
+                ...latest,
+                percent: Math.round(basePct + spanPct * (done / Math.max(1, count))),
+                currentStep: `Đang lồng tiếng lại Bài ${i + 1}/${total} «${ref.title}» (${done}/${count} câu)…`,
+              });
+            }
           });
-
-          return { i, ref, draft, existing, script, built };
+          return { i, ref, ...repaired };
         }),
       );
 
-      for (const { i, ref, draft, existing, script, built } of builtBatch) {
-        if (existing) {
-          if (existing.video.kind === 'whiteboard' && existing.video.src !== built.video.src) {
-            job = saveJob({
-              ...job,
-              retiredAudioUrls: [...new Set([...(job.retiredAudioUrls ?? []), existing.video.src])],
-            });
-          }
-          const oldEnds = existing.boardEnds || [];
-          const ends = built.boardEnds;
-          const used = new Set<number>();
-          const remapped = existing.checkpoints
-            .map((cp) => {
-              let bi = 0;
-              if (oldEnds.length === ends.length && oldEnds.length) {
-                let best = Infinity;
-                oldEnds.forEach((e, idx) => {
-                  if (Math.abs(e - cp.at) < best) {
-                    best = Math.abs(e - cp.at);
-                    bi = idx;
-                  }
-                });
-              } else {
-                bi = clamp(
-                  Math.round((cp.at / Math.max(1, existing.duration)) * ends.length) - 1,
-                  0,
-                  Math.max(0, ends.length - 1),
-                );
-              }
-              let at = Number(Math.min(built.duration, Math.max(0.5, ends[bi] ?? built.duration)).toFixed(2));
-              while (used.has(at) && at > 1) at = Number((at - 0.25).toFixed(2));
-              used.add(at);
-              const reviewStart = Number(Math.max(0, Math.min(at - 0.2, bi > 0 ? ends[bi - 1] : 0)).toFixed(2));
-              return { ...cp, at, reviewStart };
-            })
-            .sort((a, b) => a.at - b.at);
-
-          forceSaveLessonAudioRepair({
-            ...existing,
-            voiceCode: DEFAULT_FEIN_VOICE_ID,
-            duration: built.duration,
-            video: built.video,
-            segments: built.segments,
-            slides: built.slides,
-            checkpoints: remapped,
-            whiteboard: script,
-            stepTimings: built.stepTimings,
-            boardEnds: built.boardEnds,
-            feinVoiceVersion: built.feinVoiceVersion,
-            transcriptRenderedSignature: computeTranscriptSignature(built.segments),
+      for (const { i, ref, lesson, previousAudio } of builtBatch) {
+        if (previousAudio && previousAudio !== lesson.video.src) {
+          job = saveJob({
+            ...job,
+            retiredAudioUrls: [...new Set([...(job.retiredAudioUrls ?? []), previousAudio])],
           });
-        } else if (draft) {
-          const checkpoints = buildCheckpoints(
-            draft.checkpoints,
-            built.boardEnds,
-            built.stepTimings,
-            built.duration,
-          );
-          saveLesson(
-            {
-              id: ref.lessonId,
-              title: draft.title.slice(0, 145),
-              description: draft.description.slice(0, 750),
-              duration: built.duration,
-              video: built.video,
-              segments: built.segments,
-              slides: built.slides,
-              checkpoints,
-              published: false,
-              updatedAt: new Date().toISOString(),
-              revision: 1,
-              courseId: job.courseId || undefined,
-              chapterTitle: draft.chapterTitle,
-              voiceCode: DEFAULT_FEIN_VOICE_ID,
-              whiteboard: script,
-              stepTimings: built.stepTimings,
-              boardEnds: built.boardEnds,
-              feinVoiceVersion: built.feinVoiceVersion,
-              transcriptRenderedSignature: computeTranscriptSignature(built.segments),
-            },
-            true,
-          );
         }
-
         const nextLessons = job.lessons.map((l, idx) =>
-          idx === i ? { ...l, duration: built.duration } : l,
+          idx === i ? { ...l, duration: lesson.duration } : l,
         );
         job = saveJob({
           ...job,
@@ -1912,6 +1832,7 @@ async function runAudioRepairPhase(jobId: string) {
     });
     await flushDatabaseCloudSyncNow().catch(() => {});
   } catch (err) {
+    if (!jobExists(jobId)) return;
     const msg = err instanceof Error ? err.message : 'Không thể lồng tiếng lại bài giảng.';
     recordVoicingFailure(job, err, msg);
     await flushDatabaseCloudSyncNow().catch(() => {});
@@ -2079,6 +2000,7 @@ QUY TẮC BẮT BUỘC (KIỂM TRA KỸ TRƯỚC KHI TRẢ JSON):
       await runScriptingPhase(jobId, true);
     }
   } catch (err) {
+    if (!jobExists(jobId)) return;
     const msg = err instanceof Error ? err.message : 'Không thể phân tích đề cương PDF.';
     saveJob({ ...job, status: 'failed', currentStep: `Gặp lỗi: ${msg}`, error: msg });
   }
@@ -2124,6 +2046,13 @@ export function approveCoursePlanJob(
     new Set(activeChapters.flatMap((chapter) => chapter.lessons.map((lesson) => lesson.id))).size !== selectedCount) {
     throw new AppError(`Đề cương cần tối đa ${MAX_COURSE_LESSONS} bài và mỗi bài phải có ID riêng.`, 400);
   }
+  // A script written for an older version of a lecture is written again.
+  const contentOf = (lesson: ProposedLecture) => JSON.stringify([lesson.title, lesson.summary, lesson.keyTopics]);
+  const before = new Map(plannedLessons(job.proposedPlan).map((lesson) => [lesson.id, contentOf(lesson)]));
+  const unchanged = new Set(
+    activeChapters.flatMap((chapter) => chapter.lessons.filter((l) => before.get(l.id) === contentOf(l)).map((l) => l.id)),
+  );
+  saveJobDraftScripts(jobId, getJobDraftScripts(jobId).filter((draft) => unchanged.has(draft.lectureId)));
   const updated = saveJob({
     ...job,
     status: 'scripting',
@@ -2227,8 +2156,7 @@ function buildGeneratedCourseSnapshot(
   cleanCode: string,
   runTag: string,
   blueprint: CourseBlueprint,
-  totalDraftCount: number,
-  items: Array<{ ref: CourseJobLessonRef; lesson: Lesson; draft: AuthoredLectureDraft }>,
+  items: VoicedLesson[],
 ): LMSCourse {
   const sectionsByChapter = new Map<number, CourseSection>();
   for (const { lesson, draft } of items) {
@@ -2279,35 +2207,150 @@ function buildGeneratedCourseSnapshot(
     });
   }
   const sections = Array.from(sectionsByChapter.values());
-  const tpl = structuredClone(SEED_COURSES[0]);
   return {
-    ...tpl,
-    id: courseId,
-    org: 'SoDiTEC',
-    number: cleanCode,
-    run: runTag,
-    title: blueprint.title,
+    ...blankCourse({ id: courseId, org: 'SoDiTEC', number: cleanCode, run: runTag, title: blueprint.title }),
     shortDescription: blueprint.shortDescription,
-    overviewHtml: `<section><h2>${escapeCourseHtml(blueprint.title)}</h2><p>${escapeCourseHtml(blueprint.shortDescription)}</p><p>Khoá học gồm ${sections.length} chương · ${totalDraftCount} bài giảng bảng trắng tương tác cùng trợ lý Fein.</p></section>`,
-    bannerUrl: '',
-    pacing: 'self',
-    invitationOnly: false,
-    published: false,
-    textbooks: [],
-    handoutsHtml: '',
-    uploadedFiles: [],
-    cohorts: [],
-    contentGroups: [],
+    overviewHtml: `<section><h2>${escapeCourseHtml(blueprint.title)}</h2><p>${escapeCourseHtml(blueprint.shortDescription)}</p><p>Khoá học gồm ${sections.length} chương · ${items.length} bài giảng bảng trắng tương tác cùng trợ lý Fein.</p></section>`,
     updates: [
       {
         id: `upd-${randomUUID().slice(0, 6)}`,
         date: new Date().toISOString().slice(0, 10),
-        title: 'Khoá học bảng trắng tương tác đã hoàn tất lồng tiếng',
+        title: `Chào mừng bạn đến với «${blueprint.title}»`,
         html: '<p>Mỗi bài giảng gồm phần lý thuyết trên bảng trắng tương tác, ví dụ từng bước và điểm dừng đối thoại cùng Fein.</p>',
       },
     ],
     sections,
   };
+}
+
+type VoicedLesson = { ref: CourseJobLessonRef; lesson: Lesson; draft: AuthoredLectureDraft };
+
+const allowsLocalVoice = () => process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1' && !courseTasksEnabled();
+
+/** The lesson made earlier for this draft, or null when it has to be voiced again. */
+function reuseVoicedLesson(ref: CourseJobLessonRef | undefined, draft: AuthoredLectureDraft, index: number): VoicedLesson | null {
+  if (!ref) return null;
+  let lesson: Lesson;
+  try {
+    lesson = getLesson(ref.lessonId);
+  } catch {
+    return null;
+  }
+  const usable =
+    (localCourseFixtures() || isCourseLectureDuration(lesson.duration)) &&
+    (lesson.feinVoiceVersion || allowsLocalVoice()) &&
+    JSON.stringify(lesson.whiteboard) === JSON.stringify(draft.script);
+  if (!usable) return null;
+  return { ref: lessonRef(lesson, draft, index), lesson, draft };
+}
+
+function lessonRef(lesson: Lesson, draft: AuthoredLectureDraft, index: number): CourseJobLessonRef {
+  return {
+    lessonId: lesson.id,
+    lectureId: draft.lectureId,
+    chapterIndex: draft.chapterIndex,
+    chapterTitle: draft.chapterTitle,
+    title: lesson.title,
+    duration: lesson.duration,
+    checkpointCount: lesson.checkpoints.length,
+    boardCount: draft.script.boards.length,
+    draftIndex: index,
+  };
+}
+
+/** Saves a freshly voiced lecture. A lesson that already exists keeps its ID and its links. */
+function saveVoicedLesson(
+  lessonId: string,
+  courseId: string,
+  draft: AuthoredLectureDraft,
+  built: Awaited<ReturnType<typeof buildInteractiveWhiteboardLesson>>,
+): Lesson {
+  const lesson: Lesson = {
+    id: lessonId,
+    title: draft.title.slice(0, 145),
+    description: draft.description.slice(0, 750),
+    duration: built.duration,
+    video: built.video,
+    segments: built.segments,
+    slides: built.slides,
+    checkpoints: buildCheckpoints(draft.checkpoints, built.boardEnds, built.stepTimings, built.duration),
+    published: false,
+    updatedAt: new Date().toISOString(),
+    revision: 1,
+    courseId,
+    chapterTitle: draft.chapterTitle,
+    voiceCode: DEFAULT_FEIN_VOICE_ID,
+    whiteboard: draft.script,
+    stepTimings: built.stepTimings,
+    boardEnds: built.boardEnds,
+    feinVoiceVersion: built.feinVoiceVersion,
+    transcriptRenderedSignature: computeTranscriptSignature(built.segments),
+  };
+  const exists = db().prepare('SELECT 1 FROM lessons WHERE id = ?').get(lessonId);
+  return exists ? forceSaveLessonAudioRepair(lesson) : saveLesson(lesson, true);
+}
+
+/** Builds the course page once every planned lecture has its recording, then tells the teacher. */
+async function finishVoicedCourse(
+  job: CourseGenerationJob,
+  target: { courseId: string; cleanCode: string; runTag: string; blueprint: CourseBlueprint },
+  resolved: Array<VoicedLesson | null>,
+  progressMap: Record<string, LessonProgressItem>,
+): Promise<void> {
+  const { courseId, cleanCode, runTag, blueprint } = target;
+  const items = resolved.filter((item): item is VoicedLesson => item !== null);
+  const planned = plannedLessons(blueprint).length;
+  if (items.length !== planned) {
+    throw new AppError(`Mới xong ${items.length}/${planned} bài nên khoá học chưa được tạo. Hãy bấm tiếp tục để làm nốt.`, 409);
+  }
+  let previous: LMSCourse | undefined;
+  try {
+    previous = getLMSCourse(courseId);
+  } catch (error) {
+    if (!(error instanceof AppError && error.status === 404)) throw error;
+  }
+  const course = {
+    ...buildGeneratedCourseSnapshot(courseId, cleanCode, runTag, blueprint, items),
+    ...(previous ? { bannerUrl: previous.bannerUrl, bannerSource: previous.bannerSource } : {}),
+  };
+  saveLMSCourse(course);
+  await flushDatabaseCloudSyncNow(courseTasksEnabled());
+  job = await addCourseCover(job);
+
+  job = saveJob({
+    ...job,
+    status: 'completed',
+    completedLessons: items.length,
+    lessons: items.map((item) => item.ref),
+    lessonProgress: { ...progressMap },
+    chapterCount: course.sections.length,
+    percent: 100,
+    error: undefined,
+    currentStep: `Đã hoàn tất ${items.length} bài giảng.`,
+  });
+  if (job.autoPublish) {
+    let outcome = `Đã tự động hoàn tất và xuất bản ${items.length} bài giảng (vẫn có thể chỉnh sửa mọi nội dung).`;
+    try {
+      publishGeneratedCourseJob(job.id);
+    } catch (error) {
+      // The lectures are finished either way, so the teacher only has to publish by hand.
+      outcome = `Đã hoàn tất ${items.length} bài giảng nhưng chưa xuất bản được: ${error instanceof Error ? error.message : 'lỗi không xác định'}`;
+    }
+    job = saveJob({ ...job, currentStep: outcome });
+  }
+  await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
+
+  const notif = {
+    title: `Khoá học «${blueprint.title}» đã hoàn tất`,
+    body: `Đã hoàn tất ${items.length} bài giảng (${course.sections.length} chương).`,
+    href: `/teacher/ai-course?job=${job.id}`,
+    kind: 'course_ready',
+  };
+  if (job.ownerId && job.ownerId !== 'teacher:broadcast') {
+    createNotification({ userId: job.ownerId, ...notif });
+  } else {
+    createNotification({ userId: 'teacher:broadcast', ...notif });
+  }
 }
 
 async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
@@ -2346,9 +2389,10 @@ async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
       }
     }
 
-    const orderedDrafts: Array<AuthoredLectureDraft | undefined> = flatQueue.map((item) =>
-      existingByLectureId.get(item.lessonPlan.id),
-    );
+    const orderedDrafts: Array<AuthoredLectureDraft | undefined> = flatQueue.map((item) => {
+      const draft = existingByLectureId.get(item.lessonPlan.id);
+      return draft && { ...draft, chapterIndex: item.cIdx, chapterTitle: item.chapterTitle };
+    });
     let completedScriptCount = orderedDrafts.filter(Boolean).length;
 
     const progressMap: Record<string, LessonProgressItem> = {};
@@ -2384,39 +2428,24 @@ async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
       const runTag = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${job.id.slice(0, 4)}`;
       const courseId = job.courseId || `course-v1:SoDiTEC+${cleanCode}+${runTag}`;
 
-      const refsByDraft = new Map(job.lessons.map((ref, index) => [ref.draftIndex ?? index, ref]));
-      const legacyLessonIds = new Set<string>();
-      const resolvedLessons: Array<{ ref: CourseJobLessonRef; lesson: Lesson; draft: AuthoredLectureDraft } | null> =
-        flatQueue.map((item, idx) => {
-          const draft = orderedDrafts[idx];
-          const candidate = refsByDraft.get(idx);
-          if (!draft || !candidate?.lessonId) return null;
-          try {
-            const existingLesson = getLesson(candidate.lessonId);
-            if (
-              (!localCourseFixtures() && !isCourseLectureDuration(existingLesson.duration)) ||
-              (!existingLesson.feinVoiceVersion && !(process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1' && !courseTasksEnabled()))
-            ) {
-              legacyLessonIds.add(existingLesson.id);
-              return null;
-            }
-            if (JSON.stringify(existingLesson.whiteboard) !== JSON.stringify(draft.script)) {
-              legacyLessonIds.add(existingLesson.id);
-              return null;
-            }
-            const steps = countScriptSteps(draft.script);
-            progressMap[item.lessonPlan.id] = {
-              ...progressMap[item.lessonPlan.id],
-              stage: 'done',
-              doneSteps: steps,
-              totalSteps: steps,
-              durationSec: existingLesson.duration,
-            };
-            return { ref: { ...candidate, draftIndex: idx }, lesson: existingLesson, draft };
-          } catch {
-            return null;
-          }
-        });
+      const refsByDraft = new Map<number, CourseJobLessonRef>();
+      const resolvedLessons: Array<VoicedLesson | null> = flatQueue.map((item, idx) => {
+        const draft = orderedDrafts[idx];
+        const earlier = findLessonRef(job, item.lessonPlan.id, idx);
+        if (earlier) refsByDraft.set(idx, { ...earlier, lectureId: item.lessonPlan.id, draftIndex: idx });
+        const reused = draft ? reuseVoicedLesson(earlier, draft, idx) : null;
+        if (reused) {
+          const steps = countScriptSteps(reused.draft.script);
+          progressMap[item.lessonPlan.id] = {
+            ...progressMap[item.lessonPlan.id],
+            stage: 'done',
+            doneSteps: steps,
+            totalSteps: steps,
+            durationSec: reused.lesson.duration,
+          };
+        }
+        return reused;
+      });
 
       let voicingStartedAt: number | undefined = job.voicingStartedAt;
       let lastPersistAt = 0;
@@ -2622,48 +2651,11 @@ async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
                 }
               }
 
-              const checkpoints = buildCheckpoints(
-                draft.checkpoints,
-                built.boardEnds,
-                built.stepTimings,
-                built.duration,
-              );
               const lessonId =
                 refsByDraft.get(i)?.lessonId ?? `ai-${cleanCode.toLowerCase()}-${num}-${randomUUID().slice(0, 6)}`;
-              const lesson: Lesson = {
-                id: lessonId,
-                title: draft.title.slice(0, 145),
-                description: draft.description.slice(0, 750),
-                duration: built.duration,
-                video: built.video,
-                segments: built.segments,
-                slides: built.slides,
-                checkpoints,
-                published: false,
-                updatedAt: new Date().toISOString(),
-                revision: 1,
-                courseId,
-                chapterTitle: draft.chapterTitle,
-                voiceCode: DEFAULT_FEIN_VOICE_ID,
-                whiteboard: draft.script,
-                stepTimings: built.stepTimings,
-                boardEnds: built.boardEnds,
-                feinVoiceVersion: built.feinVoiceVersion,
-                transcriptRenderedSignature: computeTranscriptSignature(built.segments),
-              };
-              if (legacyLessonIds.has(lessonId)) forceSaveLessonAudioRepair(lesson);
-              else saveLesson(lesson, true);
-
-              const ref: CourseJobLessonRef = {
-                lessonId,
-                chapterIndex: draft.chapterIndex,
-                chapterTitle: draft.chapterTitle,
-                title: lesson.title,
-                duration: lesson.duration,
-                checkpointCount: checkpoints.length,
-                boardCount: draft.script.boards.length,
-                draftIndex: i,
-              };
+              if (!jobExists(jobId)) throw new AppError('Tiến trình tạo khoá học này đã bị xoá.', 404);
+              const lesson = saveVoicedLesson(lessonId, courseId, draft, built);
+              const ref = lessonRef(lesson, draft, i);
               resolvedLessons[i] = { ref, lesson, draft };
               refsByDraft.set(i, ref);
               const finalSteps = countScriptSteps(draft.script);
@@ -2698,53 +2690,7 @@ async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
       }
       if (fatalError) throw fatalError;
 
-      const drafts = orderedDrafts.filter((d): d is AuthoredLectureDraft => Boolean(d));
-      saveJobDraftScripts(jobId, drafts);
-
-      const allItems = resolvedLessons.filter((x): x is NonNullable<typeof x> => x !== null);
-      let previous: LMSCourse | undefined;
-      try {
-        previous = getLMSCourse(courseId);
-      } catch (error) {
-        if (!(error instanceof AppError && error.status === 404)) throw error;
-      }
-      const course = {
-        ...buildGeneratedCourseSnapshot(courseId, cleanCode, runTag, blueprint, drafts.length, allItems),
-        ...(previous ? { bannerUrl: previous.bannerUrl, bannerSource: previous.bannerSource } : {}),
-      };
-      saveLMSCourse(course);
-      await flushDatabaseCloudSyncNow(courseTasksEnabled());
-      job = await addCourseCover(job);
-
-      job = saveJob({
-        ...job,
-        status: 'completed',
-        completedLessons: allItems.length,
-        lessons: allItems.map((x) => x.ref),
-        lessonProgress: { ...progressMap },
-        chapterCount: course.sections.length,
-        percent: 100,
-        currentStep: `Đã hoàn tất ${drafts.length} bài giảng.`,
-      });
-      if (job.autoPublish) {
-        publishGeneratedCourseJob(jobId);
-        job = saveJob({
-          ...job,
-          currentStep: `Đã tự động hoàn tất và xuất bản ${drafts.length} bài giảng (vẫn có thể chỉnh sửa mọi nội dung).`,
-        });
-      }
-      await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
-
-      const notif = {
-        title: `Khoá học «${blueprint.title}» đã hoàn tất`,
-        body: `Đã hoàn tất ${drafts.length} bài giảng (${course.sections.length} chương).`,
-        href: `/teacher/ai-course?job=${job.id}`,
-        kind: 'course_ready',
-      };
-      if (job.ownerId && job.ownerId !== 'teacher:broadcast') {
-        createNotification({ userId: job.ownerId, ...notif });
-      }
-      createNotification({ userId: 'teacher:broadcast', ...notif });
+      await finishVoicedCourse(job, { courseId, cleanCode, runTag, blueprint }, resolvedLessons, progressMap);
       return;
     }
 
@@ -2842,11 +2788,9 @@ async function runScriptingPhase(jobId: string, autoVoiceAfter: boolean) {
       href: `/teacher/ai-course?job=${job.id}`,
       kind: 'scripts_ready',
     };
-    if (job.ownerId && job.ownerId !== 'teacher:broadcast') {
-      createNotification({ userId: job.ownerId, ...notif });
-    }
-    createNotification({ userId: 'teacher:broadcast', ...notif });
+    createNotification({ userId: job.ownerId || 'teacher:broadcast', ...notif });
   } catch (err) {
+    if (!jobExists(jobId)) return;
     const msg = err instanceof Error ? err.message : 'Không thể biên soạn kịch bản bài giảng.';
     if (runAutoVoice) {
       recordVoicingFailure(getCourseJob(jobId), err, msg);
@@ -2874,11 +2818,12 @@ export function approveCourseScriptsJob(
     throw new AppError('Kịch bản đang được xử lý hoặc chưa sẵn sàng duyệt.', 409);
   }
 
-  let drafts = getJobDraftScripts(jobId);
+  const storedDrafts = getJobDraftScripts(jobId);
+  let drafts = storedDrafts;
   if (Array.isArray(input.draftScripts) && input.draftScripts.length > 0) {
     drafts = input.draftScripts.map((raw, idx) => {
       const o = (raw || {}) as Record<string, unknown>;
-      const prev = drafts[idx];
+      const prev = storedDrafts.find((d) => d.lectureId === o.lectureId) ?? storedDrafts[idx];
       const boards = sanitizeBoards((o.script as { boards?: unknown })?.boards);
       return {
         lectureId: String(o.lectureId || prev?.lectureId || `lec-${idx + 1}`),
@@ -2897,6 +2842,25 @@ export function approveCourseScriptsJob(
   if (!drafts.length) {
     throw new AppError('Không tìm thấy kịch bản bài giảng để lồng tiếng.', 400);
   }
+  const written = new Set(drafts.map((draft) => draft.lectureId));
+  const missing = plannedLessons(job.proposedPlan).filter((lesson) => !written.has(lesson.id));
+  if (missing.length || written.size !== drafts.length) {
+    throw new AppError(
+      missing.length
+        ? `Bài «${missing[0].title}» chưa có kịch bản. Hãy tải lại trang rồi thử lại.`
+        : 'Danh sách kịch bản bị trùng bài. Hãy tải lại trang rồi thử lại.',
+      409,
+    );
+  }
+  for (const draft of drafts) {
+    const broken = draft.checkpoints.find((cp) => cp?.mode === 'apply' && !cleanChoices(cp));
+    if (broken) {
+      throw new AppError(
+        `Bài «${draft.title}», câu hỏi «${cleanText(broken.title, 80)}»: cần ít nhất hai phương án khác nhau và một đáp án đúng.`,
+        422,
+      );
+    }
+  }
 
   if (!localCourseFixtures()) {
     for (const draft of drafts) {
@@ -2905,6 +2869,19 @@ export function approveCourseScriptsJob(
     }
   }
   saveJobDraftScripts(jobId, drafts);
+  // A lecture that keeps its recording still takes the new title, description and questions.
+  drafts.forEach((draft, index) => {
+    const previous = storedDrafts.find((d) => d.lectureId === draft.lectureId);
+    if (JSON.stringify(previous) === JSON.stringify(draft)) return;
+    const voiced = reuseVoicedLesson(findLessonRef(job, draft.lectureId, index), draft, index)?.lesson;
+    if (!voiced || voiced.published) return;
+    forceUpdateDraftLesson({
+      ...voiced,
+      title: draft.title.slice(0, 145),
+      description: draft.description.slice(0, 750),
+      checkpoints: buildCheckpoints(draft.checkpoints, voiced.boardEnds ?? [], voiced.stepTimings ?? [], voiced.duration),
+    });
+  });
   const updated = saveJob({
     ...job,
     status: 'voicing',
@@ -2938,122 +2915,25 @@ async function runVoicingPhase(jobId: string) {
     const runTag = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${job.id.slice(0, 4)}`;
     const courseId = job.courseId || `course-v1:SoDiTEC+${cleanCode}+${runTag}`;
 
-    const refsByDraft = new Map(job.lessons.map((ref, index) => [ref.draftIndex ?? index, ref]));
-    const legacyLessonIds = new Set<string>();
+    const refsByDraft = new Map<number, CourseJobLessonRef>();
+    drafts.forEach((draft, index) => {
+      const ref = findLessonRef(job, draft.lectureId, index);
+      if (ref) refsByDraft.set(index, { ...ref, lectureId: draft.lectureId, draftIndex: index });
+    });
     // Reuse verified lessons and keep the ID of any existing lesson that needs new audio.
-    const resolvedLessons: Array<{ ref: CourseJobLessonRef; lesson: Lesson; draft: AuthoredLectureDraft } | null> =
-      drafts.map((draft, idx) => {
-        const candidate = refsByDraft.get(idx);
-        if (!candidate?.lessonId) return null;
-        try {
-          const existingLesson = getLesson(candidate.lessonId);
-          if ((!localCourseFixtures() && !isCourseLectureDuration(existingLesson.duration)) || !existingLesson.feinVoiceVersion && !(process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1' && !courseTasksEnabled())) {
-            legacyLessonIds.add(existingLesson.id);
-            return null;
-          }
-          if (JSON.stringify(existingLesson.whiteboard) !== JSON.stringify(draft.script)) {
-            legacyLessonIds.add(existingLesson.id);
-            return null;
-          }
-          return { ref: { ...candidate, draftIndex: idx }, lesson: existingLesson, draft };
-        } catch {
-          return null;
-        }
-      });
+    const resolvedLessons: Array<VoicedLesson | null> = drafts.map((draft, index) =>
+      reuseVoicedLesson(refsByDraft.get(index), draft, index),
+    );
 
-    let completed = resolvedLessons.filter(Boolean).length;
     job = saveJob({
       ...job,
       status: 'voicing',
       error: undefined,
       courseId,
       totalLessons: drafts.length,
-      completedLessons: completed,
-      lessons: [...refsByDraft].map(([draftIndex, ref]) => ({ ...ref, draftIndex })),
+      completedLessons: resolvedLessons.filter(Boolean).length,
+      lessons: [...refsByDraft.values()],
     });
-
-    const buildCourseSnapshot = (
-      items: Array<{ ref: CourseJobLessonRef; lesson: Lesson; draft: AuthoredLectureDraft }>,
-    ): LMSCourse => {
-      const sectionsByChapter = new Map<number, CourseSection>();
-      for (const { lesson, draft } of items) {
-        let section = sectionsByChapter.get(draft.chapterIndex);
-        if (!section) {
-          section = {
-            id: `sec-${randomUUID().slice(0, 8)}`,
-            title: draft.chapterTitle,
-            hideFromLearners: false,
-            subsections: [],
-          };
-          sectionsByChapter.set(draft.chapterIndex, section);
-        }
-        section.subsections.push({
-          id: `sub-${randomUUID().slice(0, 8)}`,
-          title: lesson.title,
-          gradingCategory: 'hw',
-          hideFromLearners: false,
-          assessmentVisibility: 'always',
-          units: [
-            {
-              id: `unit-${randomUUID().slice(0, 8)}`,
-              title: lesson.title,
-              published: false,
-              hideFromLearners: false,
-              restrictedGroupIds: [],
-              components: [
-                {
-                  id: `comp-rf-${randomUUID().slice(0, 8)}`,
-                  type: 'roleflip',
-                  title: `Bảng trắng tương tác & Đối thoại cùng Fein: ${lesson.title}`,
-                  roleflipLessonId: lesson.id,
-                },
-                {
-                  id: `comp-html-${randomUUID().slice(0, 8)}`,
-                  type: 'html',
-                  title: 'Đề cương các bảng trong bài',
-                  html: `<p>${escapeCourseHtml(lesson.description)}</p><ul>${draft.script.boards
-                    .map(
-                      (b) =>
-                        `<li><strong>${b.kind === 'example' ? 'Ví dụ' : b.kind === 'summary' ? 'Tóm tắt' : 'Lý thuyết'}:</strong> ${escapeCourseHtml(b.title)}</li>`,
-                    )
-                    .join('')}</ul>`,
-                },
-              ],
-            },
-          ],
-        });
-      }
-      const sections = Array.from(sectionsByChapter.values());
-      const tpl = structuredClone(SEED_COURSES[0]);
-      return {
-        ...tpl,
-        id: courseId,
-        org: 'SoDiTEC',
-        number: cleanCode,
-        run: runTag,
-        title: blueprint.title,
-        shortDescription: blueprint.shortDescription,
-        overviewHtml: `<section><h2>${escapeCourseHtml(blueprint.title)}</h2><p>${escapeCourseHtml(blueprint.shortDescription)}</p><p>Khoá học gồm ${sections.length} chương · ${drafts.length} bài giảng bảng trắng tương tác cùng trợ lý Fein.</p></section>`,
-        bannerUrl: '',
-        pacing: 'self',
-        invitationOnly: false,
-        published: false,
-        textbooks: [],
-        handoutsHtml: '',
-        uploadedFiles: [],
-        cohorts: [],
-        contentGroups: [],
-        updates: [
-          {
-            id: `upd-${randomUUID().slice(0, 6)}`,
-            date: new Date().toISOString().slice(0, 10),
-            title: 'Khoá học bảng trắng tương tác đã hoàn tất lồng tiếng',
-            html: '<p>Mỗi bài giảng gồm phần lý thuyết trên bảng trắng tương tác, ví dụ từng bước và điểm dừng đối thoại cùng Fein.</p>',
-          },
-        ],
-        sections,
-      };
-    };
 
     const lecturePlans = blueprint.chapters.flatMap((chapter) => chapter.lessons);
     const pendingDraftIndices = drafts.map((_, idx) => idx).filter((idx) => !resolvedLessons[idx]);
@@ -3169,50 +3049,11 @@ async function runVoicingPhase(jobId: string) {
             }
           }
 
-          const checkpoints = buildCheckpoints(
-            draft.checkpoints,
-            built.boardEnds,
-            built.stepTimings,
-            built.duration,
-          );
-
           const lessonId = refsByDraft.get(i)?.lessonId ?? `ai-${cleanCode.toLowerCase()}-${num}-${randomUUID().slice(0, 6)}`;
-          const lesson: Lesson = {
-            id: lessonId,
-            title: draft.title.slice(0, 145),
-            description: draft.description.slice(0, 750),
-            duration: built.duration,
-            video: built.video,
-            segments: built.segments,
-            slides: built.slides,
-            checkpoints,
-            published: false,
-            updatedAt: new Date().toISOString(),
-            revision: 1,
-            courseId,
-            chapterTitle: draft.chapterTitle,
-            voiceCode: DEFAULT_FEIN_VOICE_ID,
-            whiteboard: draft.script,
-            stepTimings: built.stepTimings,
-            boardEnds: built.boardEnds,
-            feinVoiceVersion: built.feinVoiceVersion,
-            transcriptRenderedSignature: computeTranscriptSignature(built.segments),
-          };
-          if (legacyLessonIds.has(lessonId)) forceSaveLessonAudioRepair(lesson);
-          else saveLesson(lesson, true);
-
-          const ref: CourseJobLessonRef = {
-            lessonId,
-            chapterIndex: draft.chapterIndex,
-            chapterTitle: draft.chapterTitle,
-            title: lesson.title,
-            duration: lesson.duration,
-            checkpointCount: checkpoints.length,
-            boardCount: draft.script.boards.length,
-            draftIndex: i,
-          };
+          if (!jobExists(jobId)) throw new AppError('Tiến trình tạo khoá học này đã bị xoá.', 404);
+          const lesson = saveVoicedLesson(lessonId, courseId, draft, built);
+          const ref = lessonRef(lesson, draft, i);
           resolvedLessons[i] = { ref, lesson, draft };
-          completed = resolvedLessons.filter(Boolean).length;
           refsByDraft.set(i, ref);
 
           const finalSteps = countScriptSteps(draft.script);
@@ -3233,52 +3074,9 @@ async function runVoicingPhase(jobId: string) {
     for (const worker of voiceWorkers) {
       if (worker.status === 'rejected') throw worker.reason;
     }
-
-    const allItems = resolvedLessons.filter((x): x is NonNullable<typeof x> => x !== null);
-    let previous: LMSCourse | undefined;
-    try {
-      previous = getLMSCourse(courseId);
-    } catch (error) {
-      if (!(error instanceof AppError && error.status === 404)) throw error;
-    }
-    const course = {
-      ...buildGeneratedCourseSnapshot(courseId, cleanCode, runTag, blueprint, drafts.length, allItems),
-      ...(previous ? { bannerUrl: previous.bannerUrl, bannerSource: previous.bannerSource } : {}),
-    };
-    saveLMSCourse(course);
-    await flushDatabaseCloudSyncNow(courseTasksEnabled());
-    job = await addCourseCover(job);
-
-    job = saveJob({
-      ...job,
-      status: 'completed',
-      completedLessons: allItems.length,
-      lessons: allItems.map((x) => x.ref),
-      lessonProgress: { ...progressMap },
-      chapterCount: course.sections.length,
-      percent: 100,
-      currentStep: `Đã hoàn tất ${drafts.length} bài giảng.`,
-    });
-    if (job.autoPublish) {
-      publishGeneratedCourseJob(jobId);
-      job = saveJob({
-        ...job,
-        currentStep: `Đã tự động hoàn tất và xuất bản ${drafts.length} bài giảng (vẫn có thể chỉnh sửa mọi nội dung).`,
-      });
-    }
-    await flushDatabaseCloudSyncNow(databaseCloudSyncEnabled());
-
-    const notif = {
-      title: `Khoá học «${blueprint.title}» đã hoàn tất`,
-      body: `Đã hoàn tất ${drafts.length} bài giảng (${course.sections.length} chương).`,
-      href: `/teacher/ai-course?job=${job.id}`,
-      kind: 'course_ready',
-    };
-    if (job.ownerId && job.ownerId !== 'teacher:broadcast') {
-      createNotification({ userId: job.ownerId, ...notif });
-    }
-    createNotification({ userId: 'teacher:broadcast', ...notif });
+    await finishVoicedCourse(job, { courseId, cleanCode, runTag, blueprint }, resolvedLessons, progressMap);
   } catch (err) {
+    if (!jobExists(jobId)) return;
     const msg = err instanceof Error ? err.message : 'Không thể hoàn tất lồng tiếng bài giảng.';
     if (err instanceof CourseLectureDurationError && !job.autonomous) {
       saveJob({ ...job, status: 'script_review', currentStep: msg, error: msg });
@@ -3309,6 +3107,51 @@ function legacyScriptFromSegments(title: string, segments: Segment[]): Whiteboar
   return { boards };
 }
 
+/** The script to voice: the drawings on the board with the narration as the teacher last edited it. */
+function scriptWithNarration(title: string, board: WhiteboardScript | undefined, segments: Segment[]): WhiteboardScript {
+  if (!board || countScriptSteps(board) !== segments.length) return legacyScriptFromSegments(title, segments);
+  let next = 0;
+  return {
+    boards: board.boards.map((b) => ({
+      ...b,
+      steps: b.steps.map((step) => ({ ...step, narration: segments[next++].text.trim() })),
+    })),
+  };
+}
+
+/** Voices a lesson again with its current text. Questions keep their place and the publishing state stays. */
+export async function revoiceLesson(
+  lessonId: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ lesson: Lesson; previousAudio?: string }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = getLesson(lessonId);
+    const script = scriptWithNarration(before.title, before.whiteboard, before.segments);
+    const built = await buildInteractiveWhiteboardLesson(script, {
+      requireCourseDuration: Boolean(before.courseId && isCourseLectureDuration(before.duration)),
+      onProgress,
+    });
+    // Voicing takes minutes. If the teacher saved in the meantime, start again from the new text.
+    if (getLesson(lessonId).revision !== before.revision) continue;
+    const lesson = forceSaveLessonAudioRepair({
+      ...before,
+      voiceCode: DEFAULT_FEIN_VOICE_ID,
+      duration: built.duration,
+      video: built.video,
+      segments: built.segments,
+      slides: built.slides,
+      checkpoints: remapCheckpoints(before.checkpoints, before, built),
+      whiteboard: script,
+      stepTimings: built.stepTimings,
+      boardEnds: built.boardEnds,
+      feinVoiceVersion: built.feinVoiceVersion,
+      transcriptRenderedSignature: computeTranscriptSignature(built.segments),
+    });
+    return { lesson, previousAudio: before.video.kind === 'whiteboard' ? before.video.src : undefined };
+  }
+  throw new AppError('Bài giảng đang được chỉnh sửa. Hãy lưu xong rồi lồng tiếng lại.', 409);
+}
+
 export async function regenerateLessonVideoFromTranscript(input: {
   lessonId: string;
   segments?: Segment[];
@@ -3331,61 +3174,18 @@ export async function regenerateLessonVideoFromTranscript(input: {
 
   const title = input.title?.trim() || existing.title;
   const voice = DEFAULT_FEIN_VOICE_ID;
-  const old = existing.whiteboard;
-  const oldCount = old ? old.boards.reduce((s, b) => s + b.steps.length, 0) : 0;
-
-  let script: WhiteboardScript;
-  if (customBoards.length > 0) {
-    script = { boards: customBoards };
-  } else if (old && input.segments && oldCount === input.segments.length) {
-    const segs = input.segments;
-    let idx = 0;
-    script = {
-      boards: old.boards.map((b) => ({
-        ...b,
-        steps: b.steps.map((s) => ({
-          ...s,
-          narration: segs[idx++].text.trim(),
-        })),
-      })),
-    };
-  } else {
-    script = legacyScriptFromSegments(title, input.segments || existing.segments);
-  }
-
-  const oldEnds = existing.boardEnds || [];
-  const sourceCps = input.checkpoints ?? existing.checkpoints;
+  const script = customBoards.length
+    ? { boards: customBoards }
+    : scriptWithNarration(title, existing.whiteboard, input.segments ?? existing.segments);
 
   const built = await buildInteractiveWhiteboardLesson(script, {
     requireCourseDuration: Boolean(existing.courseId && isCourseLectureDuration(existing.duration)),
   });
-  const ends = built.boardEnds;
-  const used = new Set<number>();
-  const remapped = sourceCps
-    .map((cp) => {
-      let bi = 0;
-      if (oldEnds.length === ends.length && oldEnds.length) {
-        let best = Infinity;
-        oldEnds.forEach((e, i) => {
-          if (Math.abs(e - cp.at) < best) {
-            best = Math.abs(e - cp.at);
-            bi = i;
-          }
-        });
-      } else {
-        bi = clamp(
-          Math.round((cp.at / Math.max(1, existing.duration)) * ends.length) - 1,
-          0,
-          Math.max(0, ends.length - 1),
-        );
-      }
-      let at = Number(Math.min(built.duration, Math.max(0.5, ends[bi] ?? built.duration)).toFixed(2));
-      while (used.has(at) && at > 1) at = Number((at - 0.25).toFixed(2));
-      used.add(at);
-      const reviewStart = Number(Math.max(0, Math.min(at - 0.2, bi > 0 ? ends[bi - 1] : 0)).toFixed(2));
-      return { ...cp, at, reviewStart };
-    })
-    .sort((a, b) => a.at - b.at);
+  // Voicing takes minutes, and saving now would undo a change made in the meantime.
+  if (getLesson(input.lessonId).revision !== existing.revision) {
+    throw new AppError('Bài học vừa được sửa ở nơi khác. Hãy mở lại bài rồi tạo lại giọng đọc.', 409);
+  }
+  const remapped = remapCheckpoints(input.checkpoints ?? existing.checkpoints, existing, built);
 
   const nextLessonPayload: Lesson = {
     ...existing,
@@ -3413,10 +3213,7 @@ export async function regenerateLessonVideoFromTranscript(input: {
     href: `/teacher/edit/${updated.id}`,
     kind: 'video_regenerated',
   };
-  if (input.ownerId && input.ownerId !== 'teacher:broadcast') {
-    createNotification({ userId: input.ownerId, ...notif });
-  }
-  createNotification({ userId: 'teacher:broadcast', ...notif });
+  createNotification({ userId: input.ownerId || 'teacher:broadcast', ...notif });
   return updated;
 }
 
@@ -3433,7 +3230,7 @@ export function publishGeneratedCourseJob(jobId: string): {
     if (!localCourseFixtures() && !isCourseLectureDuration(l.duration)) {
       throw new AppError(`Bài «${l.title}» cần có video dài 10–20 phút trước khi xuất bản.`, 409);
     }
-    if (!l.feinVoiceVersion && !(process.env.ROLEFLIP_FORCE_LOCAL_TTS === '1' && !courseTasksEnabled())) {
+    if (!l.feinVoiceVersion && !allowsLocalVoice()) {
       throw new AppError(`Bài «${l.title}» cần được lồng tiếng bằng giọng Khánh Linh trước khi xuất bản.`, 409);
     }
     if (

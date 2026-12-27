@@ -30,7 +30,9 @@ function compactPhrase(text: string, maxChars = 104): string {
 }
 
 function splitSentences(text: string): string[] {
-  return (text.match(/[^.!?…]+[.!?…]*/g) ?? [text])
+  // Only a mark followed by a space ends a sentence: "3.5" and "f(x)=2.x" stay whole.
+  return text
+    .split(/(?<=[.!?…])\s+/)
     .map((s) => s.replace(/\s+/g, ' ').trim())
     .filter((s) => s.length >= 6);
 }
@@ -82,6 +84,9 @@ function findCurrentBoardAnnotations(
       bestIdx = i;
     }
   }
+
+  // Circling an unrelated line would mislead the learner.
+  if (bestScore <= 0) return [];
 
   const chosenText = drawableSteps[bestIdx]?.text?.trim() || '';
   const annotations: FeinBoardAnnotation[] = [

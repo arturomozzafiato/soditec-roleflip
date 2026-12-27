@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import TeacherTranscript from './TeacherTranscript';
 import TeacherAudioPreview from './TeacherAudioPreview';
-import { api, json, message } from './api';
+import { api, ApiError, json, message } from './api';
+import { useUnsavedWarning } from './useUnsavedWarning';
+import { parseBarValue, parsePoint } from '@/lib/plot-expression';
 import {
   computeTranscriptSignature,
   modeNames,
@@ -27,6 +29,7 @@ import {
   type Segment,
   type Slide,
   type VideoSource,
+  type WhiteboardAction,
   type WhiteboardActionType,
   type WhiteboardContainerKind,
   type WhiteboardCurveKind,
@@ -106,6 +109,75 @@ function TimeField({
     </label>
   );
 }
+function NumberField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (n: number | undefined) => void;
+}) {
+  const [text, setText] = useState(value === undefined ? '' : String(value));
+  const read = (raw: string) => (raw.trim() === '' ? undefined : Number(raw));
+  useEffect(() => {
+    setText((shown) => (read(shown) === value ? shown : value === undefined ? '' : String(value)));
+  }, [value]);
+  return (
+    <label className="studio-number">
+      {label}
+      <input
+        type="number"
+        step="any"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = read(e.target.value);
+          if (n === undefined || Number.isFinite(n)) onChange(n);
+        }}
+      />
+    </label>
+  );
+}
+/** Points and bars take their numbers from the label when it has any, so only the rest needs typing. */
+function PlotNumbers({
+  action,
+  onChange,
+}: {
+  action: WhiteboardAction;
+  onChange: (values: Partial<WhiteboardAction>) => void;
+}) {
+  if (action.type === 'plot_point') {
+    const written = parsePoint(action.text || '');
+    if (written)
+      return (
+        <small className="fine">
+          Toạ độ ({written[0]}; {written[1]}) lấy từ nhãn
+        </small>
+      );
+    const [x, y] = action.coord ?? [];
+    return (
+      <>
+        <NumberField
+          label="x"
+          value={x}
+          onChange={(n) => onChange({ coord: n === undefined && y === undefined ? undefined : [n ?? 0, y ?? 0] })}
+        />
+        <NumberField
+          label="y"
+          value={y}
+          onChange={(n) => onChange({ coord: n === undefined && x === undefined ? undefined : [x ?? 0, n ?? 0] })}
+        />
+      </>
+    );
+  }
+  if (action.type === 'plot_bar') {
+    const written = parseBarValue(action.text || '');
+    if (written !== null) return <small className="fine">Chiều cao {written} lấy từ nhãn</small>;
+    return <NumberField label="Giá trị" value={action.value} onChange={(value) => onChange({ value })} />;
+  }
+  return null;
+}
 export default function Editor({
   initial,
   copy = false,
@@ -122,7 +194,10 @@ export default function Editor({
   const [id, setId] = useState(initial && !copy ? initial.id : ''),
     [revision, setRevision] = useState(initial && !copy ? initial.revision : 1),
     [isPublished, setIsPublished] = useState(Boolean(initial && !copy && initial.published)),
-    [whiteboardEdited, setWhiteboardEdited] = useState(false);
+    [whiteboardEdited, setWhiteboardEdited] = useState(false),
+    [dirty, setDirty] = useState(false),
+    [conflict, setConflict] = useState(false),
+    [videoLimitMb, setVideoLimitMb] = useState<number | null>(null);
   const [title, setTitle] = useState(''),
     [description, setDescription] = useState('');
   const [source, setSource] = useState<'youtube' | 'mp4' | 'whiteboard'>('youtube'),
@@ -144,15 +219,42 @@ export default function Editor({
   const alert = useRef<HTMLDivElement>(null);
 
   const currentTranscriptSig = draft ? computeTranscriptSignature(draft.segments) : '';
+  // A new whiteboard lesson plays silence until its voice has been made.
+  const awaitingVoice = Boolean(
+    !isPublished && draft?.video.kind === 'whiteboard' && /\/seed-\d+s\.mp3$/i.test(draft.video.src),
+  );
   const needsVideoRegen = Boolean(
-    whiteboardEdited ||
+    awaitingVoice ||
+      whiteboardEdited ||
       (draft?.transcriptRenderedSignature &&
         currentTranscriptSig !== draft.transcriptRenderedSignature),
   );
 
+  useUnsavedWarning(dirty);
+  useEffect(() => {
+    if (source !== 'mp4' || videoLimitMb) return;
+    api<{ videoLimitMb?: number }>('/api/capabilities').then(
+      (r) => setVideoLimitMb(r.videoLimitMb ?? null),
+      () => {},
+    );
+  }, [source, videoLimitMb]);
+  function fail(e: unknown) {
+    setError(message(e));
+    setConflict(e instanceof ApiError && e.status === 409);
+  }
+
   function syncWhiteboardScript(nextScript: WhiteboardScript) {
     if (!draft) return;
     const flatSteps = nextScript.boards.flatMap((b) => b.steps);
+    // Drawings are made while the lesson plays. The voice and its timing change only with the words.
+    const shape = (script?: WhiteboardScript) =>
+      JSON.stringify(script?.boards.map((b) => b.steps.map((st) => st.narration)));
+    setDirty(true);
+    setSaved('');
+    if (shape(nextScript) === shape(draft.whiteboard)) {
+      setDraft({ ...draft, whiteboard: nextScript });
+      return;
+    }
     const stepDur = Math.max(4, (draft.duration || flatSteps.length * 8) / Math.max(1, flatSteps.length));
     const nextTimings = flatSteps.map((_, idx) => ({
       start: Number((idx * stepDur).toFixed(2)),
@@ -178,7 +280,12 @@ export default function Editor({
       boardEnds: nextBoardEnds,
     });
     setWhiteboardEdited(true);
-    setSaved('');
+  }
+  function changeAction(board: number, step: number, values: Partial<WhiteboardAction>) {
+    if (!draft?.whiteboard) return;
+    const next = structuredClone(draft.whiteboard);
+    Object.assign(next.boards[board].steps[step].action, values);
+    syncWhiteboardScript(next);
   }
 
   useEffect(() => {
@@ -186,6 +293,7 @@ export default function Editor({
   }, [error]);
   function edit<K extends keyof Draft>(k: K, v: Draft[K]) {
     setDraft((d) => (d ? { ...d, [k]: v } : d));
+    setDirty(true);
     setSaved('');
   }
   function changeCP(i: number, values: Partial<Checkpoint>) {
@@ -264,6 +372,7 @@ export default function Editor({
       checkpoints: [],
     };
     setDraft(fresh);
+    setDirty(true);
     await suggest(fresh);
   }
   async function ingest() {
@@ -279,6 +388,10 @@ export default function Editor({
       const data = new FormData();
       if (source === 'mp4') {
         if (!videoFile) throw new Error('Hãy chọn tệp video MP4 từ máy tính.');
+        if (videoLimitMb && videoFile.size > videoLimitMb * 1024 * 1024)
+          throw new Error(
+            `Video này nặng ${Math.ceil(videoFile.size / 1024 / 1024)} MB, tối đa là ${videoLimitMb} MB. Với video dài hơn, hãy dùng liên kết YouTube.`,
+          );
         data.set('video', videoFile);
         data.set('transcribeEngine', transcribeEngine);
         if (forceAiTranscript) data.set('forceAiTranscript', '1');
@@ -310,6 +423,7 @@ export default function Editor({
         checkpoints: [],
       };
       setDraft(fresh);
+      setDirty(true);
       setWarnings(materials.warnings);
       await suggest(fresh);
     } catch (e) {
@@ -338,16 +452,20 @@ export default function Editor({
     if (!draft) return;
     setBusy('regen');
     setError('');
+    setConflict(false);
     setSaved('');
     try {
       let targetId = id;
+      let targetRevision = revision;
       if (!targetId) {
         const created = await api<{ lesson: Lesson }>(
           '/api/teacher/lessons',
           json('POST', { ...draft, published: false, revision }),
         );
         targetId = created.lesson.id;
+        targetRevision = created.lesson.revision;
         setId(targetId);
+        setRevision(targetRevision);
         window.history.replaceState(null, '', '/teacher/edit/' + targetId);
       }
       const { lesson } = await api<{ lesson: Lesson }>(
@@ -359,6 +477,7 @@ export default function Editor({
           whiteboard: draft.whiteboard,
           checkpoints: draft.checkpoints,
           voiceCode: draft.voiceCode,
+          revision: targetRevision,
         }),
       );
       setId(lesson.id);
@@ -366,10 +485,11 @@ export default function Editor({
       setIsPublished(lesson.published);
       setWhiteboardEdited(false);
       setDraft(lesson);
+      setDirty(false);
       setSaved('Đã cập nhật toàn bộ video, hình vẽ bảng trắng và giọng đọc!');
       window.dispatchEvent(new CustomEvent('rf-auth-change'));
     } catch (e) {
-      setError(message(e));
+      fail(e);
     } finally {
       setBusy('');
     }
@@ -384,6 +504,7 @@ export default function Editor({
     }
     setBusy(published ? 'publish' : 'save');
     setError('');
+    setConflict(false);
     setSaved('');
     try {
       if (!draft.title.trim() || !Number.isFinite(draft.duration) || draft.duration < 1)
@@ -406,12 +527,37 @@ export default function Editor({
       setRevision(lesson.revision);
       setIsPublished(lesson.published);
       setDraft(lesson);
+      setDirty(false);
       if (published && !isPublished) {
         router.push(draft.courseId ? '/teacher/ai-course' : '/teacher');
         router.refresh();
         return;
       }
       setSaved(lesson.published ? 'Đã lưu thay đổi trực tiếp cho bài học đã xuất bản.' : 'Đã lưu bản nháp.');
+      window.history.replaceState(null, '', '/teacher/edit/' + lesson.id);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy('');
+    }
+  }
+  /** The way out of a conflict that loses nothing: this version becomes a lesson of its own. */
+  async function saveAsNew() {
+    if (!draft) return;
+    setBusy('save');
+    try {
+      const { lesson } = await api<{ lesson: Lesson }>(
+        '/api/teacher/lessons',
+        json('POST', { ...draft, title: (draft.title + ' (bản của tôi)').slice(0, 150), published: false }),
+      );
+      setId(lesson.id);
+      setRevision(lesson.revision);
+      setIsPublished(false);
+      setDraft(lesson);
+      setDirty(false);
+      setConflict(false);
+      setError('');
+      setSaved(`Đã lưu thành bản nháp mới «${lesson.title}».`);
       window.history.replaceState(null, '', '/teacher/edit/' + lesson.id);
     } catch (e) {
       setError(message(e));
@@ -462,22 +608,32 @@ export default function Editor({
         {draft?.courseId && (
           <Link className="crumb" href="/teacher/ai-course">
             <ChevronLeft size={16} />
-            Khoá học AI từ Syllabus
+            Khoá học AI từ đề cương
           </Link>
         )}
       </div>
       <div className="page-intro">
         <div>
-          <h1>{id ? 'Chỉnh sửa bản nháp' : 'Soạn bài học'}</h1>
+          <h1>{!id ? 'Soạn bài học' : isPublished ? 'Chỉnh sửa bài đã xuất bản' : 'Chỉnh sửa bản nháp'}</h1>
           <p>
             {draft
-              ? 'Sửa điểm dừng sẽ lưu ngay lập tức; nếu sửa lời giảng (transcript), bấm Tạo lại toàn bộ video để đồng bộ âm thanh & minh hoạ.'
+              ? 'Thay đổi chỉ được giữ lại khi bạn bấm lưu. Nếu sửa lời giảng, hãy tạo lại video để giọng đọc khớp với lời mới.'
               : 'Chọn video để tạo các điểm dừng dựa trên lời giảng.'}
           </p>
         </div>
       </div>
       <div ref={alert} aria-live="polite" className="section-block status-region">
         {error && <p className="error">{error}</p>}
+        {conflict && (
+          <div className="actions" style={{ marginTop: 10 }}>
+            <button type="button" className="btn small primary" disabled={!!busy} onClick={() => void saveAsNew()}>
+              Lưu bản của tôi thành bài mới
+            </button>
+            <button type="button" className="btn small" disabled={!!busy} onClick={() => window.location.reload()}>
+              Mở bản mới nhất
+            </button>
+          </div>
+        )}
         {saved && <p className="notice">{saved}</p>}
         {warnings.map((w) => (
           <p key={w} className="notice">
@@ -572,7 +728,9 @@ export default function Editor({
                     }}
                   >
                     <span style={{ fontSize: '0.84rem', color: videoFile ? '#0c2340' : '#64748b' }}>
-                      {videoFile ? `Đã chọn: ${videoFile.name}` : 'Chưa chọn tệp MP4 nào (Tối đa 200 MB)'}
+                      {videoFile
+                        ? `Đã chọn: ${videoFile.name}`
+                        : 'Chưa chọn tệp MP4 nào' + (videoLimitMb ? ` (tối đa ${videoLimitMb} MB)` : '')}
                     </span>
                     <span className="btn small">{videoFile ? 'Đổi tệp' : 'Chọn tệp MP4'}</span>
                     <input
@@ -747,9 +905,11 @@ export default function Editor({
                     border: '1px solid rgba(255, 159, 10, 0.3)',
                   }}
                 >
-                  <strong>Lời giảng (transcript) đã được chỉnh sửa</strong>
+                  <strong>{awaitingVoice ? 'Bài chưa có giọng đọc' : 'Lời giảng đã được chỉnh sửa'}</strong>
                   <p style={{ fontSize: '0.84rem' }}>
-                    Nội dung lời giảng đã thay đổi. Hãy tạo lại toàn bộ video để đồng bộ giọng đọc và bảng trắng trước khi xuất bản.
+                    {awaitingVoice
+                      ? 'Hãy tạo video để Fein đọc lời giảng trước khi xuất bản.'
+                      : 'Hãy tạo lại video để giọng đọc và bảng trắng khớp với lời mới trước khi xuất bản.'}
                   </p>
                   <div>
                     <button
@@ -824,7 +984,7 @@ export default function Editor({
                   <summary style={{ fontWeight: 600, cursor: 'pointer' }}>
                     Biên tập Kịch bản &amp; Hình vẽ Bảng trắng ({draft.whiteboard.boards.length} bảng — Đồ thị, Giỏ đồ/Tập hợp, Sơ đồ)
                   </summary>
-                  <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, marginTop: 12 }}>
                     {draft.whiteboard.boards.map((board, bIdx) => (
                       <div
                         key={bIdx}
@@ -834,6 +994,7 @@ export default function Editor({
                           padding: 12,
                           background: '#f8fafc',
                           display: 'grid',
+                          gridTemplateColumns: 'minmax(0, 1fr)',
                           gap: 10,
                         }}
                       >
@@ -871,7 +1032,9 @@ export default function Editor({
                             <button
                               type="button"
                               className="btn small danger"
+                              aria-label={`Xoá bảng ${bIdx + 1}`}
                               onClick={() => {
+                                if (!window.confirm(`Xoá bảng ${bIdx + 1} «${board.title}» cùng các bước vẽ?`)) return;
                                 const next = structuredClone(draft.whiteboard!);
                                 next.boards.splice(bIdx, 1);
                                 syncWhiteboardScript(next);
@@ -891,6 +1054,7 @@ export default function Editor({
                               borderRadius: 10,
                               padding: 10,
                               display: 'grid',
+                              gridTemplateColumns: 'minmax(0, 1fr)',
                               gap: 6,
                             }}
                           >
@@ -923,8 +1087,10 @@ export default function Editor({
                                 <option value="right">Viết cột phải</option>
                                 <option value="code">Viết mã nguồn</option>
                                 <option value="circle">Khoanh tròn đỏ</option>
+                                <option value="underline">Gạch chân</option>
                                 <option value="highlight">Tô bút dạ vàng</option>
                                 <option value="note">Ghi chú lề</option>
+                                <option value="none">Chỉ nói, không vẽ</option>
                               </select>
 
                               {st.action.type === 'draw_container' && (
@@ -971,6 +1137,8 @@ export default function Editor({
                                   <option value="person">🧑 Sinh viên</option>
                                   <option value="laptop">💻 Máy tính</option>
                                   <option value="flask">🧪 Bình thí nghiệm</option>
+                                  <option value="card">🃏 Thẻ bài</option>
+                                  <option value="gem">💎 Viên đá quý</option>
                                 </select>
                               )}
 
@@ -989,14 +1157,23 @@ export default function Editor({
                                   <option value="quadratic">Parabol (x²)</option>
                                   <option value="cubic">Bậc ba (x³)</option>
                                   <option value="sine">Hàm sin(x)</option>
+                                  <option value="cosine">Hàm cos(x)</option>
                                   <option value="exp">Hàm mũ (eˣ)</option>
                                   <option value="log">Hàm log(x)</option>
+                                  <option value="sqrt">Căn bậc hai (√x)</option>
+                                  <option value="hyperbola">Hyperbol (1/x)</option>
                                   <option value="bell">Phân phối chuẩn</option>
                                 </select>
                               )}
 
+                              <PlotNumbers
+                                action={st.action}
+                                onChange={(values) => changeAction(bIdx, sIdx, values)}
+                              />
+
                               <input
                                 value={st.action.text || ''}
+                                aria-label={`Nội dung trên bảng ${bIdx + 1} bước ${sIdx + 1}`}
                                 placeholder="Nội dung viết / nhãn hình vẽ trên bảng…"
                                 onChange={(e) => {
                                   const next = structuredClone(draft.whiteboard!);
@@ -1009,6 +1186,7 @@ export default function Editor({
                                 <button
                                   type="button"
                                   className="btn small danger"
+                                  aria-label={`Xoá bước ${sIdx + 1}`}
                                   onClick={() => {
                                     const next = structuredClone(draft.whiteboard!);
                                     next.boards[bIdx].steps.splice(sIdx, 1);
@@ -1022,6 +1200,7 @@ export default function Editor({
 
                             <textarea
                               rows={2}
+                              aria-label={`Lời giảng bảng ${bIdx + 1} bước ${sIdx + 1}`}
                               value={st.narration}
                               onChange={(e) => {
                                 const next = structuredClone(draft.whiteboard!);
@@ -1116,8 +1295,7 @@ export default function Editor({
                 <span className="badge">{draft.checkpoints.length} điểm dừng</span>
               </div>
               <p className="fine">
-                Thay đổi mốc dừng, thêm hoặc xóa điểm dừng sẽ lưu ngay lập tức mà không cần tạo lại
-                video.
+                Đổi mốc dừng, thêm hoặc xoá điểm dừng thì không cần tạo lại video, chỉ cần bấm lưu.
               </p>
               {draft.checkpoints.map((c, i) => (
                 <fieldset
@@ -1331,8 +1509,15 @@ export default function Editor({
             <p className="fine">
               {needsVideoRegen
                 ? 'Hãy bấm "Tạo lại toàn bộ video" để đồng bộ giọng đọc theo lời giảng mới trước khi xuất bản.'
-                : 'Sau khi xuất bản, học viên có thể vào học ngay.'}
+                : isPublished
+                  ? 'Học viên thấy thay đổi ngay sau khi bạn lưu.'
+                  : 'Sau khi xuất bản, học viên có thể vào học ngay.'}
             </p>
+            {dirty && (
+              <p className="fine" role="status">
+                <span className="badge amber">Có thay đổi chưa lưu</span>
+              </p>
+            )}
             <div className="studio-publish-index">
               {draft.checkpoints.map((cp, i) => (
                 <button type="button" key={cp.id} onClick={() => openCheckpoint(cp.id)}>
@@ -1370,7 +1555,14 @@ export default function Editor({
               type="button"
               className="btn full"
               disabled={!!busy}
-              onClick={() => void save(false)}
+              onClick={() => {
+                if (
+                  isPublished &&
+                  !window.confirm('Chuyển về bản nháp? Học viên sẽ không mở được bài này cho tới khi bạn xuất bản lại.')
+                )
+                  return;
+                void save(false);
+              }}
             >
               <Save size={16} />
               {busy === 'save' ? 'Đang lưu…' : isPublished ? 'Chuyển về bản nháp' : 'Lưu bản nháp'}

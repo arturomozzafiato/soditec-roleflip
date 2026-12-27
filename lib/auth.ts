@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -9,6 +9,7 @@ import {
   isFeinVoiceId,
   type FeinVoiceId,
 } from './fein-voice-profiles';
+import { safeNextPath } from './next-path';
 import { AppError, secret } from './store';
 import { getUserById, isUserSessionCurrent, type PublicUser } from './users';
 
@@ -52,6 +53,8 @@ async function grant(name: string, id: string, days: number) {
 const USER_SESSION_DAYS = 30;
 
 export async function grantUserSession(user: PublicUser) {
+  // The last person on a shared computer may have been a lecturer. Their rights must not pass to this account.
+  await clearUserSession();
   await grant('rf_user', user.id, USER_SESSION_DAYS);
   const adminProfile = findAdminVoiceProfileByEmail(user.email);
   if (user.role === 'admin' || adminProfile) {
@@ -104,40 +107,15 @@ export async function requireLmsStudentIdentity(): Promise<string> {
   return `guest:${learner.slice(0, 12)}`;
 }
 
-// SHA-256 digests of the 4 individual Admin Studio codes (minh, linh, hoang, vy)
-const ADMIN_PROFILE_CODE_SHA256: ReadonlyArray<{ profileId: FeinVoiceId; sha256: string }> = [
-  {
-    profileId: 'minh',
-    sha256: '98873a0823c4354fbcbe052666d3dfd9bc07e1fc24b511e59d1d73bcfeaac2ac',
-  },
-  {
-    profileId: 'linh',
-    sha256: '43b5c970dd8c1f66df15055af8ff87ccb22eedb895c2c8e9a6dc988a0996b160',
-  },
-  {
-    profileId: 'hoang',
-    sha256: '145ba6bc7d25dabc7ad3c295b6fdb744b38aeec5ea2d3f374d6c5d956145a219',
-  },
-  {
-    profileId: 'vy',
-    sha256: '7f76872f2b77628183905f6bd50a1e5eff3dbd8bf67191b6c566c9955ab0a861',
-  },
-];
-
+/**
+ * The code lives only in the server's secrets. Digests of personal codes used to be listed here, and in a public
+ * repository anyone can guess against those offline. Team members sign in with their own Google account.
+ */
 export function matchAdminProfileByCode(rawCode: string): FeinVoiceId | null {
   const trimmed = rawCode.trim();
   if (!trimmed) return null;
   const envCode = process.env.ROLEFLIP_ADMIN_CODE?.trim();
-  if (envCode && equal(trimmed, envCode)) {
-    return 'minh';
-  }
-  const digest = createHash('sha256').update(trimmed).digest('hex');
-  for (const entry of ADMIN_PROFILE_CODE_SHA256) {
-    if (equal(digest, entry.sha256)) {
-      return entry.profileId;
-    }
-  }
-  return null;
+  return envCode && equal(trimmed, envCode) ? DEFAULT_VOICE_STUDIO_ID : null;
 }
 
 export async function adminLogin(code: string): Promise<FeinVoiceId> {
@@ -219,8 +197,7 @@ export async function requireTeacher() {
 export async function requireAuthenticatedPage(nextPath: string): Promise<void> {
   const [user, teacher] = await Promise.all([currentUser(), isTeacher()]);
   if (!user && !teacher) {
-    const safeNext = nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
-    redirect('/login?next=' + encodeURIComponent(safeNext));
+    redirect('/login?next=' + encodeURIComponent(safeNextPath(nextPath) ?? '/'));
   }
 }
 

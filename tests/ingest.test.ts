@@ -301,6 +301,7 @@ test('Gemini STT provides cloud speech fallback and surfaces in capabilities whe
       tts: false,
       gemini: true,
       ollama: false,
+      videoLimitMb: 200,
     });
     process.env.CUSTOM_TTS_URL = 'https://voice-engine.test';
     const withGpu = await (await getCapabilities()).json();

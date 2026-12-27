@@ -1,9 +1,40 @@
 import { randomUUID } from 'node:crypto';
-import { requireTeacher } from '@/lib/auth';
-import { body, route } from '@/lib/http';
+import { currentUser, requireTeacher } from '@/lib/auth';
+import { body, field, route } from '@/lib/http';
 import { listLibraries, saveLibrary } from '@/lib/lms-store';
+import { parseMoodleXml } from '@/lib/moodle-xml';
+import { escapeHtml } from '@/lib/safe-html';
 import { AppError } from '@/lib/store';
 import type { LibraryQuestion, QuestionLibrary } from '@/lib/lms-types';
+
+/** Questions are plain text here and become HTML in a course, so `<b>` is shown as typed. */
+function multipleChoice(input: {
+  title: string;
+  prompt: string;
+  choices: string[];
+  correctIndex: number;
+  explanation: string;
+  tags: string[];
+}): LibraryQuestion {
+  return {
+    id: 'lq-' + randomUUID().slice(0, 8),
+    title: input.title,
+    tags: input.tags,
+    type: 'problem',
+    updatedAt: new Date().toISOString(),
+    problem: {
+      kind: 'multiple_choice',
+      locationId: 'lib-q-' + randomUUID().slice(0, 8),
+      weight: 1,
+      maxAttempts: 3,
+      showAnswer: 'never',
+      promptHtml: escapeHtml(input.prompt),
+      choices: input.choices,
+      correctIndex: input.correctIndex,
+      explanation: input.explanation,
+    },
+  };
+}
 
 export async function GET() {
   return route(async () => {
@@ -19,15 +50,13 @@ export async function POST(req: Request) {
     const action = String(data.action || 'create_library');
 
     if (action === 'create_library') {
-      const name = String(data.name || '').trim();
-      const org = String(data.org || 'SoDiTEC').trim();
-      if (!name) throw new AppError('Vui lòng nhập tên ngân hàng câu hỏi.');
+      const creator = await currentUser();
       const lib: QuestionLibrary = {
         id: 'lib-' + randomUUID().slice(0, 8),
-        org,
-        name,
-        description: String(data.description || ''),
-        users: [{ email: 'giangvien@hust.edu.vn', role: 'admin' }],
+        org: field(data.org ?? 'SoDiTEC', 100, 'đơn vị'),
+        name: field(data.name, 200, 'tên ngân hàng câu hỏi'),
+        description: field(data.description ?? '', 1000, 'mô tả', true),
+        users: creator ? [{ email: creator.email, role: 'admin' }] : [],
         questions: [],
       };
       return { library: saveLibrary(lib) };
@@ -38,34 +67,22 @@ export async function POST(req: Request) {
     if (!lib) throw new AppError('Không tìm thấy ngân hàng câu hỏi.', 404);
 
     if (action === 'add_question') {
-      const title = String(data.title || '').trim();
-      const prompt = String(data.prompt || '').trim();
-      if (!title || !prompt) {
-        throw new AppError('Vui lòng nhập đầy đủ tiêu đề và nội dung đề bài câu hỏi.');
-      }
-      const q: LibraryQuestion = {
-        id: 'lq-' + randomUUID().slice(0, 8),
-        title,
-        tags: Array.isArray(data.tags)
-          ? (data.tags as string[]).map((t) => t.trim()).filter(Boolean)
-          : String(data.tags || '')
-              .split(',')
-              .map((t) => t.trim())
-              .filter(Boolean),
-        type: 'problem',
-        updatedAt: new Date().toISOString(),
-        problem: {
-          kind: 'multiple_choice',
-          locationId: 'lib-q-' + randomUUID().slice(0, 8),
-          weight: 1,
-          maxAttempts: null,
-          showAnswer: 'always',
-          promptHtml: prompt,
-          choices: Array.isArray(data.choices) ? (data.choices as string[]) : ['Đáp án A', 'Đáp án B', 'Đáp án C', 'Đáp án D'],
-          correctIndex: Number(data.correctIndex || 0),
-          explanation: String(data.explanation || ''),
-        },
-      };
+      const choices = (Array.isArray(data.choices) ? data.choices : []).map((c) => String(c).trim()).filter(Boolean);
+      const correctIndex = Number(data.correctIndex);
+      if (choices.length < 2 || choices.length > 8 || choices.some((c) => c.length > 1000))
+        throw new AppError('Hãy nhập từ 2 đến 8 phương án trả lời.');
+      if (new Set(choices).size !== choices.length) throw new AppError('Các phương án trả lời phải khác nhau.');
+      if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= choices.length)
+        throw new AppError('Hãy chọn đáp án đúng.');
+      const tags = Array.isArray(data.tags) ? data.tags : String(data.tags || '').split(',');
+      const q = multipleChoice({
+        title: field(data.title, 300, 'tiêu đề câu hỏi'),
+        prompt: field(data.prompt, 10_000, 'nội dung đề bài'),
+        choices,
+        correctIndex,
+        explanation: field(data.explanation ?? '', 5000, 'lời giải', true),
+        tags: Array.from(new Set(tags.map((t) => String(t).trim()).filter(Boolean))).slice(0, 20),
+      });
       lib.questions.push(q);
       return { library: saveLibrary(lib), question: q };
     }
@@ -102,49 +119,12 @@ export async function POST(req: Request) {
       if (!xml) {
         throw new AppError('Vui lòng dán mã nguồn Moodle XML trước khi chuyển đổi.');
       }
-      const mode = data.mode === 'replace' ? 'replace' : 'expand';
-      // Parse Moodle XML <question type="multichoice"> blocks
-      const matches = [...xml.matchAll(/<question[^>]*type=["']([^"']+)["'][^>]*>([\s\S]*?)<\/question>/gi)];
-      const imported: LibraryQuestion[] = [];
-      let skipped = 0;
-      for (const m of matches) {
-        const qtype = m[1];
-        const block = m[2];
-        if (qtype === 'category') continue;
-        if (block.includes('fraction="-')) {
-          skipped++;
-          continue; // MOOC does not support negative grading
-        }
-        const nameMatch = block.match(/<name>\s*<text>([\s\S]*?)<\/text>\s*<\/name>/i);
-        const textMatch = block.match(/<questiontext[^>]*>\s*<text>([\s\S]*?)<\/text>/i);
-        const answers = [...block.matchAll(/<answer[^>]*fraction=["']([^"']+)["'][^>]*>\s*<text>([\s\S]*?)<\/text>/gi)];
-        if (!textMatch || !answers.length) {
-          skipped++;
-          continue;
-        }
-        const strip = (s: string) => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '').trim();
-        const choices = answers.map((a) => strip(a[2]));
-        const correctIndex = Math.max(0, answers.findIndex((a) => Number(a[1]) > 0));
-        imported.push({
-          id: 'lq-' + randomUUID().slice(0, 8),
-          title: nameMatch ? strip(nameMatch[1]) : 'Câu hỏi Moodle',
-          tags: ['moodle-import'],
-          type: 'problem',
-          updatedAt: new Date().toISOString(),
-          problem: {
-            kind: 'multiple_choice',
-            locationId: 'lib-q-' + randomUUID().slice(0, 8),
-            weight: 1,
-            maxAttempts: null,
-            showAnswer: 'always',
-            promptHtml: strip(textMatch[1]),
-            choices,
-            correctIndex,
-            explanation: 'Đã chuyển đổi từ Moodle XML.',
-          },
-        });
-      }
-      if (mode === 'replace') lib.questions = imported;
+      const { questions, skipped } = parseMoodleXml(xml);
+      // Replacing with an empty list would wipe the bank.
+      if (!questions.length)
+        throw new AppError('Không tìm thấy câu hỏi trắc nghiệm một đáp án đúng nào trong nội dung này.');
+      const imported = questions.map((q) => multipleChoice({ ...q, tags: ['moodle-import'] }));
+      if (data.mode === 'replace') lib.questions = imported;
       else lib.questions.push(...imported);
       return { library: saveLibrary(lib), importedCount: imported.length, skippedCount: skipped };
     }

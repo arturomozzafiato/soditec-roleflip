@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  KeyRound,
   Mail,
   ShieldCheck,
   UserPlus,
@@ -16,7 +17,9 @@ import {
 import { api, json, message } from './api';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { signInErrorMessage } from '@/lib/auth-errors';
 import { validateAuthForm, type AuthField, type AuthFieldErrors } from '@/lib/auth-form';
+import { safeNextPath } from '@/lib/next-path';
 import type { PublicUser } from '@/lib/users';
 
 import type { publicOAuthProviderStatus } from '@/lib/oauth';
@@ -111,11 +114,14 @@ export default function AuthForm({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next') || defaultRedirect;
-  const queryError = searchParams.get('error') || '';
+  const requestedPath = safeNextPath(searchParams.get('next'));
+  const nextPath = requestedPath ?? defaultRedirect;
+  const queryError = signInErrorMessage(searchParams.get('error'));
   const initialSetup = searchParams.get('oauth_setup') === '1' ? searchParams.get('setup') : null;
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>(
+    searchParams.get('mode') === 'register' ? 'register' : 'login',
+  );
   const [setupFlow, setSetupFlow] = useState<'none' | 'google' | 'hust'>(
     initialSetup === 'google' || initialSetup === 'hust' ? initialSetup : 'none',
   );
@@ -135,7 +141,7 @@ export default function AuthForm({
   const [role, setRole] = useState<'student' | 'teacher'>('student');
   const [mssv, setMssv] = useState('');
   const [teacherCode, setTeacherCode] = useState('');
-  const [adminCodeInput, setAdminCodeInput] = useState('');
+  const [accessCode, setAccessCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(queryError);
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
@@ -154,21 +160,33 @@ export default function AuthForm({
   const finishSignIn = useCallback(
     (user: PublicUser) => {
       window.dispatchEvent(new CustomEvent('rf-auth-change', { detail: { user } }));
-      const rawNext = searchParams.get('next');
-      const safeNext =
-        rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.includes('\\')
-          ? rawNext : null;
-      const destination =
-        safeNext && !(safeNext.startsWith('/teacher') && user.role !== 'teacher')
-          ? safeNext
-          : user.role === 'teacher'
-            ? '/teacher'
-            : defaultRedirect;
-      router.push(destination);
+      // Lecturers and admins both work in /teacher. Same rule as destinationAfterSignIn() on the server.
+      const isStudent = user.role === 'student';
+      const mayOpen =
+        requestedPath && requestedPath !== '/' && !(isStudent && requestedPath.startsWith('/teacher'));
+      router.push(mayOpen ? requestedPath : isStudent ? defaultRedirect : '/teacher');
       router.refresh();
     },
-    [defaultRedirect, router, searchParams],
+    [defaultRedirect, requestedPath, router],
   );
+
+  async function submitAccessCode(e: React.FormEvent) {
+    e.preventDefault();
+    if (!accessCode.trim()) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('/api/teacher/auth', json('POST', { code: accessCode.trim() }));
+      window.dispatchEvent(new CustomEvent('rf-auth-change'));
+      router.push(requestedPath?.startsWith('/teacher') ? requestedPath : '/teacher');
+      router.refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (queryError) setError(queryError);
@@ -616,11 +634,14 @@ export default function AuthForm({
                     setEmail(e.target.value);
                     clearFieldError('email');
                   }}
-                  placeholder="ban@sis.hust.edu.vn hoặc ban@gmail.com"
+                  placeholder="ban@sis.hust.edu.vn"
                   required
                   autoComplete="email"
                 />
                 {fieldError('email')}
+                {!fieldErrors.email && mode === 'register' && (
+                  <small style={{ color: '#475c6e' }}>Nên dùng email trường để giảng viên nhận ra bạn.</small>
+                )}
               </div>
 
               <div className="field">
@@ -650,7 +671,7 @@ export default function AuthForm({
                     required
                     minLength={mode === 'register' ? 8 : 1}
                     autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    style={{ paddingRight: 40 }}
+                    style={{ paddingRight: 48 }}
                   />
                   <button
                     type="button"
@@ -658,13 +679,15 @@ export default function AuthForm({
                     onClick={() => setShowPassword((s) => !s)}
                     style={{
                       position: 'absolute',
-                      right: 10,
+                      right: 0,
+                      width: 44,
+                      height: 44,
                       border: 0,
                       background: 'transparent',
-                      color: '#64748b',
-                      padding: 4,
+                      color: '#475c6e',
                       display: 'inline-flex',
                       alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -762,6 +785,28 @@ export default function AuthForm({
                     : 'Tạo tài khoản'}
               </GlassButton>
             </form>
+
+            {mode === 'login' && (
+              <details className="sd-auth-code" open={requestedPath?.startsWith('/teacher')}>
+                <summary>
+                  <KeyRound size={14} aria-hidden="true" /> Giảng viên có mã truy cập?
+                </summary>
+                <form onSubmit={(e) => void submitAccessCode(e)}>
+                  <input
+                    type="password"
+                    value={accessCode}
+                    onChange={(e) => setAccessCode(e.target.value)}
+                    aria-label="Mã giảng viên hoặc mã Admin"
+                    placeholder="Mã giảng viên hoặc mã Admin"
+                    autoComplete="off"
+                    maxLength={256}
+                  />
+                  <button type="submit" className="btn" disabled={busy || !accessCode.trim()}>
+                    Mở phòng giảng viên
+                  </button>
+                </form>
+              </details>
+            )}
 
             {mode === 'login' && demoEnabled && (
               <div className="sd-auth-quick">

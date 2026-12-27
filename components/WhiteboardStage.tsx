@@ -2,6 +2,7 @@
 
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Maximize2, Pause, Play, Subtitles, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Pause, Play, Subtitles, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 import {
@@ -21,8 +22,10 @@ import {
 } from '@/components/liquid-glass/glass-popover';
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider';
 import { MathText } from '@/components/MathText';
+import { formatMathForWhiteboard } from '@/lib/math-format';
 import { ensureSeekableMp3 } from '@/lib/mp3-xing';
-import type { BBox, DrawOp } from '@/lib/whiteboard-drawings';
+import { announcePlayback } from '@/lib/voice-player';
+import type { DrawOp } from '@/lib/whiteboard-drawings';
 import {
   stamp,
   type FeinCoDrawSketch,
@@ -46,6 +49,7 @@ import {
 import {
   compileWhiteboardTimeline,
   formatBoardPillTitle,
+  type CompiledStep,
 } from './whiteboard/whiteboard-timeline';
 import { FeinCoDrawBoard } from './whiteboard/FeinCoDrawBoard';
 
@@ -60,6 +64,163 @@ export interface WhiteboardPlaybackHandle {
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+/** How long (in seconds) a step wipes the previous board and then draws. */
+function drawWindow(step: CompiledStep) {
+  const total = Math.max(0.2, step.end - step.start);
+  const wipe = step.wipeFromPageIndex !== null ? Math.min(0.52, total * 0.25) : 0;
+  const weight = step.ops.reduce((sum, op) => sum + op.weight, 0);
+  const draw = weight > 0 ? clamp(weight / 22, 0.55, Math.min(4.2, Math.max(0.55, total - wipe - 0.25))) : 0;
+  return { wipe, draw, weight };
+}
+
+const comparable = (text: string) => text.replace(/[\s•…]+/g, '').toLowerCase();
+
+/** The written line that Fein's note is about, or null when it is not on the board being shown. */
+export function findAnnotatedLine(ops: DrawOp[], matchText: string | undefined) {
+  if (!matchText?.trim()) return null;
+  const needles = [matchText, formatMathForWhiteboard(matchText)].map((text) => comparable(text).slice(0, 24));
+  return (
+    ops.find(
+      (op): op is Extract<DrawOp, { kind: 'text' }> =>
+        op.kind === 'text' && needles.some((needle) => needle && comparable(op.lines.join('')).includes(needle)),
+    ) ?? null
+  );
+}
+
+/** One stroke, shape or line of text. A finished one keeps its props, so only the one being drawn renders again. */
+const BoardOp = memo(function BoardOp({
+  op,
+  p,
+  onJump,
+}: {
+  op: DrawOp;
+  p: number;
+  onJump: ((second: number) => void) | null;
+}) {
+  if (op.kind === 'fill') {
+    return (
+      <rect
+        x={op.x}
+        y={op.y}
+        width={op.grow ? op.w * p : op.w}
+        height={op.h}
+        rx={op.rx}
+        fill={op.fill}
+        fillOpacity={op.opacity * (op.grow ? 1 : p)}
+      />
+    );
+  }
+  if (op.kind === 'poly') {
+    if (op.pts.length < 3) return null;
+    return <path d={`${pathD(op.pts)} Z`} fill={op.fill} fillOpacity={op.opacity * easeOutCubic(p)} />;
+  }
+  if (op.kind === 'stroke') {
+    const pts = partialPts(op.pts, p);
+    if (pts.length < 2) return null;
+    let arrowD = '';
+    if (op.arrowHead && p >= 0.99) {
+      const a = op.pts[op.pts.length - 2];
+      const b = op.pts[op.pts.length - 1];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      const s = 13;
+      const l = [b[0] - Math.cos(ang - 0.45) * s, b[1] - Math.sin(ang - 0.45) * s];
+      const r = [b[0] - Math.cos(ang + 0.45) * s, b[1] - Math.sin(ang + 0.45) * s];
+      arrowD = `M${l[0].toFixed(1)} ${l[1].toFixed(1)} L${b[0].toFixed(1)} ${b[1].toFixed(1)} L${r[0].toFixed(1)} ${r[1].toFixed(1)}`;
+    }
+    return (
+      <g>
+        <path
+          d={pathD(pts)}
+          fill="none"
+          stroke={op.color}
+          strokeWidth={op.width}
+          strokeDasharray={op.dashed ? '6 6' : undefined}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {arrowD && (
+          <path
+            d={arrowD}
+            fill="none"
+            stroke={op.color}
+            strokeWidth={op.width}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+      </g>
+    );
+  }
+
+  // A line of text is also a way back to the moment the lecturer wrote it.
+  const fam = op.font === 'mono' ? MONO : op.font === 'ui' ? UI : HAND;
+  const totalChars = op.lines.reduce((s, l) => s + l.length, 0) || 1;
+  let shownChars = p * totalChars;
+  return (
+    <g
+      onClick={
+        onJump
+          ? (e) => {
+              e.stopPropagation();
+              onJump(op.stepStart);
+            }
+          : undefined
+      }
+      style={{ cursor: onJump ? 'pointer' : 'default' }}
+    >
+      {onJump && <title>{`Bấm để nghe lại từ ${stamp(op.stepStart)}`}</title>}
+      {op.lines.map((line, li) => {
+        const lineLen = line.length || 1;
+        const lp = clamp(shownChars / lineLen, 0, 1);
+        shownChars -= lineLen;
+        if (lp <= 0) return null;
+        const ly = op.y + li * op.lh;
+        const estW = op.widths[li] || 10;
+        const safeBoundW =
+          op.maxWidth ??
+          (op.anchor === 'middle'
+            ? Math.min((op.x - (BOARD.x + 12)) * 2, (BOARD.x + BOARD.w - 12 - op.x) * 2)
+            : op.anchor === 'end'
+              ? op.x - (BOARD.x + 12)
+              : BOARD.x + BOARD.w - 16 - op.x);
+        const clampW = Math.max(20, safeBoundW);
+        // A line that is too wide gets a smaller font instead of squeezed letters.
+        const effectiveSize =
+          estW > clampW ? Math.max(12, Math.round(op.size * (clampW / estW) * 10) / 10) : op.size;
+        const renderedW = estW > clampW ? clampW : estW;
+        const left =
+          op.anchor === 'middle' ? op.x - renderedW / 2 : op.anchor === 'end' ? op.x - renderedW : op.x;
+        const clipId = `clip-${op.id}-${li}`;
+        return (
+          <g key={li}>
+            {lp < 1 && (
+              <clipPath id={clipId}>
+                <rect
+                  x={left - 4}
+                  y={ly - effectiveSize * 1.12}
+                  width={renderedW * lp + 8}
+                  height={effectiveSize * 1.56}
+                />
+              </clipPath>
+            )}
+            <text
+              x={op.x}
+              y={ly}
+              fontFamily={fam}
+              fontSize={effectiveSize}
+              fill={op.color}
+              textAnchor={op.anchor === 'middle' ? 'middle' : op.anchor === 'end' ? 'end' : undefined}
+              clipPath={lp < 1 ? `url(#${clipId})` : undefined}
+            >
+              {line}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+});
 
 export interface WhiteboardStageProps {
   audioSrc: string;
@@ -96,7 +257,21 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
     const pendingRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
     const [speedIdx, setSpeedIdx] = useState(1);
     const [showCaptions, setShowCaptions] = useState(true);
-    const [isFullscreen, setIsFullscreen] = useState(false);
+    const [nativeFullscreen, setNativeFullscreen] = useState(false);
+    // Safari on iPhone has no fullscreen for a page element, so there the stage covers the page instead.
+    const [coversPage, setCoversPage] = useState(false);
+    const isFullscreen = nativeFullscreen || coversPage;
+    const [frame, setFrame] = useState<'wide' | 'narrow' | 'phone'>('wide');
+    const narrow = frame !== 'wide';
+    /** The reader's own choice. Until they make one, only a phone starts magnified: elsewhere the text is readable. */
+    const [zoomChoice, setZoomChoice] = useState<boolean | null>(null);
+    const magnified = zoomChoice ?? frame === 'phone';
+    const zoomed = narrow && magnified;
+    const boardOnly = isFullscreen || narrow;
+    const boardScroller = useRef<HTMLDivElement>(null);
+    const boardTabs = useRef<HTMLDivElement>(null);
+    /** The step during which the reader moved the magnified board by hand. */
+    const pannedStep = useRef(-1);
 
     const readVolumePref = (key: string, fallback: number) => {
       if (typeof window === 'undefined') return fallback;
@@ -127,8 +302,8 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
     const fxCanvasRef = useRef<HTMLCanvasElement>(null);
     const trailRef = useRef<{ x: number; y: number; alpha: number }[]>([]);
     const useWallClockRef = useRef(false);
+    /** The exact position. `now` follows it only as often as the picture changes. */
     const nowRef = useRef(props.startAt || 0);
-    nowRef.current = now;
 
     // Animate Fein's live red-marker circle / highlight right onto the lecturer's board when feinSketch arrives!
     useEffect(() => {
@@ -197,6 +372,24 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       latest.current.onTime?.(clamped);
     }, [effectiveDuration]);
 
+    const startPlayback = useCallback(() => {
+      const el = audioRef.current;
+      const useClock = () => {
+        useWallClockRef.current = true;
+        setPlaying(true);
+      };
+      if (!el || !latest.current.audioSrc || useWallClockRef.current) {
+        useClock();
+        return;
+      }
+      el.play().catch((reason: unknown) => {
+        const name = reason instanceof DOMException ? reason.name : '';
+        // Something paused the lecture as it started, or the browser wants a tap first: it stays paused.
+        if (name === 'AbortError' || name === 'NotAllowedError') return;
+        useClock();
+      });
+    }, []);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -213,16 +406,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           if (nowRef.current >= compiled.totalDuration - 0.15) {
             seekInternal(0);
           }
-          const el = audioRef.current;
-          if (el && props.audioSrc && !useWallClockRef.current) {
-            void el.play().catch(() => {
-              useWallClockRef.current = true;
-              setPlaying(true);
-            });
-          } else {
-            useWallClockRef.current = true;
-            setPlaying(true);
-          }
+          startPlayback();
         },
         duration() {
           return effectiveDuration;
@@ -231,7 +415,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           return useWallClockRef.current ? nowRef.current : (audioRef.current?.currentTime ?? nowRef.current);
         },
       }),
-      [compiled.totalDuration, effectiveDuration, props.audioSrc, seekInternal],
+      [compiled.totalDuration, effectiveDuration, seekInternal, startPlayback],
     );
 
     useEffect(() => {
@@ -241,11 +425,17 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       }
     }, [props.blocked]);
 
-    // Smooth 60fps animation loop synced to HTMLAudioElement with seamless wall-clock fallback
+    useEffect(() => {
+      if (playing) announcePlayback();
+    }, [playing]);
+
+    // Follows the audio on every frame, or a clock when there is no audio.
     useEffect(() => {
       if (!playing) return;
       let raf = 0;
       let lastFrameTs = performance.now();
+      let lastPaint = 0;
+      let paintedStep = -1;
       const tick = (ts: number) => {
         const dt = Math.min(0.1, Math.max(0, (ts - lastFrameTs) / 1000));
         lastFrameTs = ts;
@@ -259,7 +449,16 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         }
 
         nowRef.current = t;
-        setNow(t);
+        const stepIdx = compiled.steps.findIndex((s) => t < s.end);
+        const step = compiled.steps[stepIdx];
+        const pace = step ? drawWindow(step) : null;
+        const drawing = Boolean(step && pace && t - step.start < pace.wipe + pace.draw + 0.1);
+        // A finished board does not change: only the clock and the slider move on.
+        if (stepIdx !== paintedStep || ts - lastPaint >= (drawing ? 30 : 250)) {
+          paintedStep = stepIdx;
+          lastPaint = ts;
+          setNow(t);
+        }
         latest.current.onTime?.(t);
 
         if (latest.current.stopAt !== undefined && t >= latest.current.stopAt) {
@@ -276,8 +475,11 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         raf = window.requestAnimationFrame(tick);
       };
       raf = window.requestAnimationFrame(tick);
-      return () => window.cancelAnimationFrame(raf);
-    }, [compiled.totalDuration, playing, speedIdx]);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        setNow(nowRef.current);
+      };
+    }, [compiled, playing, speedIdx]);
 
     useEffect(() => {
       const el = audioRef.current;
@@ -305,7 +507,9 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       const effectiveBgm = clamp((masterVolume / 100) * (bgmVolume / 100) * 0.015, 0, 0.015);
       bgm.volume = effectiveBgm;
       bgm.muted = effectiveBgm <= 0;
-      if (playing && !props.blocked && !props.controlsLocked && effectiveBgm > 0) {
+      // iPhones ignore `volume`, and music at full volume would drown out the lecturer.
+      const canBeQuiet = Math.abs(bgm.volume - effectiveBgm) < 0.005;
+      if (playing && !props.blocked && !props.controlsLocked && effectiveBgm > 0 && canBeQuiet) {
         void bgm.play().catch(() => {});
       } else {
         bgm.pause();
@@ -314,10 +518,41 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
 
     useEffect(() => {
       const onFsChange = () => {
-        setIsFullscreen(Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
+        setNativeFullscreen(Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
       };
       document.addEventListener('fullscreenchange', onFsChange);
       return () => document.removeEventListener('fullscreenchange', onFsChange);
+    }, []);
+
+    useEffect(() => {
+      if (!coversPage) return;
+      const page = document.documentElement;
+      const overflow = page.style.overflow;
+      page.style.overflow = 'hidden';
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setCoversPage(false);
+      };
+      window.addEventListener('keydown', onKey);
+      return () => {
+        page.style.overflow = overflow;
+        window.removeEventListener('keydown', onKey);
+      };
+    }, [coversPage]);
+
+    // Fein's question is next to the board, so the board must not cover it.
+    useEffect(() => {
+      if (props.blocked || props.controlsLocked) setCoversPage(false);
+    }, [props.blocked, props.controlsLocked]);
+
+    useEffect(() => {
+      const el = stageRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const watcher = new ResizeObserver(([entry]) => {
+        const { width } = entry.contentRect;
+        setFrame(width < 460 ? 'phone' : width < 620 ? 'narrow' : 'wide');
+      });
+      watcher.observe(el);
+      return () => watcher.disconnect();
     }, []);
 
     // Locate current active step & page at timestamp `now`
@@ -339,10 +574,10 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
     const renderState = useMemo(() => {
       if (!activeStep || !activePage) return null;
       const stepElapsed = Math.max(0, now - activeStep.start);
-      const stepTotal = Math.max(0.2, activeStep.end - activeStep.start);
+      const { wipe, draw: drawBudget, weight: totalWeight } = drawWindow(activeStep);
 
       const hasWipe = activeStep.wipeFromPageIndex !== null && playing;
-      const wipeDur = hasWipe ? Math.min(0.52, stepTotal * 0.25) : 0;
+      const wipeDur = hasWipe ? wipe : 0;
       if (hasWipe && stepElapsed < wipeDur) {
         const prevPage = compiled.pages[activeStep.wipeFromPageIndex!];
         const prevOps = prevPage ? prevPage.steps.flatMap((s) => s.ops.map((op) => ({ op, p: 1 }))) : [];
@@ -365,8 +600,6 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
 
       const isPausedAtStepStart = !playing && stepElapsed < 0.06;
       const drawElapsed = Math.max(0, stepElapsed - wipeDur);
-      const totalWeight = activeStep.ops.reduce((s, o) => s + o.weight, 0);
-      const drawBudget = totalWeight > 0 ? clamp(totalWeight / 22, 0.55, Math.min(4.2, Math.max(0.55, stepTotal - wipeDur - 0.25))) : 0;
       const drawProgress = isPausedAtStepStart
         ? 1
         : drawBudget > 0
@@ -435,33 +668,87 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         seekInternal(0);
         if (bgmAudioRef.current) bgmAudioRef.current.currentTime = 0;
       }
-      const el = audioRef.current;
-      if (el && props.audioSrc && !useWallClockRef.current) {
-        void el.play().catch(() => {
-          useWallClockRef.current = true;
-          setPlaying(true);
-        });
-      } else {
-        useWallClockRef.current = true;
-        setPlaying(true);
-      }
+      startPlayback();
     }
 
-    function jumpTo(second: number) {
-      if (props.blocked || props.controlsLocked) return;
-      useWallClockRef.current = false;
-      seekInternal(second);
-      const el = audioRef.current;
-      if (el && props.audioSrc) {
-        void el.play().catch(() => {
-          useWallClockRef.current = true;
-          setPlaying(true);
-        });
-      } else {
-        useWallClockRef.current = true;
-        setPlaying(true);
+    const jumpTo = useCallback(
+      (second: number) => {
+        useWallClockRef.current = false;
+        seekInternal(second);
+        startPlayback();
+      },
+      [seekInternal, startPlayback],
+    );
+    const boardJump = props.blocked || props.controlsLocked ? null : jumpTo;
+
+    function toggleFullscreen() {
+      const el = stageRef.current;
+      if (!el) return;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+        return;
       }
+      if (coversPage || !el.requestFullscreen) {
+        setCoversPage((on) => !on);
+        return;
+      }
+      el.requestFullscreen().then(
+        () => {
+          // A phone turns the board sideways, where its text is twice as large.
+          const orientation = window.screen.orientation as
+            | (ScreenOrientation & { lock?: (to: 'landscape') => Promise<void> })
+            | undefined;
+          if (narrow) void orientation?.lock?.('landscape').catch(() => {});
+        },
+        () => setCoversPage(true),
+      );
     }
+
+    const penX = renderState?.penHead?.x ?? null;
+    const focusX = activeStep?.focusBox?.x ?? BOARD.x;
+    // Without the exact line on this board there is nothing to circle: the strip above the board still names it.
+    const redMark =
+      props.feinSketch && coDrawMode === 'board' && renderState
+        ? (findAnnotatedLine(
+            renderState.drawnOps.map((d) => d.op),
+            props.feinSketch.annotations?.[0]?.matchText,
+          )?.bbox ?? null)
+        : null;
+    const markX = redMark?.x ?? null;
+    const markY = redMark?.y ?? BOARD.y;
+    const focusY = activeStep?.focusBox?.y ?? BOARD.y;
+    const markId = props.feinSketch?.id;
+    useEffect(() => {
+      const el = boardScroller.current;
+      if (!el || !zoomed || markX === null) return;
+      const unit = el.scrollWidth / BOARD.w;
+      el.scrollTo({ left: (markX - BOARD.x - 44) * unit, top: (markY - BOARD.y - 40) * unit, behavior: 'smooth' });
+    }, [markId, markX, markY, zoomed, props.controlsLocked]);
+    // The magnified board follows the pen, then returns to where the line begins so it can be read.
+    useEffect(() => {
+      const el = boardScroller.current;
+      if (!el || !zoomed || markX !== null || pannedStep.current === activeStepIdx) return;
+      const unit = el.scrollWidth / BOARD.w;
+      const lineStart = focusX - BOARD.x - 28;
+      if (penX === null) {
+        // While a learner answers, a phone shows only part of the board's height as well.
+        el.scrollTo({ left: lineStart * unit, top: (focusY - BOARD.y - 40) * unit, behavior: 'smooth' });
+        return;
+      }
+      const target = Math.max(lineStart, penX - BOARD.x - (el.clientWidth / unit) * 0.72) * unit;
+      el.scrollLeft += (target - el.scrollLeft) * 0.25;
+    }, [activeStepIdx, focusX, focusY, markX, penX, zoomed, props.controlsLocked]);
+
+    const shownBoard = renderState?.page.boardIndex ?? 0;
+    useEffect(() => {
+      const strip = boardTabs.current;
+      const current = strip?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (!strip || !current) return;
+      strip.scrollTo({
+        left: current.offsetLeft - strip.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2,
+        behavior: 'smooth',
+      });
+    }, [shownBoard]);
 
     const boardFill =
       renderState?.page.kind === 'example'
@@ -477,12 +764,8 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       const ctx = cvs.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      if (isFullscreen) {
-        const sx = W / BOARD.w;
-        const sy = H / BOARD.h;
-        ctx.setTransform(sx, 0, 0, sy, -BOARD.x * sx, -BOARD.y * sy);
-      }
+      ctx.clearRect(0, 0, cvs.width, cvs.height);
+      if (boardOnly) ctx.setTransform(1, 0, 0, 1, -BOARD.x, -BOARD.y);
       const ph = renderState?.penHead;
       if (ph && ph.mode === 'pen' && renderState?.wipeProgress === 0) {
         trailRef.current.push({ x: ph.x, y: ph.y, alpha: 0.45 });
@@ -501,7 +784,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         ctx.fillStyle = `rgba(18, 103, 214, ${pt.alpha.toFixed(3)})`;
         ctx.fill();
       }
-    }, [renderState, isFullscreen]);
+    }, [renderState, boardOnly]);
 
     // Distinct boards for quick interactive navigation strip
     const uniqueBoardTabs = useMemo(() => {
@@ -517,19 +800,22 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       <div
         ref={stageRef}
         className="rf-wb-stage"
+        data-playing={playing || undefined}
         style={{
           position: 'relative',
           width: '100%',
           background: isFullscreen ? boardFill : '#ececea',
           borderRadius: isFullscreen ? 0 : 16,
-          overflow: 'hidden',
           userSelect: 'none',
           ...(isFullscreen
             ? {
                 display: 'flex',
                 flexDirection: 'column',
-                height: '100vh',
+                height: '100dvh',
               }
+            : undefined),
+          ...(coversPage
+            ? { position: 'fixed', inset: 0, zIndex: 2000, paddingBottom: 'env(safe-area-inset-bottom)' }
             : undefined),
         }}
       >
@@ -568,6 +854,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
 
             if (props.startAt) {
               el.currentTime = props.startAt;
+              nowRef.current = props.startAt;
               setNow(props.startAt);
             }
             props.onReady?.();
@@ -644,7 +931,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           ref={bgmAudioRef}
           src="/audio/pdf-lecture-bgm.mp3"
           loop
-          preload="auto"
+          preload="none"
           aria-hidden="true"
         />
 
@@ -652,17 +939,23 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         {!isFullscreen && !props.compact && (uniqueBoardTabs.length > 1 || props.feinSketch) && (
           <div
             aria-label="Các bảng trong bài giảng"
+            className="rf-wb-chapters"
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: narrow ? 'wrap' : 'nowrap',
               gap: 8,
               padding: '7px 12px',
               background: '#e5e7eb',
               borderBottom: '1px solid rgba(0,0,0,0.06)',
             }}
           >
-            <div className="rf-slide-strip" style={{ flex: 1, minWidth: 0, paddingBottom: 2 }}>
+            <div
+              ref={boardTabs}
+              className="rf-slide-strip"
+              style={{ flex: narrow ? '1 1 100%' : 1, minWidth: 0, paddingBottom: 2 }}
+            >
               {uniqueBoardTabs.map((bTab, idx) => {
                 const isCurrent = coDrawMode === 'board' && renderState?.page.boardIndex === bTab.boardIndex;
                 const lockedFuture = Boolean(props.controlsLocked && bTab.startTime > now + 0.1);
@@ -673,6 +966,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                     key={`${bTab.boardIndex}-${idx}`}
                     type="button"
                     className="rf-slide-strip-pill"
+                    aria-current={isCurrent || undefined}
                     disabled={lockedFuture}
                     onClick={() => {
                       setCoDrawMode('board');
@@ -695,7 +989,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                     }}
                   >
                     {bTab.kind === 'example' ? 'Ví dụ · ' : bTab.kind === 'summary' ? 'Tóm tắt · ' : `${idx + 1}. `}
-                    {formatBoardPillTitle(bTab.title, 26)}
+                    {formatBoardPillTitle(bTab.title, 52)}
                   </button>
                 );
               })}
@@ -803,30 +1097,38 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           </div>
         ) : (
         <div
+          ref={boardScroller}
+          className="rf-wb-board"
+          onTouchMove={() => {
+            pannedStep.current = activeStepIdx;
+          }}
+          onWheel={() => {
+            pannedStep.current = activeStepIdx;
+          }}
+          style={{
+            width: '100%',
+            overflowX: zoomed ? 'auto' : 'hidden',
+            overflowY: zoomed && !isFullscreen ? 'auto' : 'hidden',
+            ...(isFullscreen ? { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center' } : undefined),
+          }}
+        >
+        <div
           style={{
             position: 'relative',
-            width: '100%',
-            ...(isFullscreen
-              ? {
-                  flex: 1,
-                  minHeight: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }
-              : undefined),
+            flexShrink: 0,
+            width: zoomed ? '200%' : '100%',
+            height: isFullscreen && !zoomed ? '100%' : undefined,
           }}
         >
           <svg
-            viewBox={isFullscreen ? `${BOARD.x} ${BOARD.y} ${BOARD.w} ${BOARD.h}` : `0 0 ${W} ${H}`}
+            viewBox={boardOnly ? `${BOARD.x} ${BOARD.y} ${BOARD.w} ${BOARD.h}` : `0 0 ${W} ${H}`}
             preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label={props.title}
             onClick={togglePlay}
             style={{
               width: '100%',
-              height: isFullscreen ? '100%' : 'auto',
-              maxHeight: isFullscreen ? '100%' : undefined,
+              height: isFullscreen && !zoomed ? '100%' : 'auto',
               display: 'block',
               cursor: props.controlsLocked ? 'default' : 'pointer',
             }}
@@ -840,8 +1142,8 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
             </clipPath>
           </defs>
 
-          <rect width={W} height={H} fill={isFullscreen ? boardFill : '#ececea'} />
-          {!isFullscreen && (
+          <rect width={W} height={H} fill={boardOnly ? boardFill : '#ececea'} />
+          {!boardOnly && (
             <>
               <text x="42" y="42" fontFamily={UI} fontSize="16" fontWeight="700" fill="#0071e3">
                 {props.title}
@@ -902,188 +1204,17 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           {/* Underlay Highlights */}
           {renderState?.drawnOps
             .filter((d) => d.op.kind === 'fill' && d.op.under)
-            .map(({ op, p }) => {
-              if (op.kind !== 'fill') return null;
-              const w = op.grow ? op.w * p : op.w;
-              return (
-                <rect
-                  key={op.id}
-                  x={op.x}
-                  y={op.y}
-                  width={w}
-                  height={op.h}
-                  rx={op.rx}
-                  fill={op.fill}
-                  fillOpacity={op.opacity * (op.grow ? 1 : p)}
-                />
-              );
-            })}
+            .map(({ op, p }) => <BoardOp key={op.id} op={op} p={p} onJump={boardJump} />)}
 
           {/* Ink Fills, Sketched Strokes & Handwritten Text */}
           {renderState?.drawnOps
             .filter((d) => !(d.op.kind === 'fill' && d.op.under))
-            .map(({ op, p }) => {
-              if (op.kind === 'fill') {
-                const w = op.grow ? op.w * p : op.w;
-                return (
-                  <rect
-                    key={op.id}
-                    x={op.x}
-                    y={op.y}
-                    width={w}
-                    height={op.h}
-                    rx={op.rx}
-                    fill={op.fill}
-                    fillOpacity={op.opacity * (op.grow ? 1 : p)}
-                  />
-                );
-              }
-              if (op.kind === 'poly') {
-                if (op.pts.length < 3) return null;
-                return (
-                  <path
-                    key={op.id}
-                    d={`${pathD(op.pts)} Z`}
-                    fill={op.fill}
-                    fillOpacity={op.opacity * easeOutCubic(p)}
-                  />
-                );
-              }
-              if (op.kind === 'stroke') {
-                const pts = partialPts(op.pts, p);
-                if (pts.length < 2) return null;
-                let arrowD = '';
-                if (op.arrowHead && p >= 0.99) {
-                  const a = op.pts[op.pts.length - 2];
-                  const b = op.pts[op.pts.length - 1];
-                  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-                  const s = 13;
-                  const l = [b[0] - Math.cos(ang - 0.45) * s, b[1] - Math.sin(ang - 0.45) * s];
-                  const r = [b[0] - Math.cos(ang + 0.45) * s, b[1] - Math.sin(ang + 0.45) * s];
-                  arrowD = `M${l[0].toFixed(1)} ${l[1].toFixed(1)} L${b[0].toFixed(1)} ${b[1].toFixed(1)} L${r[0].toFixed(1)} ${r[1].toFixed(1)}`;
-                }
-                return (
-                  <g key={op.id}>
-                    <path
-                      d={pathD(pts)}
-                      fill="none"
-                      stroke={op.color}
-                      strokeWidth={op.width}
-                      strokeDasharray={op.dashed ? '6 6' : undefined}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    {arrowD && (
-                      <path
-                        d={arrowD}
-                        fill="none"
-                        stroke={op.color}
-                        strokeWidth={op.width}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                  </g>
-                );
-              }
-
-              // Interactive Text Line (click to jump right to when lecturer wrote it!)
-              const fam = op.font === 'mono' ? MONO : op.font === 'ui' ? UI : HAND;
-              const totalChars = op.lines.reduce((s, l) => s + l.length, 0) || 1;
-              let shownChars = p * totalChars;
-
-              return (
-                <g
-                  key={op.id}
-                  onClick={(e) => {
-                    if (!props.controlsLocked && !props.blocked) {
-                      e.stopPropagation();
-                      jumpTo(op.stepStart);
-                    }
-                  }}
-                  style={{ cursor: props.controlsLocked ? 'default' : 'pointer' }}
-                >
-                  <title>Bấm để nghe lại từ {stamp(op.stepStart)}</title>
-                  {op.lines.map((line, li) => {
-                    const lineLen = line.length || 1;
-                    const lp = clamp(shownChars / lineLen, 0, 1);
-                    shownChars -= lineLen;
-                    if (lp <= 0) return null;
-                    const ly = op.y + li * op.lh;
-                    const estW = op.widths[li] || 10;
-                    const safeBoundW =
-                      op.maxWidth ??
-                      (op.anchor === 'middle'
-                        ? Math.min((op.x - (BOARD.x + 12)) * 2, (BOARD.x + BOARD.w - 12 - op.x) * 2)
-                        : op.anchor === 'end'
-                          ? op.x - (BOARD.x + 12)
-                          : BOARD.x + BOARD.w - 16 - op.x);
-                    const clampW = Math.max(20, safeBoundW);
-                    // Scale fontSize proportionally instead of distorting glyphs horizontally with textLength/lengthAdjust!
-                    const effectiveSize =
-                      estW > clampW
-                        ? Math.max(12, Math.round(op.size * (clampW / estW) * 10) / 10)
-                        : op.size;
-                    const renderedW = estW > clampW ? clampW : estW;
-                    const left =
-                      op.anchor === 'middle'
-                        ? op.x - renderedW / 2
-                        : op.anchor === 'end'
-                          ? op.x - renderedW
-                          : op.x;
-                    const clipId = `clip-${op.id}-${li}`;
-                    return (
-                      <g key={li}>
-                        {lp < 1 && (
-                          <clipPath id={clipId}>
-                            <rect
-                              x={left - 4}
-                              y={ly - effectiveSize * 1.12}
-                              width={renderedW * lp + 8}
-                              height={effectiveSize * 1.56}
-                            />
-                          </clipPath>
-                        )}
-                        <text
-                          x={op.x}
-                          y={ly}
-                          fontFamily={fam}
-                          fontSize={effectiveSize}
-                          fill={op.color}
-                          textAnchor={
-                            op.anchor === 'middle' ? 'middle' : op.anchor === 'end' ? 'end' : undefined
-                          }
-                          clipPath={lp < 1 ? `url(#${clipId})` : undefined}
-                        >
-                          {line}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </g>
-              );
-            })}
+            .map(({ op, p }) => <BoardOp key={op.id} op={op} p={p} onJump={boardJump} />)}
           </g>
 
           {/* Fein Co-Drawing Direct Red/Gold Marker Annotations on Main Whiteboard */}
-          {props.feinSketch && coDrawMode === 'board' && renderState && annotProg > 0 && (() => {
-            const textOps = renderState.drawnOps
-              .map((d) => d.op)
-              .filter((o): o is Extract<DrawOp, { kind: 'text' }> => o.kind === 'text');
-            const ann = props.feinSketch.annotations?.[0];
-            let targetBox: BBox | null = null;
-            if (ann?.matchText) {
-              const needle = ann.matchText.slice(0, 18).toLowerCase();
-              const matched = textOps.find((o) => o.lines.join(' ').toLowerCase().includes(needle));
-              if (matched) targetBox = matched.bbox;
-            }
-            if (!targetBox && textOps.length > 0) {
-              const idx = clamp(ann?.targetIndex ?? textOps.length - 1, 0, textOps.length - 1);
-              targetBox = textOps[idx]?.bbox || null;
-            }
-            if (!targetBox) {
-              targetBox = { x: 140, y: 240, w: 540, h: 58 };
-            }
+          {props.feinSketch && redMark && annotProg > 0 && (() => {
+            const targetBox = redMark;
             const loopPts = partialPts(
               ellipsePts(
                 targetBox.x + targetBox.w / 2,
@@ -1095,9 +1226,6 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
               annotProg,
             );
             const tip = loopPts[loopPts.length - 1];
-            const label = ann?.label || props.feinSketch.title;
-            const noteX = 870;
-            const noteY = clamp(targetBox.y - 12, 118, 520);
             return (
               <g aria-label="Nét bút đỏ Fein khoanh trực tiếp trên bảng">
                 <rect
@@ -1174,7 +1302,8 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
 
           {/* Big Center Play Button when Paused at Start */}
           {!playing && !props.controlsLocked && now < 0.25 && (
-            <g style={{ pointerEvents: 'none' }}>
+            // Zoomed in on a phone, the lecture starts with only the left half of the board in view.
+            <g style={{ pointerEvents: 'none' }} transform={`translate(${zoomed ? BOARD.x + BOARD.w / 4 - 640 : 0} 0)`}>
               <circle cx="640" cy="340" r="42" fill="#0071e3" fillOpacity="0.92" />
               <polygon points="628,318 628,362 664,340" fill="#ffffff" />
             </g>
@@ -1182,18 +1311,20 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
           </svg>
           <canvas
             ref={fxCanvasRef}
-            width={W}
-            height={H}
+            width={boardOnly ? BOARD.w : W}
+            height={boardOnly ? BOARD.h : H}
             aria-hidden="true"
             style={{
               position: 'absolute',
               inset: 0,
               width: '100%',
               height: '100%',
+              objectFit: 'contain',
               display: 'block',
               pointerEvents: 'none',
             }}
           />
+        </div>
         </div>
         )}
 
@@ -1201,6 +1332,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         {showCaptions && renderState?.caption && (
           <div
             aria-live="off"
+            className="rf-wb-caption"
             style={{
               background: '#0f172a',
               color: '#f8fafc',
@@ -1221,14 +1353,13 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
         {/* Sleek Apple Minimalist Control Bar (or Clear Fein Checkpoint Pause Banner when locked) */}
         {props.controlsLocked ? (
           <div
-            role="status"
             style={{
               display: 'flex',
-              flexWrap: 'wrap',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 10,
-              padding: '10px 14px',
+              minHeight: 44,
+              padding: narrow ? '0 6px 0 14px' : '6px 14px',
               background: '#eff6ff',
               borderTop: '1px solid #bfdbfe',
               color: '#0b3b66',
@@ -1236,12 +1367,25 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
               fontWeight: 600,
             }}
           >
-            <span>
-              ⏸ Điểm dừng đối thoại cùng Fein ({stamp(now)} / {stamp(effectiveDuration)}) — Trả lời câu hỏi của Fein ở khung đối thoại để mở tiếp bảng kế tiếp!
-            </span>
+            <span role="status">Tạm dừng ở {stamp(now)}. Trả lời Fein để học tiếp.</span>
+            {narrow && (
+              <button
+                type="button"
+                aria-label={magnified ? 'Xem cả bảng' : 'Phóng to chữ trên bảng'}
+                title={magnified ? 'Xem cả bảng' : 'Phóng to chữ trên bảng'}
+                onClick={() => {
+                  pannedStep.current = -1;
+                  setZoomChoice(!magnified);
+                }}
+                className="grid h-11 w-11 shrink-0 place-items-center border-0 bg-transparent text-[#0b3b66]"
+              >
+                {magnified ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
+              </button>
+            )}
           </div>
         ) : (
           <div
+            className="rf-wb-controls"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1257,7 +1401,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
               type="button"
               size="sm"
               material="tinted"
-              className="w-8 !px-0 bg-[#0071e3] text-white"
+              className={`${narrow ? '!h-11 w-11' : 'w-8'} !px-0 bg-[#0071e3] text-white`}
               aria-label={playing ? 'Tạm dừng' : 'Phát bài giảng'}
               icon={playing ? <Pause size={14} /> : <Play size={14} fill="currentColor" />}
               onClick={togglePlay}
@@ -1269,20 +1413,28 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
 
             <input
               type="range"
+              className="rf-wb-seek"
               aria-label="Thanh thời gian bài giảng"
+              aria-valuetext={`${stamp(now)} trên ${stamp(effectiveDuration)}`}
               min={0}
               max={effectiveDuration}
               step={0.1}
               value={Math.min(now, effectiveDuration)}
               onChange={(e) => seekInternal(Number(e.currentTarget.value))}
-              style={{ flex: 1, minWidth: 0, width: '100%', accentColor: '#0071e3', cursor: 'pointer' }}
+              style={{
+                flex: narrow ? '1 1 100%' : '1 1 120px',
+                order: narrow ? -1 : 0,
+                minWidth: 0,
+                accentColor: '#0071e3',
+                cursor: 'pointer',
+              }}
             />
 
-            <GlassPopover from="top" tempo="quick">
+            {props.audioSrc && <GlassPopover from="top" tempo="quick">
               <GlassPopoverTrigger
                 aria-label={`Âm lượng (${masterVolume}%)`}
-                title="Điều chỉnh âm lượng Master, Video và Nhạc nền"
-                className="!h-8 !px-3 text-xs font-semibold text-[#0b3b66] bg-white/80 inline-flex items-center gap-1.5 shrink-0"
+                title="Điều chỉnh âm lượng lời giảng và nhạc nền"
+                className={`${narrow ? '!h-11' : '!h-8'} !px-3 text-xs font-semibold text-[#0b3b66] bg-white/80 inline-flex items-center gap-1.5 shrink-0`}
               >
                 {masterVolume === 0 ? <VolumeX size={13} /> : <Volume2 size={13} />}
                 <span>{masterVolume}%</span>
@@ -1291,7 +1443,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                 <GlassPopoverTitle>Điều chỉnh âm lượng</GlassPopoverTitle>
                 <div className="grid gap-4 py-2">
                   <RangeSlider
-                    label="Master volume (%)"
+                    label="Âm lượng chung (%)"
                     min={0}
                     max={100}
                     step={1}
@@ -1301,7 +1453,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                     startIcon="volume"
                   />
                   <RangeSlider
-                    label="Video volume (%)"
+                    label="Lời giảng (%)"
                     min={0}
                     max={100}
                     step={1}
@@ -1312,7 +1464,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                   />
                   <div>
                     <RangeSlider
-                      label="Background music (%)"
+                      label="Nhạc nền (%)"
                       min={0}
                       max={100}
                       step={1}
@@ -1322,7 +1474,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                       startIcon="volume"
                     />
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Âm lượng nền rất nhẹ (tối đa 1.5% gốc ở mức 100%)
+                      Nhạc nền luôn rất nhẹ để không lấn lời giảng.
                     </p>
                   </div>
                 </div>
@@ -1330,7 +1482,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                   <GlassPopoverClose variant="solid">Xong</GlassPopoverClose>
                 </div>
               </GlassPopoverContent>
-            </GlassPopover>
+            </GlassPopover>}
 
             <GlassButtonGroup aria-label="Tuỳ chọn trình phát bảng trắng" size="sm" material="tinted" className="bg-white/85 shrink-0">
               {!props.compact && (
@@ -1338,9 +1490,23 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                   onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
                   aria-label={`Tốc độ giảng ${SPEEDS[speedIdx]}x`}
                   title="Tốc độ giảng"
-                  className="text-[#1d1d1f] font-semibold text-xs"
+                  className={`${narrow ? '!h-11 !min-w-11' : ''} text-[#1d1d1f] font-semibold text-xs`}
                 >
                   {SPEEDS[speedIdx]}×
+                </GlassButtonGroupItem>
+              )}
+
+              {narrow && (
+                <GlassButtonGroupItem
+                  aria-label={magnified ? 'Xem cả bảng' : 'Phóng to chữ trên bảng'}
+                  title={magnified ? 'Xem cả bảng' : 'Phóng to chữ trên bảng'}
+                  onClick={() => {
+                    pannedStep.current = -1;
+                    setZoomChoice(!magnified);
+                  }}
+                  className="!h-11 !min-w-11 text-[#1d1d1f]"
+                >
+                  {magnified ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
                 </GlassButtonGroupItem>
               )}
 
@@ -1348,23 +1514,17 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                 aria-label="Bật tắt phụ đề"
                 aria-pressed={showCaptions}
                 onClick={() => setShowCaptions((c) => !c)}
-                className={showCaptions ? 'text-[#0071e3]' : 'text-[#6e6e73]'}
+                className={`${narrow ? '!h-11 !min-w-11' : ''} ${showCaptions ? 'text-[#0071e3]' : 'text-[#6e6e73]'}`}
               >
                 <Subtitles size={14} />
               </GlassButtonGroupItem>
 
               <GlassButtonGroupItem
-                aria-label="Toàn màn hình"
-                onClick={() => {
-                  if (!document.fullscreenElement) {
-                    void stageRef.current?.requestFullscreen?.().catch(() => {});
-                  } else {
-                    void document.exitFullscreen?.().catch(() => {});
-                  }
-                }}
-                className="text-[#1d1d1f]"
+                aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+                onClick={toggleFullscreen}
+                className={`${narrow ? '!h-11 !min-w-11' : ''} text-[#1d1d1f]`}
               >
-                <Maximize2 size={14} />
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </GlassButtonGroupItem>
             </GlassButtonGroup>
           </div>

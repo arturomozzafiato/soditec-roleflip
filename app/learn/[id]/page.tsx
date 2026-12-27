@@ -1,7 +1,20 @@
 import LearnRoomClient from '@/components/learner/LearnRoomClient';
-import { requireAuthenticatedPage } from '@/lib/auth';
+import { isTeacher, requireAuthenticatedPage } from '@/lib/auth';
+import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
+import { getLesson } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  try {
+    await restoreDatabaseFromR2IfNeeded();
+    const lesson = getLesson(decodeURIComponent((await params).id));
+    // A draft's name stays with the lecturers.
+    return { title: lesson.published || (await isTeacher()) ? lesson.title : 'Bài học' };
+  } catch {
+    return { title: 'Bài học' };
+  }
+}
 
 export default async function LearnPage({
   params,

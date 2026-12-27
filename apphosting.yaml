@@ -29,6 +29,11 @@ env:
     value: "0"
   - variable: ROLEFLIP_SECURE_COOKIES
     value: "1"
+  # instrumentation.ts saves the database on SIGTERM. Without this, Next.js exits before the upload ends.
+  - variable: NEXT_MANUAL_SIG_HANDLE
+    value: "1"
+    availability:
+      - RUNTIME
   - variable: ROLEFLIP_TEACHER_CODE
     secret: ROLEFLIP_TEACHER_CODE
     availability:
@@ -61,8 +66,9 @@ env:
       - RUNTIME
   - variable: CUSTOM_TTS_URL
     value: https://roleflip-voice-2xdvhaiuxq-as.a.run.app
+  # The voice service runs at most 10 GPU instances with one request each.
   - variable: CUSTOM_TTS_CONCURRENCY
-    value: "30"
+    value: "10"
   - variable: CUSTOM_TTS_BILINGUAL
     value: "1"
   - variable: CUSTOM_TTS_VERSION

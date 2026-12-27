@@ -23,6 +23,25 @@
 import spec from './shared-math-speech-spec.json';
 import { expandLatexMathAst } from './latex-math-ast';
 
+const EDGE = '(?:(?<![\\p{L}\\p{N}_])(?=[\\p{L}\\p{N}_])|(?<=[\\p{L}\\p{N}_])(?![\\p{L}\\p{N}_]))';
+const wordPatterns = new Map<string, RegExp>();
+
+/**
+ * `\b` in JavaScript only knows ASCII letters, so it sees a word end inside "số" and reads "2 số" as
+ * "hai giây ố". This returns the same pattern with word edges that know Vietnamese letters.
+ */
+function word(pattern: RegExp): RegExp {
+  const key = `${pattern.flags}/${pattern.source}`;
+  let known = wordPatterns.get(key);
+  if (!known) {
+    const source = pattern.source.replace(/\\[\s\S]/g, (escape) => (escape === '\\b' ? EDGE : escape));
+    known = new RegExp(source, pattern.flags.includes('u') ? pattern.flags : pattern.flags + 'u');
+    wordPatterns.set(key, known);
+  }
+  known.lastIndex = 0;
+  return known;
+}
+
 const VI_DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'] as const;
 
 const EN_ONES = [
@@ -472,26 +491,26 @@ const KNOWN_MATH_FUNCS = new Set([
 ]);
 
 const VI_MATH_FUNC_SPOKEN: Array<[RegExp, string]> = [
-  [/\\arcsin\b/g, ' ác sin '],
-  [/\\arccos\b/g, ' ác cốt '],
-  [/\\arctan\b/g, ' ác tang '],
-  [/\\sinh\b/g, ' sin hắt '],
-  [/\\cosh\b/g, ' cốt hắt '],
-  [/\\tanh\b/g, ' tang hắt '],
-  [/\\sin\b/g, ' sin '],
-  [/\\cos\b/g, ' cốt '],
-  [/\\tan\b/g, ' tang '],
-  [/\\cot\b/g, ' cô tang '],
-  [/\\ln\b/g, ' len '],
-  [/\\log\b/g, ' lốc '],
-  [/\\exp\b/g, ' e mũ '],
-  [/\\lim\b/g, ' giới hạn '],
-  [/\\det\b/g, ' định thức '],
-  [/\\rank\b/g, ' hạng '],
-  [/\\dim\b/g, ' số chiều '],
-  [/\\ker\b/g, ' hạt nhân '],
-  [/\\max\b/g, ' mắc '],
-  [/\\min\b/g, ' min '],
+  [/\\arcsin(?![A-Za-z])/g, ' ác sin '],
+  [/\\arccos(?![A-Za-z])/g, ' ác cốt '],
+  [/\\arctan(?![A-Za-z])/g, ' ác tang '],
+  [/\\sinh(?![A-Za-z])/g, ' sin hắt '],
+  [/\\cosh(?![A-Za-z])/g, ' cốt hắt '],
+  [/\\tanh(?![A-Za-z])/g, ' tang hắt '],
+  [/\\sin(?![A-Za-z])/g, ' sin '],
+  [/\\cos(?![A-Za-z])/g, ' cốt '],
+  [/\\tan(?![A-Za-z])/g, ' tang '],
+  [/\\cot(?![A-Za-z])/g, ' cô tang '],
+  [/\\ln(?![A-Za-z])/g, ' len '],
+  [/\\log(?![A-Za-z])/g, ' lốc '],
+  [/\\exp(?![A-Za-z])/g, ' e mũ '],
+  [/\\lim(?![A-Za-z])/g, ' giới hạn '],
+  [/\\det(?![A-Za-z])/g, ' định thức '],
+  [/\\rank(?![A-Za-z])/g, ' hạng '],
+  [/\\dim(?![A-Za-z])/g, ' số chiều '],
+  [/\\ker(?![A-Za-z])/g, ' hạt nhân '],
+  [/\\max(?![A-Za-z])/g, ' mắc '],
+  [/\\min(?![A-Za-z])/g, ' min '],
 ];
 
 const NON_UNIT_EXCLUSIONS = new Set([
@@ -501,23 +520,133 @@ const NON_UNIT_EXCLUSIONS = new Set([
 ]);
 
 const DU_VI_TAIL_RE =
-  /^\s+(?:lịch|học|nhập|kích|hành|dương|xuân|khách|sinh|ngoạn|thuyền|ca|côn|đãng|mục|nhiên|thực|cư|tử)\b/i;
+  word(/^\s+(?:lịch|học|nhập|kích|hành|dương|xuân|khách|sinh|ngoạn|thuyền|ca|côn|đãng|mục|nhiên|thực|cư|tử)\b/i);
 
 const MATH_CONTEXT_RE =
-  /(?:đạo hàm|vi phân|tích phân|nguyên hàm|hàm số|hàm|biến|phương trình|công thức|bằng|cộng|trừ|nhân|chia|trên|mũ|căn|\bsin\b|\bcos\b|\btan\b|\bcot\b|\bln\b|\blog\b|[=+\-*/^∫∂])/i;
+  word(/(?:đạo hàm|vi phân|tích phân|nguyên hàm|hàm số|hàm|biến|phương trình|công thức|bằng|cộng|trừ|nhân|chia|trên|mũ|căn|\bsin\b|\bcos\b|\btan\b|\bcot\b|\bln\b|\blog\b|[=+\-*/^∫∂])/i);
+
+/** Spoken names of Greek letters: LaTeX names, Unicode characters, Vietnamese reading. */
+const GREEK: Array<[string, string, string]> = [
+  ['alpha', 'α', 'alpha'],
+  ['beta', 'β', 'beta'],
+  ['gamma|Gamma', 'γΓ', 'gamma'],
+  ['delta|Delta', 'δΔ', 'delta'],
+  ['epsilon|varepsilon', 'ε', 'epsilon'],
+  ['zeta', 'ζ', 'zeta'],
+  ['eta', 'η', 'eta'],
+  ['theta|vartheta|Theta', 'θΘ', 'theta'],
+  ['iota', 'ι', 'iota'],
+  ['kappa', 'κ', 'kappa'],
+  ['lambda|Lambda', 'λΛ', 'lambda'],
+  ['mu', 'μ', 'mu'],
+  ['nu', 'ν', 'nu'],
+  ['xi|Xi', 'ξΞ', 'xi'],
+  ['pi|Pi', 'πΠ', 'pi'],
+  ['rho', 'ρ', 'rho'],
+  ['sigma', 'σς', 'sigma'],
+  ['tau', 'τ', 'tau'],
+  ['phi|varphi|Phi', 'φϕΦ', 'phi'],
+  ['chi', 'χ', 'chi'],
+  ['psi|Psi', 'ψΨ', 'psi'],
+  ['omega|Omega', 'ωΩ', 'omega'],
+];
+const GREEK_PATTERNS = GREEK.map(
+  ([names, chars, spoken]) => [new RegExp(`\\\\(?:${names})(?![A-Za-z])|[${chars}]`, 'g'), ` ${spoken} `] as const,
+);
+
+/** Relations and operators, as commands or characters. The order matters: longer arrows come first. */
+const RELATIONS: Array<[RegExp, string, string]> = [
+  [/\\(?:iff|Leftrightarrow|leftrightarrow|Longleftrightarrow)(?![A-Za-z])|<=>|<->|⇔|↔/g, 'tương đương', 'if and only if'],
+  [/\\mapsto(?![A-Za-z])|↦/g, 'ánh xạ sang', 'maps to'],
+  [/\\(?:leq|le|leqslant)(?![A-Za-z])|<=|≤/g, 'nhỏ hơn hoặc bằng', 'less than or equal to'],
+  [/\\(?:geq|ge|geqslant)(?![A-Za-z])|>=|≥/g, 'lớn hơn hoặc bằng', 'greater than or equal to'],
+  [/\\(?:neq|ne)(?![A-Za-z])|!=|≠/g, 'khác', 'not equal to'],
+  [/\\(?:approx|simeq)(?![A-Za-z])|≈/g, 'xấp xỉ', 'approximately'],
+  [/\\equiv(?![A-Za-z])|≡/g, 'đồng nhất với', 'is equivalent to'],
+  [/\\notin(?![A-Za-z])|∉/g, 'không thuộc', 'not in'],
+  [/\\in(?![A-Za-z])|∈/g, 'thuộc', 'in'],
+  [/\\(?:subseteq|subset)(?![A-Za-z])|[⊂⊆]/g, 'là tập con của', 'subset of'],
+  [/\\(?:supseteq|supset)(?![A-Za-z])|[⊃⊇]/g, 'chứa', 'superset of'],
+  [/\\(?:cup|bigcup)(?![A-Za-z])|[∪⋃]/g, 'hợp', 'union'],
+  [/\\(?:cap|bigcap)(?![A-Za-z])|[∩⋂]/g, 'giao', 'intersection'],
+  [/\\setminus(?![A-Za-z])|∖/g, 'hiệu', 'minus'],
+  [/\\(?:emptyset|varnothing)(?![A-Za-z])|∅/g, 'tập rỗng', 'empty set'],
+  [/\\forall(?![A-Za-z])|∀/g, 'với mọi', 'for all'],
+  [/\\exists(?![A-Za-z])|∃/g, 'tồn tại', 'there exists'],
+  [/\\(?:land|wedge)(?![A-Za-z])|∧/g, 'và', 'and'],
+  [/\\(?:lor|vee)(?![A-Za-z])|∨/g, 'hoặc', 'or'],
+  [/\\(?:lnot|neg)(?![A-Za-z])|¬/g, 'phủ định', 'not'],
+  [/\\infty(?![A-Za-z])|∞/g, 'vô cùng', 'infinity'],
+  [/\\(?:times|cdot)(?![A-Za-z])/g, 'nhân', 'times'],
+  [/\\div(?![A-Za-z])|÷/g, 'chia', 'divided by'],
+  [/\\pm(?![A-Za-z])|±/g, 'cộng trừ', 'plus or minus'],
+  [/\\perp(?![A-Za-z])|⊥/g, 'vuông góc với', 'is perpendicular to'],
+  [/\\parallel(?![A-Za-z])|∥/g, 'song song với', 'is parallel to'],
+  [/\\angle(?![A-Za-z])|∠/g, 'góc', 'angle'],
+  [/\\prime(?![A-Za-z])/g, 'phẩy', 'prime'],
+  [/√/g, 'căn bậc hai của', 'square root of'],
+  [/∫/g, 'tích phân của', 'integral of'],
+  [/∑/g, 'tổng sigma', 'sum of'],
+  [/∂/g, 'đạo hàm riêng', 'partial'],
+];
+
+/** Puts Greek letters, arrows, relations and operators into words, inside a formula or in running text. */
+function speakSymbols(input: string, viMode: boolean, inMath: boolean): string {
+  let s = input;
+  if (viMode) {
+    s = s
+      .replace(/\^\s*\{?\s*(?:\\circ(?![A-Za-z])|∘)\s*\}?|°/g, ' độ ')
+      .replace(/\\vec\s*\{([^{}]+)\}/g, ' véc tơ $1 ')
+      .replace(/\\(?:overline|bar)\s*\{([^{}]+)\}/g, ' $1 ngang ');
+  } else {
+    s = s.replace(/\^\s*\{?\s*(?:\\circ(?![A-Za-z])|∘)\s*\}?|°/g, ' degrees ');
+  }
+  s = s.replace(/\\Sigma(?![A-Za-z])|Σ/g, viMode ? ' tổng sigma ' : ' sigma ');
+  for (const [pattern, spoken] of GREEK_PATTERNS) s = s.replace(pattern, spoken);
+
+  const arrow = '(?:\\\\(?:to|rightarrow|longrightarrow)(?![A-Za-z])|--?>|→)';
+  // The equivalence arrow and `<=` contain other arrows, so they are read before the rest.
+  const [equivalent, ...others] = RELATIONS;
+  s = s.replace(equivalent[0], ` ${viMode ? equivalent[1] : equivalent[2]} `);
+  s = s
+    .replace(
+      new RegExp(`${arrow}(?=\\s*(?:[-+−]?\\s*(?:\\d|\\\\infty|∞)))`, 'g'),
+      viMode ? ' tiến tới ' : ' approaches ',
+    )
+    .replace(/\\(?:implies|Rightarrow|Longrightarrow)(?![A-Za-z])|==?>|⇒|⟹/g, viMode ? ' suy ra ' : ' implies ')
+    .replace(/\\to(?![A-Za-z])/g, viMode ? ' đến ' : ' to ')
+    .replace(new RegExp(arrow, 'g'), viMode ? ' suy ra ' : ' implies ');
+  for (const [pattern, vi, en] of others) s = s.replace(pattern, ` ${viMode ? vi : en} `);
+
+  if (inMath) {
+    s = s.replace(/\\lt(?![A-Za-z])|</g, viMode ? ' nhỏ hơn ' : ' less than ')
+      .replace(/\\gt(?![A-Za-z])|>/g, viMode ? ' lớn hơn ' : ' greater than ');
+  } else {
+    // `<br>` and `<iostream>` are tags. A comparison needs something on both sides.
+    s = s
+      .replace(/<\/?([A-Za-z][\w.-]*)\s*\/?>/g, ' $1 ')
+      .replace(/(?<=[\p{L}\p{N})\]%]\s*)<(?=\s*[-+]?[\p{L}\p{N}(|])/gu, viMode ? ' nhỏ hơn ' : ' less than ')
+      .replace(/(?<=[\p{L}\p{N})\]%]\s*)>(?=\s*[-+]?[\p{L}\p{N}(|])/gu, viMode ? ' lớn hơn ' : ' greater than ');
+  }
+  return s;
+}
+
+const FORMULA_SLOT = 0xf000;
 
 function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
   // Preserve `\text{...}`, `\mathrm{...}`, `\mathbf{...}` verbatim using placeholders
   const textSlots: string[] = [];
   let s = expr.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}/g, (_, inner: string) => {
-    const slot = `\u0000TXT${textSlots.length}\u0000`;
+    const slot = String.fromCharCode(FORMULA_SLOT + textSlots.length);
     textSlots.push(inner);
     return ` ${slot} `;
   });
+  // `3{,}14` is how LaTeX writes a decimal comma.
+  s = s.replace(/\{,\}/g, ',').replace(/−/g, '-');
 
   // Strip sizing & spacing commands
   s = s
-    .replace(/\\(?:left|right|big|Big|bigg|Bigg)\b/g, ' ')
+    .replace(/\\(?:left|right|big|Big|bigg|Bigg)(?![A-Za-z])/g, ' ')
     .replace(/\\(?:quad|qquad|,|;|!)/g, ' ')
     .replace(/\\\{|\\}/g, ' ');
 
@@ -525,10 +654,10 @@ function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
   s = expandLatexMathAst(s, viMode, spellMathLettersVi);
 
   if (viMode) {
-    s = s.replace(/\\partial\b/g, ' đạo hàm riêng ');
-    s = s.replace(/\\int\b/g, ' tích phân của ');
-    s = s.replace(/\\sum\b/g, ' tổng sigma ');
-    s = s.replace(/\\prod\b/g, ' tích ');
+    s = s.replace(/\\partial(?![A-Za-z])/g, ' đạo hàm riêng ');
+    s = s.replace(/\\int(?![A-Za-z])/g, ' tích phân của ');
+    s = s.replace(/\\sum(?![A-Za-z])/g, ' tổng sigma ');
+    s = s.replace(/\\prod(?![A-Za-z])/g, ' tích ');
 
     // Named math functions
     for (const [pat, rep] of VI_MATH_FUNC_SPOKEN) {
@@ -536,55 +665,11 @@ function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
     }
   } else {
     s = s
-      .replace(/\\partial\b/g, ' partial ')
-      .replace(/\\int\b/g, ' integral of ')
-      .replace(/\\sum\b/g, ' sum of ')
-      .replace(/\\prod\b/g, ' product of ');
+      .replace(/\\partial(?![A-Za-z])/g, ' partial ')
+      .replace(/\\int(?![A-Za-z])/g, ' integral of ')
+      .replace(/\\sum(?![A-Za-z])/g, ' sum of ')
+      .replace(/\\prod(?![A-Za-z])/g, ' product of ');
   }
-
-  // Greek letters & math relation symbols inside LaTeX spans
-  s = s
-    .replace(/\\alpha\b|α/g, ' alpha ')
-    .replace(/\\beta\b|β/g, ' beta ')
-    .replace(/\\gamma\b|γ/g, ' gamma ')
-    .replace(/\\delta\b|[δΔ]/g, ' delta ')
-    .replace(/\\epsilon\b|\\varepsilon\b|ε/g, ' epsilon ')
-    .replace(/\\theta\b|\\vartheta\b|θ/g, ' theta ')
-    .replace(/\\lambda\b|λ/g, ' lambda ')
-    .replace(/\\mu\b|μ/g, ' mu ')
-    .replace(/\\pi\b|π/g, ' pi ')
-    .replace(/\\sigma\b|σ/g, ' sigma ')
-    .replace(/\\Sigma\b|Σ/g, viMode ? ' tổng sigma ' : ' sigma ')
-    .replace(/\\omega\b|[ωΩ]/g, ' omega ')
-    .replace(/\\mathbb\{([A-Z])\}/g, (_, ch: string) =>
-      viMode ? ` ${spellMathLettersVi(ch)} ` : ` ${ch} `,
-    )
-    .replace(/\\(?:iff|Leftrightarrow)\b|<=>|⇔/g, viMode ? ' tương đương ' : ' if and only if ')
-    .replace(/\\mapsto\b|↦/g, viMode ? ' ánh xạ sang ' : ' maps to ')
-    .replace(/\\(?:implies|Rightarrow|rightarrow|to)\b|=?=>|--?>|→|⇒/g, viMode ? ' suy ra ' : ' implies ')
-    .replace(/\\(?:leq|le|leqslant)\b|<=|≤/g, viMode ? ' nhỏ hơn hoặc bằng ' : ' less than or equal to ')
-    .replace(/\\(?:geq|ge|geqslant)\b|>=|≥/g, viMode ? ' lớn hơn hoặc bằng ' : ' greater than or equal to ')
-    .replace(/\\(?:neq|ne)\b|!=|≠/g, viMode ? ' khác ' : ' not equal to ')
-    .replace(/\\approx\b|≈/g, viMode ? ' xấp xỉ ' : ' approximately ')
-    .replace(/\\in\b|∈/g, viMode ? ' thuộc ' : ' in ')
-    .replace(/\\notin\b|∉/g, viMode ? ' không thuộc ' : ' not in ')
-    .replace(/\\(?:subseteq|subset)\b|[⊂⊆]/g, viMode ? ' là tập con của ' : ' subset of ')
-    .replace(/\\(?:supseteq|supset)\b|[⊃⊇]/g, viMode ? ' chứa ' : ' superset of ')
-    .replace(/\\cup\b|∪/g, viMode ? ' hợp ' : ' union ')
-    .replace(/\\cap\b|∩/g, viMode ? ' giao ' : ' intersection ')
-    .replace(/\\setminus\b|∖/g, viMode ? ' hiệu ' : ' minus ')
-    .replace(/\\(?:emptyset|varnothing)\b|∅/g, viMode ? ' tập rỗng ' : ' empty set ')
-    .replace(/\\forall\b|∀/g, viMode ? ' với mọi ' : ' for all ')
-    .replace(/\\exists\b|∃/g, viMode ? ' tồn tại ' : ' there exists ')
-    .replace(/\\(?:land|wedge)\b|∧/g, viMode ? ' và ' : ' and ')
-    .replace(/\\(?:lor|vee)\b|∨/g, viMode ? ' hoặc ' : ' or ')
-    .replace(/\\(?:lnot|neg)\b|¬/g, viMode ? ' phủ định ' : ' not ')
-    .replace(/\\infty\b|∞/g, viMode ? ' vô cùng ' : ' infinity ')
-    .replace(/\\(?:times|cdot)\b/g, viMode ? ' nhân ' : ' times ')
-    .replace(/\\div\b/g, viMode ? ' chia ' : ' divided by ')
-    .replace(/\\pm\b/g, viMode ? ' cộng trừ ' : ' plus or minus ')
-    .replace(/\\prime\b/g, viMode ? ' phẩy ' : ' prime ')
-    .replace(/\\[A-Za-z]+/g, ' ');
 
   // Normalize braced subscripts/superscripts inside math span so subsequent rules handle them uniformly
   s = normalizeUnicodeMathScripts(s, viMode);
@@ -593,13 +678,13 @@ function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
   // (e.g. `du` -> `đê u`, `dv` -> `đê vê`, `dx` -> `đê ích`, `uv` -> `u vê`, `ax` -> `a ích`, `abc` -> `a bê xê`)
   if (viMode) {
     // Handle `f(x)` before splitting letters, and split numeric coef + variable run (`2xy`, `3du`)
-    s = s.replace(/\b(\d+)([A-Za-z]{2,3})\b/g, (full, num: string, letters: string) => {
+    s = s.replace(word(/\b(\d+)([A-Za-z]{2,3})\b/g), (full, num: string, letters: string) => {
       const lower = letters.toLowerCase();
       if (KNOWN_MATH_FUNCS.has(lower) || NON_UNIT_EXCLUSIONS.has(lower)) return full;
       return ` ${integerToVietnameseWords(num)} ${spellMathLettersVi(letters)} `;
     });
     // Handle prime attached to single variable (`u'`, `f'`, `y'`)
-    s = s.replace(/\b([A-Za-z])'(?![A-Za-z])/g, (_, l: string) => ` ${spellMathLettersVi(l)} phẩy `);
+    s = s.replace(word(/\b([A-Za-z])'(?![A-Za-z])/g), (_, l: string) => ` ${spellMathLettersVi(l)} phẩy `);
     // Split 2-3 ASCII letter runs that aren't known math function names or Vietnamese spoken words we just inserted
     const insertedSpokenWords = new Set([
       'đê', 'bê', 'xê', 'ép', 'gờ', 'di', 'lờ', 'mờ', 'nờ', 'pê', 'rờ', 'ét', 'tê', 'vê',
@@ -609,7 +694,7 @@ function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
       'bậc', 'hai', 'ba', 'cơ', 'bản', 'quy', 'ích', 'đáp', 'liu', 'hát', 'tổng', 'âm',
       'ca', 'dét', 'tổ', 'chập', 'trận', 'gồm', 'hàng', 'cấp', 'các', 'tất', 'cả', 'sau',
     ]);
-    s = s.replace(/(?<![A-Za-zÀ-ỹ\u0000])([A-Za-z]{2,3})(?![A-Za-zÀ-ỹ\u0000])/g, (full, run: string, offset: number, str: string) => {
+    s = s.replace(/(?<![A-Za-zÀ-ỹ\\])([A-Za-z]{2,3})(?![A-Za-zÀ-ỹ])/g, (full, run: string, offset: number, str: string) => {
       const lower = run.toLowerCase();
       if (lower === 'ma' && /^\s+trận\b/i.test(str.slice(offset + full.length))) return full;
       if (KNOWN_MATH_FUNCS.has(lower) || insertedSpokenWords.has(lower)) return full;
@@ -617,8 +702,12 @@ function verbalizeLatexMathSpan(expr: string, viMode: boolean): string {
     });
   }
 
+  // Letter runs are split by now, so the words for Greek letters and relations stay whole.
+  s = s.replace(/\\mathbb\{([A-Z])\}/g, (_, ch: string) => (viMode ? ` ${spellMathLettersVi(ch)} ` : ` ${ch} `));
+  s = speakSymbols(s, viMode, true).replace(/\\[A-Za-z]+/g, ' ');
+
   // Restore `\text{...}` placeholders verbatim
-  s = s.replace(/\u0000TXT(\d+)\u0000/g, (_, idx: string) => textSlots[Number(idx)] ?? '');
+  s = s.replace(/[\uf000-\uf0ff]/g, (slot) => textSlots[slot.charCodeAt(0) - FORMULA_SLOT] ?? '');
   return ` ${s} `;
 }
 
@@ -645,15 +734,46 @@ export function verbalizeSpecialTokens(rawInput: string): string {
   if (/\\(?:frac|dfrac|tfrac|sqrt|binom|begin\{(?:bmatrix|pmatrix|vmatrix|matrix)\}|int|sum|prod|lim|partial|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|sigma|omega|mathbb|iff|implies|Rightarrow|rightarrow|leq|geq|neq|approx|in|notin|subset|cup|cap|setminus|emptyset|forall|exists|infty|times|cdot|div|pm)\b/.test(s)) {
     s = expandLatexMathAst(s, viMode, spellMathLettersVi);
     s = s
-      .replace(/\\partial\b/g, viMode ? ' đạo hàm riêng ' : ' partial ')
-      .replace(/\\int\b/g, viMode ? ' tích phân của ' : ' integral of ')
-      .replace(/\\sum\b/g, viMode ? ' tổng sigma ' : ' sum of ')
-      .replace(/\\prod\b/g, viMode ? ' tích ' : ' product of ')
-      .replace(/\\(?:left|right|big|Big|bigg|Bigg)\b/g, ' ')
+      .replace(/\\partial(?![A-Za-z])/g, viMode ? ' đạo hàm riêng ' : ' partial ')
+      .replace(/\\int(?![A-Za-z])/g, viMode ? ' tích phân của ' : ' integral of ')
+      .replace(/\\sum(?![A-Za-z])/g, viMode ? ' tổng sigma ' : ' sum of ')
+      .replace(/\\prod(?![A-Za-z])/g, viMode ? ' tích ' : ' product of ')
+      .replace(/\\(?:left|right|big|Big|bigg|Bigg)(?![A-Za-z])/g, ' ')
       .replace(/\\(?:quad|qquad|,|;|!)/g, ' ');
   }
 
+  s = speakSymbols(s, viMode, false);
+  s = s.replace(/(?<=[\p{L}\p{N})])\s*−\s*(?=[\p{L}\p{N}(])/gu, viMode ? ' trừ ' : ' minus ').replace(/−/g, '-');
   s = normalizeUnicodeMathScripts(s, viMode);
+
+  if (viMode) {
+    // Clock times, dates and grouped digits, before their parts are read as units, fractions or numbers.
+    s = s
+      .replace(/(?<![\p{L}\p{N}])([01]?\d|2[0-4])h([0-5]\d)(?![\p{L}\p{N}])/gu, (_, h: string, m: string) =>
+        ` ${integerToVietnameseWords(h)} giờ ${m === '00' ? '' : integerToVietnameseWords(String(Number(m)))} `,
+      )
+      .replace(
+        /(ngày\s+)?(?<![\p{L}\p{N}/])(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(\d{4})(?![\p{L}\p{N}/])/giu,
+        (_, _day: string | undefined, d: string, m: string, y: string) =>
+          ` ngày ${integerToVietnameseWords(String(Number(d)))} tháng ${integerToVietnameseWords(String(Number(m)))} năm ${integerToVietnameseWords(y)} `,
+      )
+      .replace(
+        /(ngày|sáng|chiều|tối|hôm)\s+(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])(?![\p{L}\p{N}/])/giu,
+        (_, cue: string, d: string, m: string) =>
+          `${cue} ${integerToVietnameseWords(String(Number(d)))} tháng ${integerToVietnameseWords(String(Number(m)))} `,
+      )
+      .replace(/(?<![\d.,]\s?)([1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})*[ \u00a0\u202f]000)(?!\s?\d)/g, (digits) =>
+        ` ${integerToVietnameseWords(digits.replace(/\D/g, ''))} `,
+      )
+      .replace(/(\d)\s*(km|m)\/(h|s)(?![\p{L}\p{N}])/gu, (_, n: string, distance: string, time: string) =>
+        `${n} ${distance === 'km' ? 'ki lô mét' : 'mét'} trên ${time === 'h' ? 'giờ' : 'giây'} `,
+      )
+      // `|x|` without spaces inside the bars. Table cells have spaces.
+      .replace(/\|(?=[^\s|])([^|\n]{1,24}?)(?<=[^\s|])\|/g, ' giá trị tuyệt đối của $1 ')
+      .replace(/(?<![\p{L}\p{N}/])([a-zA-Z])\s*\/\s*([a-zA-Z])(?![\p{L}\p{N}/])/gu, (full, a: string, b: string) =>
+        `${a}${b}`.toLowerCase() === 'na' ? full : ` ${spellMathLettersVi(a)} trên ${spellMathLettersVi(b)} `,
+      );
+  }
 
   // Roman numerals in titles and headings, with the surrounding prose deciding the spoken language.
   const romanValues: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
@@ -661,6 +781,8 @@ export function verbalizeSpecialTokens(rawInput: string): string {
     /((?<![\p{L}\p{N}_])(?:giải tích|đại số|vật lý|vật lí|hoá học|hóa học|toán cao cấp|học phần|chương|phần|mục|bài|tập|quyển|thế kỷ|thế chiến|loại|nhóm|calculus|algebra|physics|chapter|section|part|volume|world war|henry|louis)[ \t]+)([IVXLCDM]+|[Ⅰ-Ⅿ]+)(?![\p{L}\p{N}_])/giu,
     (full: string, prefix: string, number: string) => {
       const roman = number.normalize('NFKC');
+      // "tập C" is the set C and "nhóm D" is group D, not one hundred and five hundred.
+      if (/^[LCDM]$/.test(roman) || (/^tập\s/i.test(prefix) && roman.length === 1)) return full;
       if (!/^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/.test(roman)) return full;
       const value = [...roman].reduce((sum, char, i) =>
         sum + (romanValues[char] < romanValues[roman[i + 1]] ? -1 : 1) * romanValues[char], 0);
@@ -672,45 +794,48 @@ export function verbalizeSpecialTokens(rawInput: string): string {
   // 1. Co-brand & Brand tokens FIRST (before `×`/`x` math operators so `SoDiTEC × RoleFlip` NEVER reads as "nhân" or "ích"!)
   s = s
     .replace(
-      /\b(?:SoDiTEC|SoDiTech|SolidTech)\s*(?:×|[xX])\s*RoleFlip\b/gi,
+      word(/\b(?:SoDiTEC|SoDiTech|SolidTech)\s*(?:×|[xX])\s*RoleFlip\b/gi),
       viMode ? ' sô đi tếch kết hợp cùng role flip ' : ' SoDiTEC and Role Flip ',
     )
     .replace(
-      /\bRoleFlip\s*(?:×|[xX])\s*(?:SoDiTEC|SoDiTech|SolidTech)\b/gi,
+      word(/\bRoleFlip\s*(?:×|[xX])\s*(?:SoDiTEC|SoDiTech|SolidTech)\b/gi),
       viMode ? ' role flip kết hợp cùng sô đi tếch ' : ' Role Flip and SoDiTEC ',
     )
-    .replace(/\b(?:SoDiTEC|SoDiTech|SolidTech)\b/gi, viMode ? ' sô đi tếch ' : ' SoDiTEC ')
-    .replace(/\bRoleFlip\b/gi, ' role flip ')
-    .replace(/\bC\+\+/g, viMode ? ' xi cộng cộng ' : ' C plus plus ')
-    .replace(/\bF5-?TTS\b/gi, viMode ? ' ép năm ti ti ét ' : ' F five T T S ')
-    .replace(/\bPD200X\b/gi, viMode ? ' pi đi hai trăm ích ' : ' P D two hundred X ')
-    .replace(/\b([AH])(100|200|800)\b/g, (_, l: string, d: string) =>
+    .replace(word(/\b(?:SoDiTEC|SoDiTech|SolidTech)\b/gi), viMode ? ' sô đi tếch ' : ' SoDiTEC ')
+    .replace(word(/\bRoleFlip\b/gi), ' role flip ')
+    .replace(word(/\bC\+\+/g), viMode ? ' xi cộng cộng ' : ' C plus plus ')
+    .replace(word(/\bF5-?TTS\b/gi), viMode ? ' ép năm ti ti ét ' : ' F five T T S ')
+    .replace(word(/\bPD200X\b/gi), viMode ? ' pi đi hai trăm ích ' : ' P D two hundred X ')
+    .replace(word(/\b([AH])(100|200|800)\b/g), (_, l: string, d: string) =>
       viMode ? ` ${spellCodeLetters(l, true)} ${integerToVietnameseWords(d)} ` : ` ${l} ${integerToEnglishWords(d)} `,
     )
-    .replace(/\bL40S\b/gi, viMode ? ' eo bốn mươi ét ' : ' L forty S ')
-    .replace(/\bL4\b/g, viMode ? ' eo bốn ' : ' L four ')
-    .replace(/\bT4\b/g, viMode ? ' ti bốn ' : ' T four ')
-    .replace(/\bL(1|2)\s+(?=regularization|norm|loss\b)/gi, (_, d: string) =>
+    .replace(word(/\bL40S\b/gi), viMode ? ' eo bốn mươi ét ' : ' L forty S ')
+    .replace(word(/\bL4\b/g), viMode ? ' eo bốn ' : ' L four ')
+    .replace(word(/\bT4\b/g), viMode ? ' ti bốn ' : ' T four ')
+    .replace(word(/\bL(1|2)\s+(?=regularization|norm|loss\b)/gi), (_, d: string) =>
       viMode ? ` eo ${integerToVietnameseWords(d)} ` : ` L ${integerToEnglishWords(d)} `,
     )
-    .replace(/\bR2\b/g, viMode ? ' a hai ' : ' R two ')
-    .replace(/\bS3\b/g, viMode ? ' ét ba ' : ' S three ')
-    .replace(/\bMP3\b/gi, viMode ? ' em pi ba ' : ' M P three ')
-    .replace(/\bMP4\b/gi, viMode ? ' em pi bốn ' : ' M P four ')
-    .replace(/\b2D\b/gi, viMode ? ' hai đê ' : ' two D ')
-    .replace(/\b3D\b/gi, viMode ? ' ba đê ' : ' three D ')
-    .replace(/\b4K\b/g, viMode ? ' bốn ca ' : ' four K ')
-    .replace(/\bUTF-?8\b/gi, viMode ? ' iu ti ép tám ' : ' U T F eight ')
-    .replace(/\bIPv4\b/gi, viMode ? ' ai pi vi bốn ' : ' I P v four ')
-    .replace(/\bIPv6\b/gi, viMode ? ' ai pi vi sáu ' : ' I P v six ')
-    .replace(/\bfp16\b/gi, viMode ? ' ép pi mười sáu ' : ' F P sixteen ')
-    .replace(/\bbf16\b/gi, viMode ? ' bi ép mười sáu ' : ' B F sixteen ')
-    .replace(/\b24\/7\b/g, viMode ? ' hai mươi tư trên bảy ' : ' twenty four seven ');
+    .replace(word(/\bR2\b/g), viMode ? ' a hai ' : ' R two ')
+    .replace(word(/\bS3\b/g), viMode ? ' ét ba ' : ' S three ')
+    .replace(word(/\bMP3\b/gi), viMode ? ' em pi ba ' : ' M P three ')
+    .replace(word(/\bMP4\b/gi), viMode ? ' em pi bốn ' : ' M P four ')
+    .replace(word(/\b2D\b/gi), viMode ? ' hai đê ' : ' two D ')
+    .replace(word(/\b3D\b/gi), viMode ? ' ba đê ' : ' three D ')
+    .replace(word(/\b4K\b/g), viMode ? ' bốn ca ' : ' four K ')
+    .replace(word(/\bUTF-?8\b/gi), viMode ? ' iu ti ép tám ' : ' U T F eight ')
+    .replace(word(/\bIPv4\b/gi), viMode ? ' ai pi vi bốn ' : ' I P v four ')
+    .replace(word(/\bIPv6\b/gi), viMode ? ' ai pi vi sáu ' : ' I P v six ')
+    .replace(word(/\bfp16\b/gi), viMode ? ' ép pi mười sáu ' : ' F P sixteen ')
+    .replace(word(/\bbf16\b/gi), viMode ? ' bi ép mười sáu ' : ' B F sixteen ')
+    .replace(word(/\b24\/7\b/g), viMode ? ' hai mươi tư trên bảy ' : ' twenty four seven ');
 
   // 2. University course codes (`MI1144E`, `MI1111`, `IT3011`, `IT3100E`, `ET2012`, `PH1110`, `SSH1131`, `DSA01`, `CS101`)
-  s = s.replace(/\b([A-Za-z]{2,4})[- ]?(\d{2,6})([A-Za-z]{0,2})\b/g, (full, pfx: string, digits: string, sfx: string) => {
-    const isUpperCode = /^[A-Z]{2,4}$/.test(pfx) || /^(mi|it|et|ph|ee|me|ch|em|ssh|fl|cs|dsa|ai)$/i.test(pfx);
-    if (!isUpperCode) return full;
+  s = s.replace(word(/\b([A-Za-z]{2,4})([- ]?)(\d{2,6})([A-Za-z]{0,2})\b/g), (full, pfx: string, gap: string, digits: string, sfx: string) => {
+    const isCourse = /^(mi|it|et|ph|ee|me|ch|em|ssh|fl|cs|dsa|ed|ev|bf|te|he)$/i.test(pfx);
+    const isUpper = pfx === pfx.toUpperCase();
+    // "Em 12 tuổi" and "GPU 24 lõi" are a word and a number. A code is written together or has four digits.
+    const isCode = gap === ' ' ? isCourse && isUpper && digits.length >= 3 : isUpper || (isCourse && digits.length >= 4);
+    if (!isCode) return full;
     const spokenPfx = spellCodeLetters(pfx, viMode);
     const spokenDigits = viMode ? spellDigitsVi(digits) : spellDigitsEn(digits);
     const spokenSfx = sfx ? ` ${spellCodeLetters(sfx, viMode)}` : '';
@@ -719,7 +844,7 @@ export function verbalizeSpecialTokens(rawInput: string): string {
 
   // 3. Software version tags ONLY when preceded by version/model words (`phiên bản v2`, `model v3`)
   s = s.replace(
-    /\b(phiên bản|bản|model|version)\s+v(\d{1,2})\b/gi,
+    word(/\b(phiên bản|bản|model|version)\s+v(\d{1,2})\b/gi),
     (_, kw: string, d: string) =>
       viMode ? `${kw} vi ${integerToVietnameseWords(d)}` : `${kw} version ${integerToEnglishWords(d)}`,
   );
@@ -728,10 +853,10 @@ export function verbalizeSpecialTokens(rawInput: string): string {
   if (viMode) {
     // 4a. Common math functions: `det(A)`, `rank(A)`, `f(x)`, `f(x1)`, `f(x_1)`, `g(x)`, `P(A)`, `T(n)`
     s = s
-      .replace(/\bdet\(\s*([A-Za-z])\s*\)/g, (_, m: string) => ` định thức của ${spellMathLettersVi(m)} `)
-      .replace(/\brank\(\s*([A-Za-z])\s*\)/g, (_, m: string) => ` hạng của ${spellMathLettersVi(m)} `)
+      .replace(word(/\bdet\(\s*([A-Za-z])\s*\)/g), (_, m: string) => ` định thức của ${spellMathLettersVi(m)} `)
+      .replace(word(/\brank\(\s*([A-Za-z])\s*\)/g), (_, m: string) => ` hạng của ${spellMathLettersVi(m)} `)
       .replace(
-        /\b([fghFGHPT])(\s+nghịch đảo)?\(\s*([a-zA-Z])(?:_?(\d{1,2}))?\s*\)/g,
+        word(/\b([fghFGHPT])(\s+nghịch đảo)?\(\s*([a-zA-Z])(?:_?(\d{1,2}))?\s*\)/g),
         (_, fn: string, inv: string | undefined, arg: string, idx: string | undefined) => {
           const fnSpoken = `${spellMathLettersVi(fn)}${inv || ''}`;
           const argSpoken = idx
@@ -741,26 +866,26 @@ export function verbalizeSpecialTokens(rawInput: string): string {
         },
       )
       .replace(
-        /\b([fghFGHPT])(\s+nghịch đảo)?\(\s*([0-9a-zA-Z_+\-*/^²³.,\s]{1,36})\s*\)/g,
+        word(/\b([fghFGHPT])(\s+nghịch đảo)?\(\s*([0-9a-zA-Z_+\-*/^²³.,\s]{1,36})\s*\)/g),
         (_, fn: string, inv: string | undefined, expr: string) => {
           return ` ${spellMathLettersVi(fn)}${inv || ''} của ${expr} `;
         },
       );
 
     // Prime notation (`B'`, `f'`, `y'`, `A'` — never touches English contractions like `don't` because `(?![A-Za-z])`)
-    s = s.replace(/\b([A-Za-z])'(?![A-Za-z])/g, (_, l: string) => ` ${spellMathLettersVi(l)} phẩy `);
+    s = s.replace(word(/\b([A-Za-z])'(?![A-Za-z])/g), (_, l: string) => ` ${spellMathLettersVi(l)} phẩy `);
 
     // 4a-bis. Plain-text derivatives & differentials (`du/dx` -> `đê u trên đê ích`, `d/dx` -> `đê trên đê ích`, `dx`, `dy`, `dv`, `du`)
     const hasMathContext = MATH_CONTEXT_RE.test(rawInput);
     s = s
-      .replace(/\bd([a-zA-Z])\s*\/\s*d([a-zA-Z])\b/g, (_, u: string, v: string) =>
+      .replace(word(/\bd([a-zA-Z])\s*\/\s*d([a-zA-Z])\b/g), (_, u: string, v: string) =>
         ` đê ${spellMathLettersVi(u)} trên đê ${spellMathLettersVi(v)} `,
       )
-      .replace(/\bd\s*\/\s*d([a-zA-Z])\b/g, (_, v: string) =>
+      .replace(word(/\bd\s*\/\s*d([a-zA-Z])\b/g), (_, v: string) =>
         ` đê trên đê ${spellMathLettersVi(v)} `,
       )
-      .replace(/\bd([xyzvtfsgh])\b/g, (_, v: string) => ` đê ${spellMathLettersVi(v)} `)
-      .replace(/\bdu\b/g, (full, offset: number, str: string) => {
+      .replace(word(/\bd([xyzvtfsgh])\b/g), (_, v: string) => ` đê ${spellMathLettersVi(v)} `)
+      .replace(word(/\bdu\b/g), (full, offset: number, str: string) => {
         if (!hasMathContext) return full;
         const after = str.slice(offset + full.length);
         if (DU_VI_TAIL_RE.test(after)) return full;
@@ -769,45 +894,45 @@ export function verbalizeSpecialTokens(rawInput: string): string {
 
     // Numeric coefficient + 2-letter product (`2xy`, `3ab`, `4uv`) in math context (excluding units like `ms`, `cm`, `km`, `Hz`, `GB`)
     if (hasMathContext) {
-      s = s.replace(/\b(\d+)([a-zA-Z]{2})\b/g, (full, num: string, pair: string) => {
+      s = s.replace(word(/\b(\d+)([a-zA-Z]{2})\b/g), (full, num: string, pair: string) => {
         if (NON_UNIT_EXCLUSIONS.has(pair.toLowerCase())) return full;
         return ` ${integerToVietnameseWords(num)} ${spellMathLettersVi(pair)} `;
       });
     }
 
     // Split numeric coefficients glued to indexed variables (`2x_1` -> `2 x_1`, `2x1` -> `2 x1`, `3X2` -> `3 X2`)
-    s = s.replace(/\b(\d+)([a-zA-Z])(?=(?:_\d{1,2}|\d{1,2})(?:\^\w+)?\b)/g, '$1 $2');
+    s = s.replace(word(/\b(\d+)([a-zA-Z])(?=(?:_\d{1,2}|\d{1,2})(?:\^\w+)?\b)/g), '$1 $2');
 
     // Indexed variables WITH powers (`x_1^2`, `x1^2`, `X2^3`, `x_1^n`)
     s = s
-      .replace(/\b([a-zA-Z])_?(\d{1,2})\^2\b/g, (_, l: string, d: string) => {
+      .replace(word(/\b([a-zA-Z])_?(\d{1,2})\^2\b/g), (_, l: string, d: string) => {
         return ` ${spellMathLettersVi(l)} ${integerToVietnameseWords(d)} bình phương `;
       })
-      .replace(/\b([a-zA-Z])_?(\d{1,2})\^3\b/g, (_, l: string, d: string) => {
+      .replace(word(/\b([a-zA-Z])_?(\d{1,2})\^3\b/g), (_, l: string, d: string) => {
         return ` ${spellMathLettersVi(l)} ${integerToVietnameseWords(d)} lập phương `;
       })
-      .replace(/\b([a-zA-Z])_?(\d{1,2})\^([a-zA-Z\d]+)\b/g, (_, l: string, d: string, exp: string) => {
+      .replace(word(/\b([a-zA-Z])_?(\d{1,2})\^([a-zA-Z\d]+)\b/g), (_, l: string, d: string, exp: string) => {
         const spExp = /^\d+$/.test(exp) ? integerToVietnameseWords(exp) : spellMathLettersVi(exp);
         return ` ${spellMathLettersVi(l)} ${integerToVietnameseWords(d)} mũ ${spExp} `;
       });
 
     // 4b. ALL Indexed variables & subscripts (`X1`, `X2`, `x1`, `x2`, `x_1`, `x_2`, `a_11` -> `a một một`, `v_n` -> `vê nờ`)
     s = s
-      .replace(/\b([a-zA-Z])_(\d{1,2})\b/g, (_, l: string, d: string) => {
+      .replace(word(/\b([a-zA-Z])_(\d{1,2})\b/g), (_, l: string, d: string) => {
         const isMatrixRowCol = d.length === 2 && /^[1-9][1-9]$/.test(d) && /^[abcmdABCMD]$/.test(l);
         const spokenIdx = isMatrixRowCol ? spellDigitsVi(d) : integerToVietnameseWords(d);
         return ` ${spellMathLettersVi(l)} ${spokenIdx} `;
       })
-      .replace(/\b([a-zA-Z])_([ijknmt]{1,2})\b/g, (_, l: string, sub: string) => {
+      .replace(word(/\b([a-zA-Z])_([ijknmt]{1,2})\b/g), (_, l: string, sub: string) => {
         return ` ${spellMathLettersVi(l)} ${spellMathLettersVi(sub)} `;
       })
-      .replace(/\b([a-zA-Z])(\d{1,2})\b/g, (_, l: string, d: string) => {
+      .replace(word(/\b([a-zA-Z])(\d{1,2})\b/g), (_, l: string, d: string) => {
         return ` ${spellMathLettersVi(l)} ${integerToVietnameseWords(d)} `;
       });
 
     // 4c. Algebraic monomials: split coefficient/variable BEFORE powers so `ax^2` -> `a x^2` -> `a ích bình phương`,
     //     `2x^2` -> `2 x^2` -> `hai ích bình phương`, `ax + b` -> `a ích cộng bê`, `Ax = b` -> `a ích bằng bê`!
-    s = s.replace(/\b([abcdfkmnABCDFKMN])([xyzXYZ])(?=(?:\^\d+|²|³)?\b)/g, (full, c: string, v: string, offset: number, str: string) => {
+    s = s.replace(word(/\b([abcdfkmnABCDFKMN])([xyzXYZ])(?=(?:\^\d+|²|³)?\b)/g), (full, c: string, v: string, offset: number, str: string) => {
       const lower = full.toLowerCase();
       if (lower === 'by' || lower === 'my') {
         const around = str.slice(Math.max(0, offset - 6), Math.min(str.length, offset + full.length + 6));
@@ -818,7 +943,7 @@ export function verbalizeSpecialTokens(rawInput: string): string {
 
     //     - Two-variable product `ab, bc, ac, xy, yz, xz, mn, uv` when adjacent to math operators (`+`, `-`, `=`, `*`, `<`, `>`)
     s = s.replace(
-      /(?:(?<=[+\-=<>≤≥≠*×]\s*)\b([abcxyzmnuv]{2})\b|\b([abcxyzmnuv]{2})\b(?=\s*[+\-=<>≤≥≠^²³]))/gi,
+      word(/(?:(?<=[+\-=<>≤≥≠*×]\s*)\b([abcxyzmnuv]{2})\b|\b([abcxyzmnuv]{2})\b(?=\s*[+\-=<>≤≥≠^²³]))/gi),
       (full, _g1: string, _g2: string, offset: number, str: string) => {
         const lower = full.toLowerCase();
         if (lower === 'an' || lower === 'in' || lower === 'on' || lower === 'up' || lower === 'us') return full;
@@ -829,15 +954,15 @@ export function verbalizeSpecialTokens(rawInput: string): string {
     );
 
     //     - Numeric coefficient × variable (`2x`, `2x^2`, `3y`, `5z`, or `2a`, `3b` near math operators)
-    s = s.replace(/\b(\d+)\s*([xyzXYZ])(?=(?:\^\d+|²|³)?\b)/g, (_, num: string, v: string) => {
+    s = s.replace(word(/\b(\d+)\s*([xyzXYZ])(?=(?:\^\d+|²|³)?\b)/g), (_, num: string, v: string) => {
       return ` ${integerToVietnameseWords(num)} ${v}`;
     });
-    s = s.replace(/\b(\d+)([abcdnABCDN])(?=\s*[+\-=<>≤≥≠^²³])/g, (_, num: string, v: string) => {
+    s = s.replace(word(/\b(\d+)([abcdnABCDN])(?=\s*[+\-=<>≤≥≠^²³])/g), (_, num: string, v: string) => {
       return ` ${integerToVietnameseWords(num)} ${v}`;
     });
   } else {
     // Even in English-dominant text, expand indexed math variables (`X1`, `X2`, `x_1`, `x_2`) cleanly!
-    s = s.replace(/\b([xXyYzZuUvVwWaAbBcCkKmMnN])_?(\d{1,2})\b/g, (_, l: string, d: string) => {
+    s = s.replace(word(/\b([xXyYzZuUvVwWaAbBcCkKmMnN])_?(\d{1,2})\b/g), (_, l: string, d: string) => {
       const spokenL = LETTER_SPOKEN_EN[l.toLowerCase()] || l;
       return ` ${spokenL} ${integerToEnglishWords(d)} `;
     });
@@ -845,97 +970,113 @@ export function verbalizeSpecialTokens(rawInput: string): string {
 
   // 5. Math powers (`2^10`, `10^9`, `x^2`, `n^3`, `2^n`)
   s = s
-    .replace(/\b(\d+)\^(\d+)\b/g, (_, base: string, exp: string) =>
+    .replace(word(/\b(\d+)\^(\d+)\b/g), (_, base: string, exp: string) =>
       viMode
         ? ` ${numWord(base)} mũ ${numWord(exp)} `
         : ` ${numWord(base)} to the power of ${numWord(exp)} `,
     )
-    .replace(/\b(\d+)\^([a-zA-Z])\b/g, (_, base: string, exp: string) =>
+    .replace(word(/\b(\d+)\^([a-zA-Z])\b/g), (_, base: string, exp: string) =>
       viMode ? ` ${numWord(base)} mũ ${spellMathLettersVi(exp)} ` : ` ${numWord(base)} to the power of ${exp} `,
     )
-    .replace(/\b([a-zA-Z])(?:\^2|²)\b/g, (_, v: string) =>
+    .replace(word(/\b([a-zA-Z])(?:\^2|²)\b/g), (_, v: string) =>
       viMode ? ` ${spellMathLettersVi(v)} bình phương ` : ` ${v} squared `,
     )
-    .replace(/\b([a-zA-Z])(?:\^3|³)\b/g, (_, v: string) =>
+    .replace(word(/\b([a-zA-Z])(?:\^3|³)\b/g), (_, v: string) =>
       viMode ? ` ${spellMathLettersVi(v)} lập phương ` : ` ${v} cubed `,
     )
-    .replace(/\b([a-zA-Z])\^([a-zA-Z\d]+)\b/g, (_, v: string, exp: string) => {
+    .replace(word(/\b([a-zA-Z])\^([a-zA-Z\d]+)\b/g), (_, v: string, exp: string) => {
       const spExp = /^\d+$/.test(exp) ? numWord(exp) : viMode ? spellMathLettersVi(exp) : exp;
       return viMode ? ` ${spellMathLettersVi(v)} mũ ${spExp} ` : ` ${v} to the power of ${spExp} `;
+    })
+    // Powers of anything else: `(a+b)^2`, `sigma ^2`, `e^-x`
+    .replace(/\s*\^\s*\(?\s*(-?)\s*(\d+|[a-zA-Z])(?![\p{L}\p{N}])\s*\)?/gu, (full, sign: string, exp: string) => {
+      const open = full.includes('(') && !full.includes(')') ? '(' : '';
+      const close = full.includes(')') && !full.includes('(') ? ')' : '';
+      const spoken = /^\d+$/.test(exp) ? numWord(exp) : viMode ? spellMathLettersVi(exp) : exp;
+      if (!sign && exp === '2') return (viMode ? ' bình phương ' : ' squared ') + close;
+      if (!sign && exp === '3') return (viMode ? ' lập phương ' : ' cubed ') + close;
+      return `${viMode ? ' mũ ' : ' to the power of '}${open}${sign ? (viMode ? 'trừ ' : 'minus ') : ''}${spoken} ${close}`;
     });
 
   // 6. Thousands-grouped integers BEFORE decimals (`1,000`, `6.000`, `48.000`, `1.200`, `1.000.000`)
-  s = s.replace(/\b([1-9]\d{0,2}(?:,\d{3})+)\b/g, (m) => ` ${numWord(m.replace(/,/g, ''))} `);
   if (viMode) {
-    s = s.replace(/\b([1-9]\d{0,2}(?:\.\d{3}){2,})\b/g, (m) => ` ${integerToVietnameseWords(m.replace(/\./g, ''))} `);
-    s = s.replace(/\b([1-9]\d{0,2})\.(\d00)\b/g, (_, a: string, b: string) => ` ${integerToVietnameseWords(a + b)} `);
+    // A comma is the decimal sign in Vietnamese, so `3,141` is a decimal and `1,000` is a thousand.
+    s = s.replace(word(/\b([1-9]\d{0,2}(?:(?:,\d{3}){2,}|,\d00))\b/g), (m) => ` ${integerToVietnameseWords(m.replace(/,/g, ''))} `);
+    s = s.replace(word(/\b([1-9]\d{0,2}(?:\.\d{3}){2,})\b/g), (m) => ` ${integerToVietnameseWords(m.replace(/\./g, ''))} `);
+    s = s.replace(word(/\b([1-9]\d{0,2})\.(\d00)\b/g), (_, a: string, b: string) => ` ${integerToVietnameseWords(a + b)} `);
+  } else {
+    s = s.replace(word(/\b([1-9]\d{0,2}(?:,\d{3})+)\b/g), (m) => ` ${integerToEnglishWords(m.replace(/,/g, ''))} `);
   }
 
   // 7. Technical units attached to numbers (`48kHz`, `75Hz`, `60fps`, `-16 dBFS`, `24GB`, `85ms`, `15cm`, `0.8s`, `6h`)
   s = s
-    .replace(/(?<![\w])-\s*(\d+(?:[.,]\d+)?)\s*dBFS\b/gi, (_, n: string) => {
+    .replace(word(/(?<![\w])-\s*(\d+(?:[.,]\d+)?)\s*dBFS\b/gi), (_, n: string) => {
       const cleanN = n.replace(',', '.');
       const [ip, fp] = cleanN.split('.');
       const spoken = fp ? `${numWord(ip)} ${viMode ? 'phẩy' : 'point'} ${readDecimalPart(fp, viMode)}` : numWord(ip);
       return viMode ? ` âm ${spoken} đê xi ben ` : ` minus ${spoken} decibels `;
     })
-    .replace(/(?<![\w])-\s*(\d+(?:[.,]\d+)?)\s*dB\b/gi, (_, n: string) => {
+    .replace(word(/(?<![\w])-\s*(\d+(?:[.,]\d+)?)\s*dB\b/gi), (_, n: string) => {
       const cleanN = n.replace(',', '.');
       const [ip, fp] = cleanN.split('.');
       const spoken = fp ? `${numWord(ip)} ${viMode ? 'phẩy' : 'point'} ${readDecimalPart(fp, viMode)}` : numWord(ip);
       return viMode ? ` âm ${spoken} đê xi ben ` : ` minus ${spoken} decibels `;
     })
-    .replace(/\b(\d+)\s*kHz\b/gi, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*kHz\b/gi), (_, n: string) =>
       viMode ? ` ${numWord(n)} ki lô héc ` : ` ${numWord(n)} kilohertz `,
     )
-    .replace(/\b(\d+)\s*MHz\b/gi, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*MHz\b/gi), (_, n: string) =>
       viMode ? ` ${numWord(n)} mê ga héc ` : ` ${numWord(n)} megahertz `,
     )
-    .replace(/\b(\d+)\s*GHz\b/gi, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*GHz\b/gi), (_, n: string) =>
       viMode ? ` ${numWord(n)} ghi ga héc ` : ` ${numWord(n)} gigahertz `,
     )
-    .replace(/\b(\d+)\s*Hz\b/gi, (_, n: string) => (viMode ? ` ${numWord(n)} héc ` : ` ${numWord(n)} hertz `))
-    .replace(/\b(\d+)\s*fps\b/gi, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*Hz\b/gi), (_, n: string) => (viMode ? ` ${numWord(n)} héc ` : ` ${numWord(n)} hertz `))
+    .replace(word(/\b(\d+)\s*fps\b/gi), (_, n: string) =>
       viMode ? ` ${numWord(n)} ép pi ét ` : ` ${numWord(n)} frames per second `,
     )
-    .replace(/\b(\d+)\s*ms\b/g, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*ms\b/g), (_, n: string) =>
       viMode ? ` ${numWord(n)} mi li giây ` : ` ${numWord(n)} milliseconds `,
     )
-    .replace(/\b(\d+)\s*(?:GB|GiB|Gi)\b/g, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*(?:GB|GiB|Gi)\b/g), (_, n: string) =>
       viMode ? ` ${numWord(n)} ghi ga bai ` : ` ${numWord(n)} gigabytes `,
     )
-    .replace(/\b(\d+)\s*(?:MB|MiB)\b/g, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*(?:MB|MiB)\b/g), (_, n: string) =>
       viMode ? ` ${numWord(n)} mê ga bai ` : ` ${numWord(n)} megabytes `,
     )
-    .replace(/\b(\d+)\s*cm\b/g, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*cm\b/g), (_, n: string) =>
       viMode ? ` ${numWord(n)} xăng ti mét ` : ` ${numWord(n)} centimeters `,
     )
-    .replace(/\b(\d+(?:[.,]\d+)?)\s*s\b/g, (_, n: string) => {
+    .replace(word(/\b(\d+(?:[.,]\d+)?)\s*s\b/g), (_, n: string) => {
       const cleanN = n.replace(',', '.');
       const [ip, fp] = cleanN.split('.');
       const spoken = fp ? `${numWord(ip)} ${viMode ? 'phẩy' : 'point'} ${readDecimalPart(fp, viMode)}` : numWord(ip);
       return viMode ? ` ${spoken} giây ` : ` ${spoken} seconds `;
     })
-    .replace(/\b(\d+)\s*h\b/g, (_, n: string) =>
+    .replace(word(/\b(\d+)\s*h\b/g), (_, n: string) =>
       viMode ? ` ${numWord(n)} giờ ` : ` ${numWord(n)} hours `,
     );
 
   // 8. Distinguish numeric ranges (`3–6 giờ`, `từ 3-6`, `10–15 cm`) from subtraction (`5 - 3 = 2`, `n - 1`, `a - b`)
   //    - En-dash/em-dash `3–6` is always a range (`đến` / `to`)
-  s = s.replace(/\b(\d{1,4})\s*[–—]\s*(\d{1,4})\b/g, (_, a: string, b: string) =>
+  s = s.replace(word(/\b(\d{1,4})\s*[–—]\s*(\d{1,4})\b/g), (_, a: string, b: string) =>
     viMode ? ` ${numWord(a)} đến ${numWord(b)} ` : ` ${numWord(a)} to ${numWord(b)} `,
   );
   //    - Hyphen `3-6` when preceded by range cues or followed by units/time words is a range (`đến`)
   s = s.replace(
-    /\b(từ|khoảng|năm|giai đoạn|câu|bài|chương|trang)\s+(\d{1,4})\s*-\s*(\d{1,4})\b/gi,
+    word(/\b(từ|khoảng|năm|giai đoạn|câu|bài|chương|trang)\s+(\d{1,4})\s*-\s*(\d{1,4})\b/gi),
     (_, kw: string, a: string, b: string) => `${kw} ${numWord(a)} ${viMode ? 'đến' : 'to'} ${numWord(b)}`,
   );
   s = s.replace(
-    /\b(\d{1,4})\s*-\s*(\d{1,4})(?=\s*(?:giờ|tiếng|phút|giây|ngày|tháng|năm|câu|bài|xăng ti mét|cm|%))/gi,
+    word(/\b(\d{1,4})\s*-\s*(\d{1,4})(?=\s*(?:giờ|tiếng|phút|giây|ngày|tháng|năm|câu|bài|xăng ti mét|cm|%))/gi),
     (_, a: string, b: string) => ` ${numWord(a)} ${viMode ? 'đến' : 'to'} ${numWord(b)} `,
   );
 
   // 9. Math arithmetic operators (`+`, `-`, `*`, `×`, `·`, `=`, `/`)!
+  // A sign in front of a number or a variable: `-0,5`, `= -b`, `(-x`
+  s = s
+    .replace(/(?<![\p{L}\p{N}_)\]]\s*)-(?=\d)/gu, viMode ? ' âm ' : ' minus ')
+    .replace(/(?<![\p{L}\p{N}_)\]]\s*)-(?=[a-zA-Z](?![\p{L}\p{N}]))/gu, viMode ? ' trừ ' : ' minus ');
   s = s
     .replace(/\+/g, viMode ? ' cộng ' : ' plus ')
     .replace(/[×·]/g, viMode ? ' nhân ' : ' times ')
@@ -951,12 +1092,19 @@ export function verbalizeSpecialTokens(rawInput: string): string {
       viMode ? ` ${spellMathLettersVi(lhs)} trừ ${spellMathLettersVi(rhs)} ` : ` ${lhs} minus ${rhs} `,
     );
 
-  // 10. Fractions/ratios (`52/52`, `1/2`, `3/4`, `1/n`)
-  s = s.replace(/\b(\d{1,4})\/(\d{1,4})\b/g, (_, a: string, b: string) =>
+  // 10. A fraction whose top or bottom is in brackets (`n(n+1)/2`, `1/(n+1)`). Left alone, the slash is not spoken.
+  const over = viMode ? ' trên ' : ' over ';
+  s = s
+    .replace(/\)\s*\/\s*(?=\d|\(|[A-Za-z](?![\p{L}\p{N}]))/gu, `)${over}`)
+    .replace(/(?<![\p{L}\p{N}])(\d+|[A-Za-z])\s*\/\s*(?=\()/gu, `$1${over}`)
+    .replace(/(?<![\p{L}\p{N}])([A-Za-z])\s*\/\s*(?=\d)/gu, `$1${over}`);
+
+  // Fractions/ratios (`52/52`, `1/2`, `3/4`, `1/n`)
+  s = s.replace(word(/\b(\d{1,4})\/(\d{1,4})\b/g), (_, a: string, b: string) =>
     viMode ? ` ${numWord(a)} trên ${numWord(b)} ` : ` ${numWord(a)} over ${numWord(b)} `,
   );
   if (viMode) {
-    s = s.replace(/\b(\d{1,4})\/([a-zA-Z])\b/g, (_, a: string, b: string) => {
+    s = s.replace(word(/\b(\d{1,4})\/([a-zA-Z])\b/g), (_, a: string, b: string) => {
       return ` ${integerToVietnameseWords(a)} trên ${spellMathLettersVi(b)} `;
     });
   }
@@ -965,29 +1113,29 @@ export function verbalizeSpecialTokens(rawInput: string): string {
   s = s.replace(/([\p{L}])(\d)/gu, '$1 $2').replace(/(\d)([\p{L}])/gu, '$1 $2');
 
   // 12. Decimals & Percentages (`98.5%`, `100%`, `3.14`, `0,05`, `2.0`)
-  s = s.replace(/\b(\d+)[.,](\d+)\s*%/g, (_, ip: string, fp: string) =>
+  s = s.replace(word(/\b(\d+)[.,](\d+)\s*%/g), (_, ip: string, fp: string) =>
     viMode
       ? ` ${numWord(ip)} phẩy ${readDecimalPart(fp, true)} phần trăm `
       : ` ${numWord(ip)} point ${readDecimalPart(fp, false)} percent `,
   );
-  s = s.replace(/\b(\d+)\s*%/g, (_, ip: string) =>
+  s = s.replace(word(/\b(\d+)\s*%/g), (_, ip: string) =>
     viMode ? ` ${numWord(ip)} phần trăm ` : ` ${numWord(ip)} percent `,
   );
-  s = s.replace(/\b(\d+)[.,](\d+)\b/g, (_, ip: string, fp: string) =>
+  s = s.replace(word(/\b(\d+)[.,](\d+)\b/g), (_, ip: string, fp: string) =>
     viMode
       ? ` ${numWord(ip)} phẩy ${readDecimalPart(fp, true)} `
       : ` ${numWord(ip)} point ${readDecimalPart(fp, false)} `,
   );
 
   // 13. Negative standalone integers (`-16`, `-1`) & all remaining standalone integers (`1000`, `2026`, `0`)
-  s = s.replace(/(?<![\p{L}\p{N}])-\s*(\d+)\b/gu, (_, d: string) =>
+  s = s.replace(word(/(?<![\p{L}\p{N}])-\s*(\d+)\b/gu), (_, d: string) =>
     viMode ? ` âm ${numWord(d)} ` : ` minus ${numWord(d)} `,
   );
-  s = s.replace(/\b\d+\b/g, (d) => ` ${numWord(d)} `);
+  s = s.replace(word(/\b\d+\b/g), (d) => ` ${numWord(d)} `);
 
   // 14. Case-sensitive Uppercase Acronyms (`CLB`, `AI`, `API`, `GPU`, `SVD`, `BFS`...)
   const acronymMap = viMode ? UPPERCASE_ACRONYMS_VI : UPPERCASE_ACRONYMS_EN;
-  s = s.replace(/\b([A-Za-zĐđ]{2,6})\b/g, (word) => {
+  s = s.replace(word(/\b([A-Za-zĐđ]{2,6})\b/g), (word) => {
     if (Object.hasOwn(acronymMap, word)) {
       return ` ${acronymMap[word]} `;
     }
@@ -1007,7 +1155,7 @@ export function verbalizeSpecialTokens(rawInput: string): string {
       }
       if (
         (ch === 'n' || ch === 'N') &&
-        (/\b(?:of|log|the)\s+$/i.test(before) || /^\s+(?:squared|cubed|log)\b/i.test(after))
+        (word(/\b(?:of|log|the)\s+$/i).test(before) || /^\s+(?:squared|cubed|log)\b/i.test(after))
       ) {
         return ch;
       }

@@ -44,14 +44,24 @@ export default function ResetPasswordForm() {
           <h1 style={{ fontSize: '1.45rem' }}>Đặt lại mật khẩu</h1>
         </div>
         {done ? (
-          <p className="notice" role="status">
-            Đã đổi mật khẩu. <Link href="/login">Đăng nhập bằng mật khẩu mới</Link>
-          </p>
+          <div className="grid gap-4">
+            <p className="notice" role="status">
+              Đã đổi mật khẩu.
+            </p>
+            <GlassButton asChild size="lg" material="tinted" className="w-full bg-[#0b3b66] text-white">
+              <Link href="/login">Đăng nhập</Link>
+            </GlassButton>
+          </div>
         ) : token === '' ? (
-          <p className="error" role="alert">
-            Liên kết này thiếu mã xác thực. <Link href="/login">Quay lại đăng nhập</Link> và bấm “Quên mật khẩu?” để
-            nhận liên kết mới.
-          </p>
+          <div className="grid gap-4">
+            <p className="error" role="alert">
+              Liên kết này không đầy đủ. Hãy mở lại từ email, hoặc bấm “Quên mật khẩu?” ở trang đăng nhập để nhận liên
+              kết mới.
+            </p>
+            <GlassButton asChild size="lg" material="tinted" className="w-full bg-[#0b3b66] text-white">
+              <Link href="/login">Đến trang đăng nhập</Link>
+            </GlassButton>
+          </div>
         ) : (
           <form className="fields" noValidate onSubmit={(e) => void submit(e)}>
             <div className="field">

@@ -13,6 +13,7 @@ import Login from '@/components/Login';
 import TeacherNav from '@/components/lms/TeacherNav';
 import InstructorClient from '@/components/lms/InstructorClient';
 
+export const metadata = { title: 'Quản lý lớp & thi' };
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherInstructorPage({
@@ -60,9 +61,9 @@ export default async function TeacherInstructorPage({
       <TeacherNav courseId={course.id} />
       <div className="page-intro" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0, flex: '1 1 320px' }}>
-          <h1>Quản lý Lớp, Điểm &amp; Coi thi</h1>
+          <h1>Quản lý lớp &amp; thi</h1>
           <p>
-            <strong>{course.title}</strong> ({course.number}) · Ghi danh MSSV, phổ điểm, chấm lại bài tập, bù giờ thi, tự luận ORA &amp; cấp chứng chỉ.
+            <strong>{course.title}</strong> ({course.number}) · Danh sách lớp, điểm, bài thi, bài tự luận và chứng chỉ.
           </p>
         </div>
       </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { voiceContext } from '@/lib/voice-player';
 
 export type CaterpillarMood =
   | 'idle'
@@ -133,24 +134,6 @@ interface AudioAnalyserBundle {
 }
 
 const elementAnalyserMap = new WeakMap<HTMLAudioElement, AudioAnalyserBundle>();
-let sharedAudioContext: AudioContext | null = null;
-
-function getSharedAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
-    return sharedAudioContext;
-  }
-  const AC =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AC) return null;
-  try {
-    sharedAudioContext = new AC();
-    return sharedAudioContext;
-  } catch {
-    return null;
-  }
-}
 
 function getOrAttachAnalyser(el: HTMLAudioElement): AudioAnalyserBundle | null {
   if (typeof window === 'undefined') return null;
@@ -161,8 +144,9 @@ function getOrAttachAnalyser(el: HTMLAudioElement): AudioAnalyserBundle | null {
     }
     return existing;
   }
-  const ctx = getSharedAudioContext();
-  if (!ctx) return null;
+  const ctx = voiceContext();
+  // Routing the voice through a suspended context would mute it.
+  if (!ctx || ctx.state !== 'running') return null;
   try {
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
@@ -170,7 +154,6 @@ function getOrAttachAnalyser(el: HTMLAudioElement): AudioAnalyserBundle | null {
     const src = ctx.createMediaElementSource(el);
     src.connect(analyser);
     analyser.connect(ctx.destination);
-    void ctx.resume().catch(() => {});
     const bundle: AudioAnalyserBundle = {
       ctx,
       analyser,
@@ -198,9 +181,8 @@ let spritesPreloaded = false;
 function preloadCoreMouthSprites() {
   if (spritesPreloaded || typeof window === 'undefined') return;
   spritesPreloaded = true;
-  const keys: VisemeKey[] = ['rest', 'a', 'e', 'i', 'o', 'u', 'uo', 'mbp', 'tdnl', 'fv', 'sz', 'chtr'];
-  for (const k of keys) {
-    for (let lv = 1; lv <= 12; lv++) {
+  for (const k of Object.keys(VISEME_MAX_LEVEL) as VisemeKey[]) {
+    for (let lv = 1; lv <= VISEME_MAX_LEVEL[k]; lv++) {
       const img = new window.Image();
       img.decoding = 'async';
       img.src = mouthSpritePath(k, lv);
@@ -257,9 +239,21 @@ export default function FeinCaterpillar({
     sinceCandidate: 0,
   });
 
+  const [contextRuns, setContextRuns] = useState(false);
+
+  // About ninety small images: only for people who start talking with Fein.
   useEffect(() => {
-    preloadCoreMouthSprites();
-  }, []);
+    if (mood === 'speaking' || mood === 'listening') preloadCoreMouthSprites();
+  }, [mood]);
+
+  useEffect(() => {
+    if (mood !== 'speaking' || !audioElement || contextRuns) return;
+    let current = true;
+    voiceContext()?.resume().then(() => current && setContextRuns(true), () => {});
+    return () => {
+      current = false;
+    };
+  }, [audioElement, contextRuns, mood]);
 
   // Eyelid & mouth choreography for sleeping, 12-15s waking, and natural idle blinks
   useEffect(() => {
@@ -307,11 +301,16 @@ export default function FeinCaterpillar({
 
     // Awake states: natural occasional blink every ~4.2s
     setEyelidMode('open');
+    let reopen = 0;
     const blinkInterval = window.setInterval(() => {
+      if (document.hidden) return;
       setEyelidMode('closed');
-      window.setTimeout(() => setEyelidMode('open'), 130);
+      reopen = window.setTimeout(() => setEyelidMode('open'), 130);
     }, 4200);
-    return () => window.clearInterval(blinkInterval);
+    return () => {
+      window.clearInterval(blinkInterval);
+      window.clearTimeout(reopen);
+    };
   }, [mood]);
 
   useEffect(() => {
@@ -463,7 +462,7 @@ export default function FeinCaterpillar({
     return () => {
       setTalkEnergyImmediate(0);
     };
-  }, [mood, audioElement, audioLevel, spokenText]);
+  }, [mood, audioElement, audioLevel, spokenText, contextRuns]);
 
   const eyelidSrc =
     eyelidMode === 'closed'

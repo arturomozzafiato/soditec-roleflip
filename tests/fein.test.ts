@@ -546,3 +546,20 @@ test('Fein Co-Drawing Whiteboard Agent and Cross-Course Knowledge Graph attach l
   assert.ok(helpRes.sketch && helpRes.sketch.steps.length >= 3);
   assert.equal(helpRes.prerequisite?.lessonId, 'dsa-do-phuc-tap-big-o');
 });
+
+test('an answer that no AI could judge does not lock the learner out of the lesson', async () => {
+  const lesson = dsaLessons.find((l) => l.id === 'dsa-do-phuc-tap-big-o')!;
+  const cp = lesson.checkpoints.find((c) => c.mode === 'teach')!;
+  const answer = 'Duyệt danh sách một triệu phần tử tốn một triệu bước, còn chia đôi thì chỉ khoảng hai mươi bước.';
+  const first = await evaluateTurn(lesson, cp, answer, []);
+  assert.equal(first.unmarked, undefined, 'the first answer still gets a question back');
+  const prior: Turn[] = [{ checkpointId: cp.id, answer, evaluation: first }];
+  const second = await evaluateTurn(lesson, cp, answer, prior);
+  assert.equal(second.unmarked, true);
+  assert.equal(second.status, 'developing', 'it is not reported as understood');
+  assert.equal(second.sketch, undefined, 'nothing is marked as a mistake');
+  assert.equal((await evaluateTurn(lesson, cp, 'Em chưa biết.', prior)).unmarked, undefined);
+  assert.equal((await evaluateTurn(lesson, cp, lesson.segments[1].text, prior)).status, 'rephrase');
+  fakeGemini(() => ({ status: 'developing', feedback: 'Bạn nói rõ hơn về số bước nhé?', source: 0 }));
+  assert.equal((await evaluateTurn(lesson, cp, answer, prior)).unmarked, undefined, 'a judged answer stays judged');
+});

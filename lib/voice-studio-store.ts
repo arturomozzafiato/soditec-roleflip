@@ -48,12 +48,12 @@ export interface VoiceProfileStudioSummary {
   hasCustomVoiceReady: boolean;
 }
 
-let voiceTablesReady = false;
+let voiceTablesDb: ReturnType<typeof db> | undefined;
 const manifestSyncTimers = new Map<FeinVoiceId, ReturnType<typeof setTimeout>>();
 
 function ensureVoiceTables() {
   const d = db();
-  if (voiceTablesReady) return d;
+  if (voiceTablesDb === d) return d;
   d.exec(`
     CREATE TABLE IF NOT EXISTS voice_dataset_takes (
       prompt_id TEXT PRIMARY KEY,
@@ -84,7 +84,7 @@ function ensureVoiceTables() {
       created_at TEXT NOT NULL
     );
   `);
-  voiceTablesReady = true;
+  voiceTablesDb = d;
   return d;
 }
 

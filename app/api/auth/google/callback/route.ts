@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { grantUserSession } from '@/lib/auth';
-import { enrollStudent } from '@/lib/lms-store';
+import { signInErrorCode } from '@/lib/auth-errors';
+import { flushDatabaseCloudSyncNow } from '@/lib/db-cloud-sync';
+import { enrollInWelcomeCourse } from '@/lib/lms-store';
 import {
   consumeOAuthStateCookie,
+  destinationAfterSignIn,
   exchangeGoogleCodeForUser,
   resolvePublicOrigin,
 } from '@/lib/oauth';
-import { AppError } from '@/lib/store';
-
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const origin = resolvePublicOrigin(req);
@@ -15,12 +16,9 @@ export async function GET(req: Request) {
 
   if (oauthError) {
     const loginUrl = new URL('/login', origin);
-    loginUrl.searchParams.set(
-      'error',
-      oauthError === 'access_denied'
-        ? 'Bạn đã huỷ đăng nhập trên cửa sổ Google.'
-        : `Đăng nhập Google không thành công (${oauthError}).`,
-    );
+    const cancelled = oauthError === 'access_denied';
+    if (!cancelled) console.warn('[RoleFlip] Google sign-in refused:', JSON.stringify(oauthError.slice(0, 80)));
+    loginUrl.searchParams.set('error', cancelled ? 'cancelled' : 'failed');
     return NextResponse.redirect(loginUrl);
   }
 
@@ -28,7 +26,7 @@ export async function GET(req: Request) {
   const state = url.searchParams.get('state');
   if (!code) {
     const loginUrl = new URL('/login', origin);
-    loginUrl.searchParams.set('error', 'Thiếu mã xác thực (code) trả về từ Google.');
+    loginUrl.searchParams.set('error', 'failed');
     return NextResponse.redirect(loginUrl);
   }
 
@@ -40,28 +38,14 @@ export async function GET(req: Request) {
       codeVerifier: tx.codeVerifier,
       redirectUri,
     });
-    if (user.role === 'student') {
-      const sid = user.mssv || user.email;
-      try {
-        enrollStudent('course-v1:SoDiTEC+Latex01+2023-10', sid, user.name, user.email, 'honor', true);
-      } catch {}
-    }
+    enrollInWelcomeCourse(user);
     await grantUserSession(user);
-
-    const destination =
-      tx.nextPath && !(tx.nextPath.startsWith('/teacher') && user.role !== 'teacher')
-        ? tx.nextPath
-        : user.role === 'teacher'
-          ? '/teacher'
-          : '/';
-    return NextResponse.redirect(new URL(destination, origin));
+    await flushDatabaseCloudSyncNow();
+    return NextResponse.redirect(new URL(destinationAfterSignIn(user, tx.nextPath), origin));
   } catch (err) {
     const loginUrl = new URL('/login', origin);
-    const msg =
-      err instanceof AppError
-        ? err.message
-        : 'Xác thực Google OAuth thất bại. Vui lòng kiểm tra lại Client ID / Redirect URI.';
-    loginUrl.searchParams.set('error', msg);
+    console.warn('[RoleFlip] Google sign-in failed:', err instanceof Error ? err.message : err);
+    loginUrl.searchParams.set('error', signInErrorCode(err));
     return NextResponse.redirect(loginUrl);
   }
 }

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { getR2Config, r2GetObjectBuffer, r2PutObject } from './cloud-storage';
+import { getR2Config, r2DeleteObject, r2GetObjectBuffer, r2PutObject } from './cloud-storage';
 import { flushDatabaseCloudSyncNow } from './db-cloud-sync';
 import { AppError, db, getDataDirectory } from './store';
 import { customVoiceUrl } from './vbee';
@@ -115,11 +115,11 @@ export const TEACHER_QUICK_VOICE_PROMPTS: TeacherVoicePrompt[] = [
   },
 ];
 
-let teacherVoiceTablesReady = false;
+let teacherVoiceTablesDb: ReturnType<typeof db> | undefined;
 
 function tvDb() {
   const d = db();
-  if (teacherVoiceTablesReady) return d;
+  if (teacherVoiceTablesDb === d) return d;
   d.exec(`
     CREATE TABLE IF NOT EXISTS teacher_voices (
       voice_id TEXT PRIMARY KEY,
@@ -138,7 +138,7 @@ function tvDb() {
       PRIMARY KEY (voice_id, prompt_id)
     );
   `);
-  teacherVoiceTablesReady = true;
+  teacherVoiceTablesDb = d;
   return d;
 }
 
@@ -437,15 +437,19 @@ export async function saveTeacherVoiceClip(input: {
 
   const now = new Date().toISOString();
   const r2Key = `voice-models/${voiceId}/clips/${cleanPromptId}.wav`;
+  // The bucket first: if that fails, the teacher is told and the take already saved stays as it was.
+  if (getR2Config()) {
+    await r2PutObject(r2Key, input.wavBuffer, 'audio/wav', 'no-store').catch((cause) => {
+      console.error('[RoleFlip] teacher voice upload', cause);
+      throw new AppError('Chưa lưu được bản thu. Hãy bấm lưu lại sau ít giây.', 502);
+    });
+  }
   const dir = localClipsDir(voiceId);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, `${cleanPromptId}.wav`), input.wavBuffer);
 
-  let audioUrl = `/api/teacher/my-voice?clip=${encodeURIComponent(cleanPromptId)}`;
-  if (getR2Config()) {
-    const uploaded = await r2PutObject(r2Key, input.wavBuffer, 'audio/wav');
-    if (uploaded) audioUrl = uploaded;
-  }
+  // Always through the signed-in route. The version keeps a browser from replaying the take before this one.
+  const audioUrl = `/api/teacher/my-voice?clip=${encodeURIComponent(cleanPromptId)}&v=${Date.now()}`;
 
   const meta: TeacherVoiceClip = {
     promptId: cleanPromptId,
@@ -483,20 +487,35 @@ export async function deleteTeacherVoiceClip(
     cleanPromptId,
   );
   await rm(path.join(localClipsDir(voiceId), `${cleanPromptId}.wav`), { force: true }).catch(() => {});
+  if (cleanPromptId && getR2Config()) {
+    await r2DeleteObject(`voice-models/${voiceId}/clips/${cleanPromptId}.wav`).catch((cause) =>
+      console.warn('[RoleFlip] teacher voice delete', cause),
+    );
+  }
   await flushDatabaseCloudSyncNow().catch(() => {});
   return getTeacherVoiceProfile(ownerUserId);
 }
 
-export async function readLocalTeacherVoiceClip(
+export async function readTeacherVoiceClip(
   ownerUserId: string,
   promptId: string,
 ): Promise<Buffer | null> {
   const voiceId = teacherVoiceIdForUser(ownerUserId);
   const cleanPromptId = promptId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+  if (!cleanPromptId) return null;
+  const local = path.join(localClipsDir(voiceId), `${cleanPromptId}.wav`);
   try {
-    return await readFile(path.join(localClipsDir(voiceId), `${cleanPromptId}.wav`));
+    return await readFile(local);
   } catch {
-    return null;
+    // The server's disk is empty after a restart. The bucket has every take.
+    if (!getR2Config()) return null;
+    const remote = await r2GetObjectBuffer(`voice-models/${voiceId}/clips/${cleanPromptId}.wav`, true);
+    if (remote) {
+      await mkdir(path.dirname(local), { recursive: true })
+        .then(() => writeFile(local, remote))
+        .catch(() => {});
+    }
+    return remote;
   }
 }
 
@@ -531,11 +550,7 @@ export async function trainAndSaveTeacherVoice(
   };
 
   for (const clip of profile.clips) {
-    let raw = await readLocalTeacherVoiceClip(ownerUserId, clip.promptId);
-    if (!raw && clip.audioUrl.startsWith('http')) {
-      const res = await fetch(clip.audioUrl, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
-      if (res?.ok) raw = Buffer.from(await res.arrayBuffer());
-    }
+    const raw = await readTeacherVoiceClip(ownerUserId, clip.promptId);
     if (raw && raw.byteLength >= 1000) {
       const parsed = parsePcm16Wav(raw);
       const metrics = parsed ? analyzePcm16Metrics(parsed.pcm, parsed.sampleRate) : null;

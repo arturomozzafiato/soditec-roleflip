@@ -1,97 +1,222 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ArrowRight, RotateCcw, Send } from 'lucide-react';
+import FeinCaterpillar from '@/components/FeinCaterpillar';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { WhiteboardStage, type WhiteboardPlaybackHandle } from '@/components/WhiteboardStage';
+import {
+  demoBoard,
+  demoKeyLine,
+  demoModelAnswer,
+  demoQuestion,
+  demoReply,
+  demoSeconds,
+  demoTimings,
+} from '@/lib/demo-lesson';
+import type { FeinCoDrawSketch } from '@/lib/types';
 import styles from './demo.module.css';
 
-const boardSteps = [
-  { title: 'Sắp xếp dữ liệu', explanation: 'Sắp xếp tăng dần để thấy thứ tự các giá trị.' },
-  { title: 'Tính trung bình', explanation: 'Cộng năm giá trị rồi chia cho 5. Tổng bằng 140, nên trung bình bằng 28.' },
-  { title: 'Tìm điểm giữa', explanation: 'Với 5 giá trị, trung vị nằm ở vị trí thứ ba sau khi sắp xếp.' },
-];
+type Line = { from: 'fein' | 'you'; text: string };
 
-const answers = [
-  { value: '28', label: '28, vì tổng chia cho số giá trị bằng 28.' },
-  { value: '6', label: '6, vì đó là giá trị thứ ba trong dãy đã sắp xếp.' },
-  { value: '4', label: '4, vì đó là giá trị thứ hai trong dãy.' },
-];
+/** Long enough for the learner to see that Fein read the answer first. */
+const THINKING_MS = 900;
 
-export default function DemoLesson() {
-  const [activeStep, setActiveStep] = useState(0);
-  const [answer, setAnswer] = useState('');
-  const [result, setResult] = useState<'correct' | 'retry' | null>(null);
-  const boardButtons = useRef<HTMLButtonElement[]>([]);
+export default function DemoLesson({ signedIn }: { signedIn: boolean }) {
+  const [asked, setAsked] = useState(false);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [draft, setDraft] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [understood, setUnderstood] = useState(false);
+  const [mark, setMark] = useState<FeinCoDrawSketch | null>(null);
+  const board = useRef<WhiteboardPlaybackHandle>(null);
+  const talk = useRef<HTMLElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const reply = useRef<number | undefined>(undefined);
+  const attempts = lines.filter((line) => line.from === 'you').length;
 
-  function checkAnswer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (answer) setResult(answer === '6' ? 'correct' : 'retry');
+  useEffect(() => {
+    // The board has no sound, so it may start by itself, unless the reader asked for less movement.
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) board.current?.play();
+    return () => window.clearTimeout(reply.current);
+  }, []);
+
+  function ask() {
+    if (asked) return;
+    setAsked(true);
+    setLines([{ from: 'fein', text: demoQuestion }]);
   }
 
-  function revisitMiddle() {
-    setActiveStep(2);
-    boardButtons.current[2]?.focus();
+  function skipToQuestion() {
+    board.current?.pause();
+    board.current?.seek(demoSeconds);
+    ask();
+    window.requestAnimationFrame(() => {
+      talk.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      input.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const answer = draft.trim();
+    if (!answer || thinking) return;
+    setLines((before) => [...before, { from: 'you', text: answer }]);
+    setDraft('');
+    setThinking(true);
+    reply.current = window.setTimeout(() => {
+      const next = demoReply(answer);
+      setThinking(false);
+      setLines((before) => [...before, { from: 'fein', text: next.text }]);
+      setUnderstood(next.understood);
+      if (next.mark) {
+        board.current?.pause();
+        board.current?.seek(demoSeconds);
+        setMark({
+          id: 'demo-' + Date.now(),
+          trigger: 'mistake',
+          title: 'Trung vị là số đứng giữa',
+          layout: 'flow',
+          steps: [
+            { narration: '', action: { type: 'node', text: 'Xếp dãy: 2, 4, 6, 28, 100' } },
+            { narration: '', action: { type: 'node', text: 'Đếm vào giữa từ hai đầu' } },
+            { narration: '', action: { type: 'node', text: 'Số đứng giữa là trung vị' } },
+          ],
+          annotations: [{ kind: 'circle', matchText: demoKeyLine, label: 'Fein khoanh dòng này để bạn xem lại' }],
+        });
+      } else {
+        setMark(null);
+      }
+    }, THINKING_MS);
+  }
+
+  function restart() {
+    setAsked(false);
+    setLines([]);
+    setDraft('');
+    setUnderstood(false);
+    setMark(null);
+    board.current?.seek(0);
+    board.current?.play();
   }
 
   return (
     <div className={styles.lesson}>
-      <section className={styles.board} aria-labelledby="demo-board">
-        <h2 id="demo-board">Bảng trắng</h2>
-        <div className={styles.values} role="group" aria-label="Dãy đã sắp xếp: 2, 4, 6, 28, 100">
-          {[2, 4, 6, 28, 100].map((value) => (
-            <span key={value} data-middle={value === 6 && activeStep === 2 ? 'true' : undefined} aria-hidden="true">
-              {value}
-            </span>
-          ))}
-        </div>
-        <p className={styles.note}>Chọn một bước để xem lại lời giải thích.</p>
-        <div className={styles.steps} role="group" aria-label="Các bước trên bảng trắng">
-          {boardSteps.map((step, index) => (
-            <button
-              key={step.title}
-              ref={(element) => { if (element) boardButtons.current[index] = element; }}
-              type="button"
-              aria-pressed={index === activeStep}
-              onClick={() => setActiveStep(index)}
-            >
-              {index + 1}. {step.title}
-            </button>
-          ))}
-        </div>
-        <p className={styles.explanation} aria-live="polite">{boardSteps[activeStep].explanation}</p>
+      <section className={styles.board} aria-label="Bảng giảng">
+        <WhiteboardStage
+          ref={board}
+          audioSrc=""
+          script={demoBoard}
+          stepTimings={demoTimings}
+          duration={demoSeconds}
+          title="Trung bình và trung vị"
+          compact
+          feinSketch={mark}
+          onDismissSketch={() => setMark(null)}
+          onEnd={ask}
+        />
       </section>
 
-      <section className={styles.checkpoint} aria-labelledby="demo-checkpoint">
-        <p className={styles.label}>Điểm dừng · Soi bẫy lập luận</p>
-        <h2 id="demo-checkpoint">Fein nói: “Trung vị là 28”</h2>
-        <form onSubmit={checkAnswer}>
-          <fieldset>
-            <legend>Bạn sẽ giải thích thế nào?</legend>
-            {answers.map(({ value, label }) => (
-              <label key={value} className={styles.option}>
-                <input
-                  type="radio"
-                  name="demo-answer"
-                  value={value}
-                  checked={answer === value}
-                  onChange={() => { setAnswer(value); setResult(null); }}
-                />
-                {label}
-              </label>
-            ))}
-          </fieldset>
-          <div className={styles.actions}>
-            <button type="submit" className={styles.primary} disabled={!answer}>Kiểm tra</button>
-            <button type="button" className={styles.secondary} onClick={revisitMiddle}>Ôn lại điểm giữa</button>
+      <section className={styles.talk} ref={talk} aria-labelledby="demo-talk">
+        <header className={styles.talkHead}>
+          <span aria-hidden="true">
+            <FeinCaterpillar size={84} mood={thinking ? 'thinking' : 'idle'} />
+          </span>
+          <div>
+            <h2 id="demo-talk">{understood ? 'Fein đã hiểu' : asked ? 'Dạy lại cho Fein' : 'Fein đang xem bảng'}</h2>
+            <p>
+              {understood
+                ? 'Bạn vừa giúp Fein sửa một chỗ hiểu nhầm.'
+                : asked
+                  ? 'Giải thích bằng lời của bạn.'
+                  : 'Xem xong, Fein sẽ hỏi bạn một câu.'}
+            </p>
           </div>
-        </form>
-        <div role="status">
-          {result === 'retry' && (
-            <p className={styles.retry}><strong>Thử lại.</strong> Hãy đếm vị trí từ trái sang phải để tìm số nằm giữa.</p>
-          )}
-          {result === 'correct' && (
-            <p className={styles.correct}><strong>Đúng.</strong> Trung vị là 6. Số 28 là trung bình của dãy này.</p>
-          )}
+        </header>
+
+        <div className={styles.lines} aria-live="polite">
+          {lines.map((line, index) => (
+            <p key={index} className={line.from === 'fein' ? styles.fein : styles.you}>
+              <strong>{line.from === 'fein' ? 'Fein' : 'Bạn'}</strong>
+              {line.text}
+            </p>
+          ))}
+          {thinking && <p className={styles.fein}>Fein đang nghĩ…</p>}
         </div>
+
+        {!asked && (
+          <GlassButton
+            type="button"
+            size="lg"
+            material="clear"
+            className="justify-self-start !text-[#0b3b66]"
+            onClick={skipToQuestion}
+          >
+            Đến câu hỏi luôn
+          </GlassButton>
+        )}
+
+        {asked && !understood && (
+          <form onSubmit={send} className={styles.form}>
+            <label htmlFor="demo-answer">Câu trả lời của bạn</label>
+            <textarea
+              id="demo-answer"
+              ref={input}
+              rows={3}
+              maxLength={600}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="Ví dụ: Trung vị là…"
+            />
+            <div className={styles.actions}>
+              <GlassButton
+                type="submit"
+                size="lg"
+                material="tinted"
+                className="bg-[#0b3b66] text-white"
+                icon={<Send />}
+                disabled={!draft.trim() || thinking}
+              >
+                Gửi cho Fein
+              </GlassButton>
+              {attempts >= 2 && !thinking && (
+                <button type="button" className={styles.link} onClick={() => setDraft(demoModelAnswer)}>
+                  Điền câu trả lời mẫu
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {understood && (
+          <div className={styles.ending}>
+            <p>
+              {signedIn
+                ? 'Trong bài học thật, Fein nghe được giọng nói và trả lời theo đúng lời bạn.'
+                : 'Trong bài học thật, Fein nghe được giọng nói và trả lời theo đúng lời bạn. Tạo tài khoản để học và lưu kết quả.'}
+            </p>
+            <div className={styles.actions}>
+              <GlassButton
+                asChild
+                size="lg"
+                material="tinted"
+                className="bg-[#0b3b66] text-white"
+                icon={<ArrowRight />}
+              >
+                {signedIn ? (
+                  <Link href="/courses">Chọn khoá học</Link>
+                ) : (
+                  <Link href="/login?mode=register&next=%2Fcourses">Tạo tài khoản</Link>
+                )}
+              </GlassButton>
+              <button type="button" className={styles.link} onClick={restart}>
+                <RotateCcw size={15} aria-hidden="true" /> Làm lại từ đầu
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

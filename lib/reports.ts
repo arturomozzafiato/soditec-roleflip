@@ -2,11 +2,10 @@ import { stamp, type Lesson, type StudentSession, type Status, type Turn } from 
 import { demo } from './demo';
 import { latexDemo } from './latex-demo';
 
+/** The lecturer's verdict, or Fein's. None for an answer that nobody judged. */
 export function finalStatus(session: StudentSession, id: string) {
-  return (
-    session.reviews?.[id]?.status ??
-    session.turns.findLast((t) => t.checkpointId === id)?.evaluation.status
-  );
+  const last = session.turns.findLast((t) => t.checkpointId === id)?.evaluation;
+  return session.reviews?.[id]?.status ?? (last?.unmarked ? undefined : last?.status);
 }
 export function summarize(lesson: Lesson, sessions: StudentSession[]) {
   const rows = lesson.checkpoints.map((cp) => {

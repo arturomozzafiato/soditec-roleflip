@@ -19,11 +19,15 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { api, json, message } from './api';
+import { MathText } from './MathText';
 import { WhiteboardStage } from './WhiteboardStage';
 import {
   modeNames,
   stamp,
   statusNames,
+  masteryOf,
+  unmarkedName,
+  waitingCount,
   type Checkpoint,
   type Lesson,
   type Status,
@@ -98,11 +102,6 @@ export default function Reports({
       />
     </main>
   );
-}
-
-function sessionMastery(s: StudentSession, totalCheckpoints: number): number {
-  if (typeof s.personalReport?.masteryScore === 'number') return s.personalReport.masteryScore;
-  return Math.round((s.completed.length / Math.max(1, totalCheckpoints)) * 100);
 }
 
 function sessionRoteCount(s: StudentSession): number {
@@ -214,9 +213,9 @@ function ReportView({
         const hay = `${s.name} ${s.userEmail || ''}`.toLocaleLowerCase('vi');
         if (!hay.includes(q)) return false;
       }
-      if (rosterFilter === 'unreviewed') return Object.keys(s.reviews || {}).length === 0;
+      if (rosterFilter === 'unreviewed') return Object.keys(s.reviews || {}).length === 0 || waitingCount(s) > 0;
       if (rosterFilter === 'rote') return sessionRoteCount(s) > 0;
-      if (rosterFilter === 'low') return sessionMastery(s, lesson.checkpoints.length) < 70;
+      if (rosterFilter === 'low') return (masteryOf(s, lesson.checkpoints.length) ?? 100) < 70;
       return true;
     });
   }, [sessions, filter, rosterFilter, lesson.checkpoints.length]);
@@ -320,7 +319,7 @@ function ReportView({
           <div className="fields" style={{ marginTop: 6 }}>
             {overview.aiInsight && (
               <p className="notice" style={{ margin: 0 }}>
-                <strong>Fein tổng hợp:</strong> {overview.aiInsight}
+                <strong>Fein tổng hợp:</strong> <MathText text={overview.aiInsight} />
               </p>
             )}
             <div style={{ display: 'grid', gap: 8 }}>
@@ -360,7 +359,7 @@ function ReportView({
         <div className="split">
           <div>
             <h2>Chấm bài &amp; Nhận xét từng học viên</h2>
-            <p className="fine">Chọn một học viên bên trái để xem chi tiết câu trả lời và chấm nhanh 1 chạm.</p>
+            <p className="fine">Chọn một học viên để xem và chấm bài.</p>
           </div>
           <button type="button" className="btn small" disabled={loading} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {loading ? 'Đang cập nhật…' : 'Làm mới'}
@@ -405,8 +404,8 @@ function ReportView({
                   [
                     ['all', `Tất cả (${sessions.length})`],
                     ['unreviewed', 'Chưa chấm'],
-                    ['rote', 'Học vẹt'],
-                    ['low', '<70%'],
+                    ['rote', 'Cần tự diễn đạt lại'],
+                    ['low', 'Nắm bài dưới 70%'],
                   ] as Array<[RosterFilter, string]>
                 ).map(([key, label]) => (
                   <button
@@ -431,7 +430,7 @@ function ReportView({
               >
                 {visibleSessions.map((s) => {
                   const isActive = selectedSession?.id === s.id;
-                  const mastery = sessionMastery(s, lesson.checkpoints.length);
+                  const mastery = masteryOf(s, lesson.checkpoints.length);
                   const rote = sessionRoteCount(s);
                   const reviewedCount = Object.keys(s.reviews || {}).length;
                   return (
@@ -454,20 +453,25 @@ function ReportView({
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                         <strong style={{ fontSize: '0.92rem', color: '#0b3b66' }}>{s.name}</strong>
-                        <span className={'badge ' + (mastery >= 70 ? 'green' : 'amber')}>
-                          {mastery}%
+                        <span className={'badge ' + (mastery !== null && mastery >= 70 ? 'green' : 'amber')}>
+                          {mastery === null ? 'Chờ chấm' : `${mastery}%`}
                         </span>
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.76rem', color: '#475569' }}>
                         <span>{s.turns.length} lượt</span>
                         {rote > 0 && (
                           <span style={{ color: '#b45309', fontWeight: 600 }}>
-                            · {rote} học vẹt
+                            · {rote} lần đọc lại lời giảng
                           </span>
                         )}
                         <span style={{ color: reviewedCount > 0 ? '#15803d' : '#64748b' }}>
                           · {reviewedCount > 0 ? `Đã chấm ${reviewedCount}` : 'Chờ chấm'}
                         </span>
+                        {waitingCount(s) > 0 && (
+                          <span style={{ color: '#854d0e', fontWeight: 600 }}>
+                            · {waitingCount(s)} câu chưa ai chấm
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
@@ -510,7 +514,11 @@ function ReportView({
                     </h3>
                     <p className="fine" style={{ margin: '2px 0 0' }}>
                       {selectedSession.userEmail ? `${selectedSession.userEmail} · ` : ''}
-                      Nắm bài {sessionMastery(selectedSession, lesson.checkpoints.length)}% ·{' '}
+                      {(() => {
+                        const mastery = masteryOf(selectedSession, lesson.checkpoints.length);
+                        return mastery === null ? unmarkedName : `Nắm bài ${mastery}%`;
+                      })()}{' '}
+                      ·{' '}
                       {selectedSession.finishedAt
                         ? new Date(selectedSession.finishedAt).toLocaleString('vi-VN')
                         : ''}
@@ -540,7 +548,7 @@ function ReportView({
                       color: '#1e293b',
                     }}
                   >
-                    <strong>Fein nhận xét tổng quan:</strong> {selectedSession.personalReport.aiTakeaway}
+                    <strong>Fein nhận xét tổng quan:</strong> <MathText text={selectedSession.personalReport.aiTakeaway} />
                   </div>
                 )}
 
@@ -641,13 +649,22 @@ function CheckpointReviewCard({
         </div>
         {effectiveStatus && (
           <span className={'badge ' + (effectiveStatus === 'understood' ? 'green' : 'amber')}>
-            <Award size={12} /> {statusNames[effectiveStatus]}
+            <Award size={12} />{' '}
+            {review
+              ? statusNames[effectiveStatus]
+              : last?.unmarked
+                ? unmarkedName
+                : cp.choices?.length
+                  ? effectiveStatus === 'understood'
+                    ? 'Đáp án đúng'
+                    : 'Chọn sai đáp án'
+                  : statusNames[effectiveStatus]}
           </span>
         )}
       </div>
 
       <p style={{ margin: 0, fontSize: '0.84rem', color: '#334155' }}>
-        <strong>Câu hỏi Fein:</strong> {cp.prompt}
+        <strong>Câu hỏi Fein:</strong> <MathText text={cp.prompt} />
       </p>
 
       {turns.length === 0 ? (
@@ -672,12 +689,12 @@ function CheckpointReviewCard({
                 <strong>Học viên (Lượt {i + 1}):</strong> {t.answer}
                 {t.evaluation.roteSuspected && (
                   <span className="badge amber" style={{ marginLeft: 8, fontSize: '0.7rem' }}>
-                    <ShieldAlert size={11} /> Nghi học vẹt ({t.evaluation.transcriptSimilarity ?? 0}%)
+                    <ShieldAlert size={11} /> Giống lời giảng {t.evaluation.transcriptSimilarity ?? 0}%
                   </span>
                 )}
               </div>
               <div className="fine" style={{ fontSize: '0.81rem' }}>
-                <strong>Fein:</strong> {t.evaluation.feedback}
+                <strong>Fein:</strong> <MathText text={t.evaluation.feedback} />
               </div>
             </div>
           ))}

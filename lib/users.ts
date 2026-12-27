@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { findAdminVoiceProfileByEmail } from './fein-voice-profiles';
 import { AppError, db } from './store';
 
@@ -36,12 +37,28 @@ type UserRow = {
   password_hash: string | null;
   salt: string | null;
   created_at: string;
+  email_verified: number;
 };
 
 let usersInitializedDb: ReturnType<typeof db> | undefined;
 
-function hashPassword(password: string, salt: string) {
-  return scryptSync(password, salt, 64).toString('base64url');
+const scryptAsync = promisify(scrypt) as (password: string, salt: string, length: number) => Promise<Buffer>;
+
+/** Off the main thread, so a class signing in at once does not freeze every other request. */
+async function hashPassword(password: string, salt: string) {
+  return (await scryptAsync(password, salt, 64)).toString('base64url');
+}
+
+const SAMPLE_SALT = 'roleflip-hust-seed-salt';
+
+/**
+ * The sample lecturer's password is in the public source code. A database that was once filled with sample data
+ * must not keep that way in on a real server.
+ */
+export function disableSampleAccounts(d: ReturnType<typeof db>): void {
+  d.prepare(
+    'UPDATE users SET password_hash = NULL, salt = NULL, sessions_valid_from = ? WHERE salt = ?',
+  ).run(Date.now(), SAMPLE_SALT);
 }
 
 function usersDb() {
@@ -70,6 +87,11 @@ function usersDb() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS notification_reads (
+      notification_id TEXT NOT NULL,
+      reader TEXT NOT NULL,
+      PRIMARY KEY(notification_id, reader)
+    );
     CREATE TABLE IF NOT EXISTS password_resets (
       user_id TEXT PRIMARY KEY,
       token_hash TEXT UNIQUE NOT NULL,
@@ -79,6 +101,9 @@ function usersDb() {
   const columns = d.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   if (!columns.some((c) => c.name === 'sessions_valid_from')) {
     d.exec('ALTER TABLE users ADD COLUMN sessions_valid_from INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!columns.some((c) => c.name === 'email_verified')) {
+    d.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
   }
 
   const now = '2026-01-15T08:00:00.000Z';
@@ -100,9 +125,10 @@ function usersDb() {
 
   const shouldSeedDemoUsers =
     process.env.ROLEFLIP_SEED_DEMO === '1' || Boolean(process.env.NODE_TEST_CONTEXT);
+  if (!shouldSeedDemoUsers) disableSampleAccounts(d);
   if (shouldSeedDemoUsers) {
-    const seedSalt = 'roleflip-hust-seed-salt';
-    const seedHash = hashPassword('Hust@2026', seedSalt);
+    const seedSalt = SAMPLE_SALT;
+    const seedHash = scryptSync('Hust@2026', seedSalt, 64).toString('base64url');
     ins.run(
       'user-hust-lecturer',
       'giangvien@hust.edu.vn',
@@ -179,14 +205,12 @@ function toPublicUser(row: UserRow): PublicUser {
 export function extractHustMssv(email: string): string | null {
   const clean = email.trim().toLowerCase();
   const [local, domain] = clean.split('@');
-  if (!local || !domain) return null;
+  // Anyone can open lan20231234@gmail.com, so only the university mailbox says who holds a student ID.
+  if (!local || domain !== 'sis.hust.edu.vn') return null;
   const fullMatch = local.match(/(20\d{6,7})/);
   if (fullMatch) return fullMatch[1];
-  if (domain === 'sis.hust.edu.vn') {
-    const shortMatch = local.match(/(\d{2})(\d{4,5})$/);
-    if (shortMatch) return `20${shortMatch[1]}${shortMatch[2]}`;
-  }
-  return null;
+  const shortMatch = local.match(/(\d{2})(\d{4,5})$/);
+  return shortMatch ? `20${shortMatch[1]}${shortMatch[2]}` : null;
 }
 
 function normalizeEmail(raw: unknown): string {
@@ -225,17 +249,58 @@ export function getUserByEmail(email: string): PublicUser | null {
   return row ? toPublicUser(row) : null;
 }
 
-export function registerUser(input: {
+/** Course records use the student ID, or the email address when there is none. */
+export function getUserByStudentId(studentId: string): PublicUser | null {
+  const row = usersDb()
+    .prepare('SELECT * FROM users WHERE mssv = ? OR email = ? LIMIT 1')
+    .get(studentId, studentId.toLowerCase()) as UserRow | undefined;
+  return row ? toPublicUser(row) : null;
+}
+
+/**
+ * Call when Google or Microsoft has just confirmed who owns the mailbox. Registering with a password never
+ * proved that, so whoever typed this address first loses the password and every open session.
+ */
+function claimVerifiedAccount(d: ReturnType<typeof db>, row: UserRow): void {
+  if (row.email_verified) return;
+  if (row.password_hash) {
+    d.prepare(
+      'UPDATE users SET email_verified = 1, password_hash = NULL, salt = NULL, sessions_valid_from = ? WHERE id = ?',
+    ).run(Date.now(), row.id);
+    d.prepare('DELETE FROM password_resets WHERE user_id = ?').run(row.id);
+    row.password_hash = null;
+    row.salt = null;
+  } else {
+    d.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.id);
+  }
+  row.email_verified = 1;
+}
+
+/** The mailbox owner keeps the student ID; an account that only typed it in gives it up. */
+function takeVerifiedMssv(d: ReturnType<typeof db>, email: string): string | null {
+  const mssv = extractHustMssv(email);
+  if (!mssv) return null;
+  const holders = d.prepare('SELECT id, email, email_verified FROM users WHERE mssv = ? AND email <> ?').all(mssv, email) as Array<{
+    id: string;
+    email: string;
+    email_verified: number;
+  }>;
+  if (holders.some((h) => h.email_verified && extractHustMssv(h.email) === mssv)) return null;
+  for (const holder of holders) d.prepare('UPDATE users SET mssv = NULL WHERE id = ?').run(holder.id);
+  return mssv;
+}
+
+export async function registerUser(input: {
   email: unknown;
   password: unknown;
   name: unknown;
   role?: unknown;
   mssv?: unknown;
-}): PublicUser {
+}): Promise<PublicUser> {
   const email = normalizeEmail(input.email);
   const password = String(input.password || '');
-  if (password.length < 6 || password.length > 128) {
-    throw new AppError('Mật khẩu cần có ít nhất 6 ký tự.', 400);
+  if (password.length < 8 || password.length > 128) {
+    throw new AppError('Mật khẩu cần có từ 8 đến 128 ký tự.', 400);
   }
   const name = String(input.name || '').trim();
   if (name.length < 2 || name.length > 80) {
@@ -247,6 +312,8 @@ export function registerUser(input: {
     throw new AppError('Email này dành cho quản trị viên. Vui lòng bấm “Tiếp tục với Google”.', 403);
   }
   const role: UserRole = input.role === 'teacher' ? 'teacher' : 'student';
+  const salt = randomBytes(16).toString('base64url');
+  const passwordHash = await hashPassword(password, salt);
   const d = usersDb();
   const existing = d.prepare('SELECT password_hash FROM users WHERE email = ?').get(email) as
     | { password_hash: string | null }
@@ -278,8 +345,6 @@ export function registerUser(input: {
         ? 'gmail'
         : 'email';
 
-  const salt = randomBytes(16).toString('base64url');
-  const passwordHash = hashPassword(password, salt);
   const id = randomUUID();
   const createdAt = new Date().toISOString();
 
@@ -307,11 +372,13 @@ export function createPasswordReset(emailInput: unknown): { email: string; name:
   return { email: user.email, name: user.name, token };
 }
 
-export function resetPasswordWithToken(tokenInput: unknown, passwordInput: unknown): void {
+export async function resetPasswordWithToken(tokenInput: unknown, passwordInput: unknown): Promise<void> {
   const password = String(passwordInput || '');
   if (password.length < 8 || password.length > 128) {
     throw new AppError('Mật khẩu cần có từ 8 đến 128 ký tự.', 400);
   }
+  const salt = randomBytes(16).toString('base64url');
+  const passwordHash = await hashPassword(password, salt);
   const d = usersDb();
   const row = d
     .prepare('DELETE FROM password_resets WHERE token_hash = ? RETURNING user_id, expires_at')
@@ -319,13 +386,10 @@ export function resetPasswordWithToken(tokenInput: unknown, passwordInput: unkno
   if (!row || row.expires_at < Date.now()) {
     throw new AppError('Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.', 400);
   }
-  const salt = randomBytes(16).toString('base64url');
-  d.prepare('UPDATE users SET password_hash = ?, salt = ?, sessions_valid_from = ? WHERE id = ?').run(
-    hashPassword(password, salt),
-    salt,
-    Date.now(),
-    row.user_id,
-  );
+  // The token arrived by email, so its holder owns the mailbox.
+  d.prepare(
+    'UPDATE users SET password_hash = ?, salt = ?, sessions_valid_from = ?, email_verified = 1 WHERE id = ?',
+  ).run(passwordHash, salt, Date.now(), row.user_id);
 }
 
 /** False for sessions opened before the last password reset. */
@@ -336,9 +400,9 @@ export function isUserSessionCurrent(userId: string, issuedAt: number): boolean 
   return Boolean(row && issuedAt >= row.sessions_valid_from);
 }
 
-export function loginWithPassword(emailInput: unknown, passwordInput: unknown): PublicUser {
+export async function loginWithPassword(emailInput: unknown, passwordInput: unknown): Promise<PublicUser> {
   const email = normalizeEmail(emailInput);
-  const password = String(passwordInput || '');
+  const password = String(passwordInput || '').slice(0, 1024);
   if (!password) throw new AppError('Vui lòng nhập mật khẩu.', 400);
 
   const row = usersDb().prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
@@ -351,7 +415,7 @@ export function loginWithPassword(emailInput: unknown, passwordInput: unknown): 
       401,
     );
   }
-  const actual = Buffer.from(hashPassword(password, row.salt));
+  const actual = Buffer.from(await hashPassword(password, row.salt));
   const expected = Buffer.from(row.password_hash);
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     throw new AppError('Email hoặc mật khẩu chưa đúng.', 401);
@@ -359,44 +423,27 @@ export function loginWithPassword(emailInput: unknown, passwordInput: unknown): 
   return toPublicUser(row);
 }
 
+/** Only for an address that Google has already verified. See lib/oauth.ts. */
 export async function loginWithGmail(input: {
   email?: unknown;
   name?: unknown;
   role?: unknown;
-  idToken?: unknown;
 }): Promise<PublicUser> {
-  let email = '';
-  let verifiedName = '';
-
-  if (typeof input.idToken === 'string' && input.idToken.trim()) {
-    const res = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(input.idToken.trim())}`,
-      { signal: AbortSignal.timeout(8000), cache: 'no-store' },
-    ).catch(() => null);
-    if (!res || !res.ok) {
-      throw new AppError('Không xác thực được phiên Google. Vui lòng thử lại.', 401);
-    }
-    const payload = (await res.json()) as Record<string, string>;
-    if (
-      process.env.GOOGLE_CLIENT_ID &&
-      payload.aud &&
-      payload.aud !== process.env.GOOGLE_CLIENT_ID
-    ) {
-      throw new AppError('Google Client ID không khớp cấu hình máy chủ.', 401);
-    }
-    email = normalizeEmail(payload.email);
-    verifiedName = payload.name || '';
-  } else {
-    email = normalizeEmail(input.email);
-    if (!email.endsWith('@gmail.com') && !email.endsWith('@googlemail.com')) {
-      throw new AppError('Đăng nhập Gmail chỉ chấp nhận địa chỉ @gmail.com.', 400);
-    }
+  const email = normalizeEmail(input.email);
+  if (!email.endsWith('@gmail.com') && !email.endsWith('@googlemail.com')) {
+    throw new AppError('Đăng nhập Gmail chỉ chấp nhận địa chỉ @gmail.com.', 400);
   }
+  return loginWithVerifiedGoogleEmail({ ...input, email });
+}
 
+/** Gmail or a Google Workspace address on any domain, already verified by Google. */
+export function loginWithVerifiedGoogleEmail(input: { email: unknown; name?: unknown; role?: unknown }): PublicUser {
+  const email = normalizeEmail(input.email);
   const matchedAdmin = findAdminVoiceProfileByEmail(email);
   const d = usersDb();
   const existing = d.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
   if (existing) {
+    claimVerifiedAccount(d, existing);
     if (matchedAdmin && existing.role !== 'admin') {
       d.prepare('UPDATE users SET role = ? WHERE id = ?').run('admin', existing.id);
       existing.role = 'admin';
@@ -408,11 +455,11 @@ export async function loginWithGmail(input: {
   }
 
   const id = randomUUID();
-  const name = inferDisplayName(email, verifiedName || input.name || matchedAdmin?.fullName);
+  const name = inferDisplayName(email, input.name || matchedAdmin?.fullName);
   const role: UserRole = matchedAdmin ? 'admin' : input.role === 'teacher' ? 'teacher' : 'student';
   const createdAt = new Date().toISOString();
   d.prepare(
-    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)',
+    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 1)',
   ).run(id, email, name, role, 'gmail', null, createdAt);
   return { id, email, name, role, provider: 'gmail', mssv: null, createdAt };
 }
@@ -434,14 +481,15 @@ export function loginWithHustSso(input: {
   }
 
   const provider: AuthProvider = isSis ? 'sis_sso' : 'hust_sso';
-  const mssv = extractHustMssv(email);
   const requestedRole: UserRole | undefined =
     input.role === 'teacher' ? 'teacher' : input.role === 'student' ? 'student' : undefined;
   const defaultRole: UserRole = isSis ? 'student' : 'teacher';
 
   const d = usersDb();
   const existing = d.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+  const mssv = takeVerifiedMssv(d, email);
   if (existing) {
+    claimVerifiedAccount(d, existing);
     const nextRole = existing.role === 'admin' ? 'admin' : (requestedRole ?? existing.role);
     const nextMssv = existing.mssv || mssv;
     if (nextRole !== existing.role || nextMssv !== existing.mssv) {
@@ -457,7 +505,7 @@ export function loginWithHustSso(input: {
   const role = requestedRole ?? defaultRole;
   const createdAt = new Date().toISOString();
   d.prepare(
-    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)',
+    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 1)',
   ).run(id, email, name, role, provider, mssv, createdAt);
 
   return { id, email, name, role, provider, mssv, createdAt };
@@ -489,23 +537,31 @@ export function createNotification(input: {
   };
 }
 
+const BROADCAST = 'teacher:broadcast';
+
+/** Lecturers who signed in with the shared code have no account, so they share one read mark. */
+function notificationReader(userId: string | null): string {
+  return userId ?? 'teacher:shared';
+}
+
 export function listNotificationsFor(userId: string | null, teacherAccess: boolean): UserNotification[] {
   const d = usersDb();
   const targets: string[] = [];
   if (userId) targets.push(userId);
-  if (teacherAccess) targets.push('teacher:broadcast');
+  if (teacherAccess) targets.push(BROADCAST);
   if (!targets.length) return [];
 
   const placeholders = targets.map(() => '?').join(', ');
   const rows = d
     .prepare(
-      `SELECT id, user_id, title, body, href, kind, read, created_at
+      `SELECT id, user_id, title, body, href, kind, created_at,
+         read OR EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = notifications.id AND r.reader = ?) AS read
        FROM notifications
        WHERE user_id IN (${placeholders})
        ORDER BY created_at DESC
        LIMIT 30`,
     )
-    .all(...targets) as Array<{
+    .all(notificationReader(userId), ...targets) as Array<{
     id: string;
     user_id: string;
     title: string;
@@ -534,19 +590,15 @@ export function markNotificationsRead(
   notificationId?: string,
 ) {
   const d = usersDb();
-  const targets: string[] = [];
-  if (userId) targets.push(userId);
-  if (teacherAccess) targets.push('teacher:broadcast');
-  if (!targets.length) return;
-
-  const placeholders = targets.map(() => '?').join(', ');
-  if (notificationId) {
+  const only = notificationId ?? null;
+  if (userId) {
+    d.prepare('UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0 AND id = COALESCE(?, id)').run(userId, only);
+  }
+  if (teacherAccess) {
+    // One lecturer reading a shared notice must not hide it from the others.
     d.prepare(
-      `UPDATE notifications SET read = 1 WHERE id = ? AND user_id IN (${placeholders})`,
-    ).run(notificationId, ...targets);
-  } else {
-    d.prepare(`UPDATE notifications SET read = 1 WHERE user_id IN (${placeholders})`).run(
-      ...targets,
-    );
+      `INSERT OR IGNORE INTO notification_reads (notification_id, reader)
+       SELECT id, ? FROM notifications WHERE user_id = ? AND id = COALESCE(?, id)`,
+    ).run(notificationReader(userId), BROADCAST, only);
   }
 }

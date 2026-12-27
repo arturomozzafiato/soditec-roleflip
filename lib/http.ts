@@ -1,4 +1,4 @@
-import { restoreDatabaseFromR2IfNeeded } from './db-cloud-sync';
+import { noteDatabaseWrites, restoreDatabaseFromR2IfNeeded } from './db-cloud-sync';
 import { AppError } from './store';
 export async function route<T>(fn: () => Promise<T>) {
   try {
@@ -17,7 +17,15 @@ export async function route<T>(fn: () => Promise<T>) {
         : { error: err instanceof AppError ? err.message : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.' },
       { status: err instanceof AppError ? err.status : 500 },
     );
+  } finally {
+    noteDatabaseWrites();
   }
+}
+/** The reason to show the reader. Anything we did not write ourselves goes to the log instead. */
+export function publicMessage(error: unknown, fallback: string): string {
+  if (error instanceof AppError) return error.message;
+  console.error('[RoleFlip]', error);
+  return fallback;
 }
 export async function body(req: Request) {
   let value;

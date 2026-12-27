@@ -1,7 +1,7 @@
 import { requireTeacher } from '@/lib/auth';
 import { body, route, type Context } from '@/lib/http';
 import { getLesson, saveLesson, saveTeacherEditedLesson } from '@/lib/store';
-import { parseLesson } from '@/lib/validation';
+import { parseLesson, requireRecordedVoice } from '@/lib/validation';
 import { vbeeSpeaking } from '@/lib/vbee';
 import { prepareQuestionAudio } from '@/lib/vbee-preview';
 export function GET(_: Request, { params }: Context) {
@@ -17,6 +17,7 @@ export function PUT(req: Request, { params }: Context) {
     const raw = await body(req);
     const parsed = parseLesson(raw, id);
     const existing = getLesson(id);
+    if (parsed.published && !existing.published) requireRecordedVoice(parsed);
     const lesson =
       raw.allowPublishedEdit === true && existing.published
         ? saveTeacherEditedLesson(parsed)

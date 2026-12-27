@@ -7,5 +7,5 @@ const sources: Record<Evaluation['engine'], string> = {
 };
 
 export function assessmentSource(result: Evaluation) {
-  return sources[result.engine];
+  return result.unmarked ? 'Chưa chấm tự động' : sources[result.engine];
 }

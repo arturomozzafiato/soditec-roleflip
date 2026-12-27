@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BookOpenCheck, Database, Layers, Mic, Sparkles, UsersRound, Video } from 'lucide-react';
@@ -9,9 +9,9 @@ const tabs = [
   { href: '/teacher', label: 'Bài giảng & Báo cáo', icon: Video, exact: true },
   { href: '/teacher/ai-course', label: 'Tạo khoá học AI (PDF)', icon: Sparkles, exact: false },
   { href: '/teacher/voice-studio', label: 'Phòng thu Giọng AI', icon: Mic, exact: false },
-  { href: '/teacher/studio', label: 'CMS Studio', icon: Layers, exact: false },
+  { href: '/teacher/studio', label: 'Soạn khoá học', icon: Layers, exact: false },
   { href: '/teacher/libraries', label: 'Ngân hàng câu hỏi', icon: Database, exact: false },
-  { href: '/teacher/instructor', label: 'Quản lý lớp & Thi', icon: UsersRound, exact: false },
+  { href: '/teacher/instructor', label: 'Quản lý lớp & thi', icon: UsersRound, exact: false },
 ];
 
 export default function TeacherNav({
@@ -22,7 +22,17 @@ export default function TeacherNav({
   studentViewHref?: string;
 } = {}) {
   const path = usePathname();
+  const strip = useRef<HTMLElement>(null);
   const [liveCourseId, setLiveCourseId] = useState(courseId || '');
+
+  // On a phone the six tabs scroll sideways: start where the open one can be seen.
+  useEffect(() => {
+    const nav = strip.current;
+    const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !current) return;
+    const offset = current.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    nav.scrollLeft += offset - (nav.clientWidth - current.offsetWidth) / 2;
+  }, [path]);
 
   useEffect(() => {
     setLiveCourseId(courseId || '');
@@ -45,7 +55,7 @@ export default function TeacherNav({
 
   return (
     <div className="sd-teacher-subnav">
-      <nav className="sd-teacher-pills" aria-label="Công cụ giảng viên">
+      <nav ref={strip} className="sd-teacher-pills" aria-label="Công cụ giảng viên">
         {tabs.map(({ href, label, icon: Icon, exact }) => {
           const active = exact ? path === href : path.startsWith(href);
           return (

@@ -5,6 +5,7 @@ import { demo } from '@/lib/demo';
 import Editor from '@/components/Editor';
 import Login from '@/components/Login';
 import { notFound } from 'next/navigation';
+export const metadata = { title: 'Chỉnh sửa bài học' };
 export default async function Edit({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   await requireAuthenticatedPage('/teacher/edit/' + encodeURIComponent(id));

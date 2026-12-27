@@ -88,7 +88,7 @@ export default function DashboardClient({
   return (
     <div className="sd-course-grid">
       {items.map(({ course, enrollment, progressPercent }) => {
-        const startLabel = new Date(course.startDate).toLocaleDateString('vi-VN');
+        const startLabel = new Date(course.startDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
         return (
           <article className="sd-course-card" key={course.id}>
             <div className="sd-course-thumb">
@@ -108,7 +108,7 @@ export default function DashboardClient({
                 </span>
                 <span className={'sd-chip ' + (enrollment.track === 'honor' ? 'emerald' : 'amber')}>
                   <Award size={12} />
-                  {enrollment.track === 'honor' ? 'Honor · Chứng chỉ' : 'Audit · Dự thính'}
+                  {enrollment.track === 'honor' ? 'Hệ chứng nhận' : 'Dự thính'}
                 </span>
               </div>
             </div>

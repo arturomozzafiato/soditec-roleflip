@@ -26,6 +26,9 @@ export async function prepareQuestionAudio(text: string) {
   const job = (async () => {
     const response = await vbeeAudio(text,AbortSignal.timeout(45000));
     const data = Buffer.from(await response.arrayBuffer());
+    // A stand-in voice or an empty clip would otherwise be replayed under this question forever.
+    const provider = response.headers.get('x-tts-provider') || '';
+    if (!data.byteLength || (customVoiceUrl() ? !provider.startsWith('custom-') : provider !== 'vbee')) return data;
     await mkdir(dir,{recursive:true});
     const tmp = path+'.'+randomUUID()+'.tmp';
     try { await writeFile(tmp,data); await rename(tmp,path); }

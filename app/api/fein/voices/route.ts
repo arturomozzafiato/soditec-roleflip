@@ -11,7 +11,14 @@ export function GET() {
     await restoreDatabaseFromR2IfNeeded();
     return {
       defaultVoiceId: DEFAULT_FEIN_VOICE_ID,
-      voices: listAllVoiceProfilesSummary(),
+      // Public route: no email addresses.
+      voices: listAllVoiceProfilesSummary().map(({ id, shortName, pickerLabel, gender, hasCustomVoiceReady }) => ({
+        id,
+        shortName,
+        pickerLabel,
+        gender,
+        hasCustomVoiceReady,
+      })),
     };
   });
 }

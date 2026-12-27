@@ -5,6 +5,7 @@ import Login from '@/components/Login';
 import TeacherNav from '@/components/lms/TeacherNav';
 import LibrariesClient from '@/components/lms/LibrariesClient';
 
+export const metadata = { title: 'Ngân hàng câu hỏi' };
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherLibrariesPage() {

@@ -17,13 +17,17 @@ import {
 } from './google-transcript';
 
 import { getDataDirectory } from './store';
+import { getR2Config, r2PutObject } from './cloud-storage';
 
 const MiB = 1024 * 1024;
-const videoLimit = 200 * MiB;
 const pdfLimit = 12 * MiB;
 const transcriptLimit = 250_000;
 const providerLimit = 25_000_000;
-export const ingestLimit = videoLimit + pdfLimit + MiB;
+/** Cloud Run refuses request bodies over 32 MiB before they reach this app. */
+const requestLimit = process.env.K_SERVICE ? 31 * MiB : 213 * MiB;
+export const videoLimitMb = process.env.K_SERVICE ? 30 : 200;
+const videoLimit = videoLimitMb * MiB;
+export const ingestLimit = requestLimit;
 export const voiceLimit = 8 * MiB;
 export const mediaDirectory = () =>
   path.resolve(process.env.ROLEFLIP_DATA_DIR || getDataDirectory(), 'media');
@@ -411,7 +415,8 @@ export async function ingestLesson(form: FormData) {
   const file = upload instanceof File && upload.size ? upload : null;
   if (Boolean(youtube) === Boolean(file))
     throw new IngestError('Chọn một video MP4 hoặc một liên kết YouTube.');
-  if (file && file.size > videoLimit) throw new IngestError('Video MP4 tối đa 200 MB.', 413);
+  if (file && file.size > videoLimit)
+    throw new IngestError(`Video MP4 tối đa ${videoLimitMb} MB. Với video dài hơn, hãy dùng liên kết YouTube.`, 413);
   const rawDuration = String(form.get('duration') || '').trim();
   let duration = rawDuration ? Number(rawDuration) : null;
   if (duration !== null && (!Number.isFinite(duration) || duration <= 0))
@@ -512,6 +517,12 @@ export async function ingestLesson(form: FormData) {
         'Không tìm thấy đoạn nói có mốc. Hãy dán lời giảng trước khi tiếp tục.',
         422,
       );
+    if (file && stored && getR2Config()) {
+      // The server's own disk is emptied at every restart, so a video that stays there is lost.
+      await r2PutObject('media/' + path.basename(stored), Buffer.from(await file.arrayBuffer()), 'video/mp4').catch(() => {
+        throw new IngestError('Chưa lưu được video lên kho lưu trữ. Hãy thử lại sau ít phút.', 502);
+      });
+    }
     return { video, segments, slides, duration, warnings };
   } catch (error) {
     if (stored) await rm(stored, { force: true });

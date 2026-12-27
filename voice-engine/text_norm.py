@@ -657,6 +657,9 @@ def _verbalize_bilingual(s: str) -> str:
     s = re.sub(r"(?<![A-Za-zÀ-ỹ0-9-])([A-Za-zôÔơƠ])(?![A-Za-zÀ-ỹ0-9-])", _single_var, s)
     s = re.sub(r"\(\s*", ", ", s)
     s = re.sub(r"\s*\)", ", ", s)
+    # A comparison is part of the sentence. A bare bracket, as in a tag, is not.
+    s = re.sub(r"(?<=[\w)\]%])\s*<\s*(?=[\w(+-])", " nhỏ hơn " if vi else " less than ", s)
+    s = re.sub(r"(?<=[\w)\]%])\s*>\s*(?=[\w(+-])", " lớn hơn " if vi else " greater than ", s)
     s = re.sub(r"[*#_~`|\\<>]", " ", s)
     return s
 

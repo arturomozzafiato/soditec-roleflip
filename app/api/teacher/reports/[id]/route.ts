@@ -29,7 +29,7 @@ export function POST(req: Request, { params }: Context) {
     const lesson = getLesson(id);
     const aiInsight = await analyzeClassReport(lesson, overview);
     const enriched = { ...overview, aiInsight };
-    saveOverview(id, sample, enriched);
+    saveOverview(id, sample, overview, enriched);
     return { overview: enriched };
   });
 }

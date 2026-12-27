@@ -75,7 +75,7 @@ Hệ thống được thiết kế theo kiến trúc **Serverless & Scale-to-Zer
 
 | Nhóm phân hệ | Sinh viên (`student`) | Giảng viên (`teacher`) | Quản trị / Studio (`admin`) |
 | :--- | :--- | :--- | :--- |
-| **Xác thực & Định danh** | Gmail OAuth, Email/Mật khẩu, HUST Microsoft SSO (`@sis.hust.edu.vn` tự nhận MSSV) | `@hust.edu.vn` SSO hoặc Mã Giảng viên (`ROLEFLIP_TEACHER_CODE`) | 4 mã Admin băm SHA-256 hoặc Gmail chính chủ (`minh`, `linh`, `hoang`, `vy`) |
+| **Xác thực & Định danh** | Gmail OAuth, Email/Mật khẩu, HUST Microsoft SSO (`@sis.hust.edu.vn` tự nhận MSSV) | `@hust.edu.vn` SSO hoặc Mã Giảng viên (`ROLEFLIP_TEACHER_CODE`) | Gmail chính chủ hoặc mã Admin trong Secret Manager (`ROLEFLIP_ADMIN_CODE`) (`minh`, `linh`, `hoang`, `vy`) |
 | **Sâu Fein Toàn cục (Mọi trang)** | Nút Sâu Fein góc phải / Hero: Liquid Glass chat dock, auto-mic `0.5s`, 144 viseme lip-sync 60fps, chọn 4 giọng, điều hướng bằng giọng nói (MCP Web Actions) | Điều hướng nhanh bằng giọng nói tới `/teacher/ai-course`, `/teacher/instructor`, `/teacher/voice-studio` | Chuyển nhanh phòng thu và kiểm thử giọng trực tiếp |
 | **Học tập & Bảng trắng 60fps** | Xem bảng trắng vẽ từng nét 60fps; click vào công thức/dòng chữ để tua âm thanh; 3 loại Checkpoint; Sửa câu nói; Cầu nối tiên quyết; Co-Draw bút đỏ | Tạo thủ công (`/teacher/new`) hoặc Tạo tự động từ Syllabus PDF (`/teacher/ai-course`) | — |
 | **Chỉnh sửa sau xuất bản** | Học luôn phiên bản mới nhất | Sửa từng bảng, đổi layout (`illustration`, `graph`, `diagram_graph`, `flow`, `compare`, `code`, `notes`), sửa lời thoại & **Regenerate Video/Audio** (tận dụng R2 cache) | — |
@@ -143,7 +143,7 @@ Hệ thống được thiết kế theo kiến trúc **Serverless & Scale-to-Zer
 
 ### Phần C: Dành cho Quản trị viên (Admin) — Phòng thu Giọng AI 4 Hồ sơ (`/teacher/voice-studio`)
 
-1. **Truy cập bảo mật:** Chỉ 4 thành viên đội thi (`minh`, `linh`, `hoang`, `vy`) đăng nhập bằng Gmail chính chủ hoặc mã Admin riêng mới mở được `/teacher/voice-studio` (người dùng khác bị chặn `403` bởi `<AdminGate />`).
+1. **Truy cập bảo mật:** Chỉ 4 thành viên đội thi (`minh`, `linh`, `hoang`, `vy`) đăng nhập bằng Gmail chính chủ, hoặc người có mã Admin, mới mở được `/teacher/voice-studio` (người dùng khác bị chặn `403` bởi `<AdminGate />`).
 2. **Thu âm chuẩn Studio 48kHz:**
    - Cắm micro USB (hệ thống tự nhận diện `Maono PD200X` qua `classifyMicrophoneLabel`).
    - Đọc theo 5 nhóm kịch bản (bao gồm mục **Special Notation 15 phút** luyện số `1000`, mã môn `MI1144E`, biểu thức `ax + b = 0`).

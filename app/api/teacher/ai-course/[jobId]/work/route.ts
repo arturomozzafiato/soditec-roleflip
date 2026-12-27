@@ -23,6 +23,15 @@ export const maxDuration = 300;
 
 type Ctx = { params: Promise<{ jobId: string }> };
 
+function findJob(jobId: string) {
+  try {
+    return getCourseJob(jobId);
+  } catch (error) {
+    if (error instanceof AppError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /**
  * Long-lived Cloud Run worker slice:
  * Keeps an active HTTP request open for up to 40s per slice so Google Cloud Run allocates 100% unthrottled CPU
@@ -52,15 +61,18 @@ export function POST(req: Request, { params }: Ctx) {
         if (action !== 'work' && isRunning(job.status)) await enqueueCourseTask(jobId);
         return { job };
       }
-      const currentJob = getCourseJob(jobId);
+      const currentJob = findJob(jobId);
+      // A deleted job is done. An error would make the task queue send it again and again.
+      if (!currentJob) return { gone: true };
       // Only hold GPU warm during planning/scripting; once voicing is active, real TTS traffic keeps GPUs warm without stealing concurrency slots.
       if (currentJob.status === 'planning' || currentJob.status === 'scripting') {
         holdGpuForCourseQueue();
       }
       ensureCourseJobRunning(jobId);
       await Promise.race([waitForCourseJob(jobId), delay(240_000, undefined, { ref: false })]);
-      const job = getCourseJob(jobId);
+      const job = findJob(jobId);
       await flushDatabaseCloudSyncNow(true);
+      if (!job) return { gone: true };
       if (isRunning(job.status)) throw new AppError('Khóa học vẫn đang được xử lý.', 409);
       return { job };
     }

@@ -392,7 +392,7 @@ export async function vbeeAudio(
               'Content-Type': customRes.headers.get('content-type') || 'audio/mpeg',
               'Cache-Control': 'private, no-store',
               'X-TTS-Provider': opts?.stream ? 'custom-bilingual-stream' : 'custom-bilingual',
-              'X-Fein-Voice-Id': targetVoiceId,
+              'X-Fein-Voice-Id': customRes.headers.get('X-Fein-Voice-Id') || targetVoiceId,
             },
           });
         }
@@ -438,20 +438,29 @@ export async function vbeeAudio(
       parts.map(async (part) => {
         let partData: Buffer | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const response = await fetch('https://api.vbee.vn/v1/tts', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + credentials.token,
-              'App-Id': credentials.appId,
-            },
-            body: JSON.stringify({ text: part, mode: 'sync', outputFormat: 'mp3', voiceCode }),
-            signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]),
-          });
+          let response: Response;
+          let data: Buffer;
+          try {
+            response = await fetch('https://api.vbee.vn/v1/tts', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + credentials.token,
+                'App-Id': credentials.appId,
+              },
+              body: JSON.stringify({ text: part, mode: 'sync', outputFormat: 'mp3', voiceCode }),
+              signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]),
+            });
+            data = Buffer.from(await response.arrayBuffer());
+          } catch (error) {
+            // A dropped connection or a slow answer deserves another try. A cancelled request does not.
+            if (signal.aborted || attempt === 2) throw error;
+            await delay(1200 * (attempt + 1), undefined, { signal });
+            continue;
+          }
 
           const ct = response.headers.get('content-type') || '';
           if (response.ok && !ct.includes('json')) {
-            const data = Buffer.from(await response.arrayBuffer());
             if (data.byteLength > 0) {
               if (parts.length > 1 && data.byteLength >= 64) {
                 const cleaned = inspectAndCleanMp3(data);
@@ -462,8 +471,7 @@ export async function vbeeAudio(
               break;
             }
           } else {
-            const errText = await response.text().catch(() => '');
-            if (/insufficient\s+credits|out\s+of\s+credits|quota/i.test(errText)) {
+            if (/insufficient\s+credits|out\s+of\s+credits|quota/i.test(data.toString('utf8'))) {
               if (!isUnitTestMock) markVbeeCreditsExhausted();
               throw new VbeeQuotaError();
             }

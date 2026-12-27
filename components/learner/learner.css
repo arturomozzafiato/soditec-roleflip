@@ -641,8 +641,58 @@
   margin-top: 2px;
 }
 
+.rf-learner .rf-outline-jump {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.rf-learner .rf-outline-jump:hover strong {
+  color: var(--rf-blue);
+  text-decoration: underline;
+}
+
 .rf-start-over {
   justify-self: center;
+}
+
+.rf-load-skeleton {
+  display: grid;
+  gap: 12px;
+  /* Not a share of the frame around it, which is only as wide as its content. */
+  width: min(560px, calc(100vw - 72px));
+  margin: 0 auto;
+  padding: 24px 0;
+  color: var(--rf-muted);
+  text-align: center;
+}
+
+.rf-load-skeleton i {
+  display: block;
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e3eaf3 25%, #f3f6fb 50%, #e3eaf3 75%);
+  background-size: 200% 100%;
+  animation: rf-skeleton 1.4s linear infinite;
+}
+
+.rf-load-skeleton i:first-of-type {
+  height: 180px;
+  border-radius: 16px;
+}
+
+.rf-load-skeleton i:last-of-type {
+  width: 60%;
+}
+
+@keyframes rf-skeleton {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
 }
 
 /* Transcript & Study Report */
@@ -855,6 +905,10 @@
   pointer-events: auto;
 }
 
+.rf-player-card {
+  scroll-margin-top: 78px;
+}
+
 .rf-dock-card {
   width: 100%;
   min-width: 0;
@@ -1005,7 +1059,23 @@
   justify-self: start;
 }
 
-.rf-your-message {
+/* All three ways to answer stay in view on a phone: the last one is the way out without a microphone. */
+.rf-learner .rf-input-modes > * {
+  font-size: 0.84rem;
+}
+@media (max-width: 480px) {
+  .rf-learner .rf-input-modes {
+    display: flex;
+    width: 100%;
+  }
+  .rf-learner .rf-input-modes > [role='radio'] {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+  }
+}
+
+/* Two classes, because `.rf-learner p` gives every paragraph the dark colour around it. */
+.rf-learner .rf-your-message {
   background: var(--rf-blue);
   color: #ffffff;
   border-bottom-right-radius: 5px;
@@ -1235,12 +1305,98 @@
     width: min(100% - 24px, 760px);
     padding-top: 16px;
   }
+  /* One column whose parts are all siblings, so the board can stay on screen beside the parts below it. */
   .rf-study-grid {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 16px;
+  }
+  .rf-study-main,
+  .rf-study-aside {
+    display: contents;
+  }
+  .rf-study-grid :is(.rf-study-main, .rf-study-aside) > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .rf-player-card {
+    scroll-margin-top: 84px;
   }
   .rf-caption-panel ol {
     max-height: none;
+  }
+
+  /* While the learner answers Fein: the board, then the conversation, then the rest. */
+  .rf-study-grid[data-asking] :is(.rf-study-main, .rf-study-aside) > * {
+    order: 2;
+  }
+  .rf-study-grid[data-asking] .rf-prereq-return-banner {
+    order: 0;
+  }
+  .rf-study-grid[data-asking] .rf-study-main > .rf-player-card {
+    order: 0;
+  }
+  .rf-study-grid[data-asking] .rf-study-aside > .rf-fein-dock {
+    order: 1;
+  }
+}
+
+/* The board stays at the top while the answer is written under it. Not on a phone held sideways: no room. */
+@media (max-width: 960px) and (min-height: 560px) {
+  body:has(.rf-study-grid[data-asking]) .sd-header {
+    position: relative;
+  }
+  .rf-study-grid[data-asking] .rf-player-card {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    width: min(100%, 62svh);
+    align-self: center;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    box-shadow: 0 12px 26px rgba(11, 59, 102, 0.18);
+  }
+  .rf-study-grid[data-asking] .rf-wb-stage {
+    border-radius: 0 !important;
+  }
+  .rf-study-grid[data-asking] .rf-wb-board {
+    max-height: 27svh;
+  }
+  .rf-study-grid[data-asking] :is(.rf-wb-chapters, .rf-marker-track, .rf-film-footer, .rf-checkpoint-playback label),
+  .rf-study-grid[data-asking] .rf-wb-stage:not([data-playing]) .rf-wb-caption {
+    display: none !important;
+  }
+  .rf-study-grid[data-asking] .rf-checkpoint-playback {
+    padding: 0 14px;
+  }
+  /* Nothing to pause while the board stands still. */
+  .rf-study-grid[data-asking] .rf-player-card:has(.rf-wb-stage:not([data-playing])) .rf-clip-pause {
+    display: none;
+  }
+  .rf-study-grid[data-asking] :is(textarea, .rf-choice) {
+    scroll-margin-top: 44svh;
+  }
+}
+/* On a phone the pinned board keeps one row of controls: play, the time and the slider. */
+@media (max-width: 620px) and (min-height: 560px) {
+  .rf-study-grid[data-asking] .rf-wb-controls > :not(:first-child):not(span):not(.rf-wb-seek) {
+    display: none;
+  }
+  .rf-study-grid[data-asking] .rf-wb-controls > .rf-wb-seek {
+    flex: 1 1 80px !important;
+    order: 0 !important;
+  }
+}
+@media (max-width: 960px) and (min-width: 621px) and (min-height: 560px) {
+  .rf-study-grid[data-asking] .rf-wb-board {
+    max-height: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .rf-player-card {
+    scroll-margin-top: 12px;
   }
 }
 
@@ -1248,6 +1404,28 @@
   .rf-dock-card {
     width: 100%;
     max-height: none;
+  }
+  /* Once the lesson is open its first screen belongs to the board. */
+  .rf-lesson-heading[data-started] .rf-subtitle,
+  .rf-metadata[data-started] {
+    display: none;
+  }
+  .rf-dialog-body .sd-fein-chat-stage {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 10px;
+    padding: 4px 12px;
+  }
+  .rf-dialog-body .sd-fein-chat-stage-actor {
+    zoom: 0.6;
+  }
+  /* The microphone button under it does the same, and without this row the answer box is on screen at once. */
+  .rf-study-grid[data-asking] .rf-dialog-body :is(.sd-fein-chat-stage-idle, .sd-fein-chat-stage-sleeping) {
+    display: none;
+  }
+  .rf-dialog-body .sd-fein-wake-bar {
+    grid-column: 1 / -1;
   }
   .rf-report-stats {
     gap: 6px;
@@ -1274,9 +1452,28 @@
 .rf-slide-strip-pill {
   flex: 0 0 auto;
   white-space: nowrap;
-  max-width: 210px;
+  max-width: min(340px, 80vw);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .rf-learner :is(.rf-primary, .rf-secondary, .rf-next-marker, .rf-help-pill, .rf-slide-strip-pill, .rf-modes button, .rf-caption-panel li button) {
+    min-height: 44px;
+  }
+  .rf-learner .rf-text-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+  }
+  .rf-learner .rf-replay {
+    width: 44px;
+    height: 44px;
+  }
+  .rf-learner input[type='range'] {
+    height: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

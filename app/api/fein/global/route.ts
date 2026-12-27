@@ -11,6 +11,7 @@ import { DEFAULT_FEIN_VOICE_ID, type FeinVoiceId } from '@/lib/fein-voice-profil
 import {
   FEIN_SITE_MAP_PROMPT,
   inferInstantWebActions,
+  isWebCommand,
   sanitizeFeinActions,
   type FeinWebAction,
 } from '@/lib/fein-web-agent';
@@ -124,7 +125,7 @@ QUY TẮC TRẢ LỜI 2 TẦNG TỨC THÌ (lead + detail):
 - "lead": BẮT BUỘC là 1 câu mở đầu ĐỘC LẬP, HOÀN CHỈNH, thật gọn (chỉ 5 đến 9 chữ, kết thúc bằng dấu chấm "." hoặc chấm than "!"), đi thẳng vào trọng tâm câu trả lời để GPU phát tiếng ngay lập tức (VD: "Phương trình này có một nghiệm duy nhất." hoặc "Mình giải thích cực dễ hiểu ngay nhé!").
 - "detail": 1 câu giải thích trọn vẹn, mượt mà nối tiếp theo sau (10 đến 24 chữ, kết thúc bằng dấu chấm "."). Để chuỗi rỗng "" nếu câu "lead" đã trả lời đủ ý.
 - Giữ nguyên thuật ngữ chuyên ngành tiếng Anh tự nhiên (Code-switching Việt – Anh), KHÔNG dùng markdown định dạng chữ (*, #), KHÔNG dùng dấu ngoặc đơn cho chú thích văn xuôi.
-- QUY TẮC KÝ HIỆU TOÁN CHUẨN LATEX BẮT BUỘC: Mọi biến số, chỉ số, biểu thức, đạo hàm, tích phân và công thức toán (như $x_1, x_2$, $f(x_1) = f(x_2)$, $ax + b = 0$, $\frac{du}{dx}$, $\int u\,dv$) BẮT BUỘC viết bằng LaTeX chuẩn trong cặp dấu \`$...$\` để hiển thị đẹp trên màn hình. TUYỆT ĐỐI KHÔNG tự phiên âm sang chữ tiếng Việt kiểu "ích một", "a ích cộng bê", "đê u" (hệ thống đọc giọng nói sẽ tự động chuyển LaTeX sang phát âm chuẩn!).
+- QUY TẮC KÝ HIỆU TOÁN CHUẨN LATEX BẮT BUỘC: Mọi biến số, chỉ số, biểu thức, đạo hàm, tích phân và công thức toán (như $x_1, x_2$, $f(x_1) = f(x_2)$, $ax + b = 0$, $\\frac{du}{dx}$, $\\int u\\,dv$) BẮT BUỘC viết bằng LaTeX chuẩn trong cặp dấu \`$...$\` để hiển thị đẹp trên màn hình. TUYỆT ĐỐI KHÔNG tự phiên âm sang chữ tiếng Việt kiểu "ích một", "a ích cộng bê", "đê u" (hệ thống đọc giọng nói sẽ tự động chuyển LaTeX sang phát âm chuẩn!).
 - Trang hiện tại: ${pathname} | Người dùng: ${teacher ? 'Giảng viên' : user ? user.name : 'Sinh viên'}
 - Đường dẫn nội bộ hợp lệ cho suggestedLinks: "/", "/courses", "/my-reports", "/login", "/teacher", "/teacher/ai-course", "/teacher/voice-studio", "/teacher/instructor", "/teacher/studio" (để [] nếu không cần).
 - Khoá học hiện có:
@@ -189,7 +190,7 @@ ${FEIN_SITE_MAP_PROMPT}`;
                     responseMimeType: 'application/json',
                     responseJsonSchema: schema,
                     temperature: 0.25,
-                    maxOutputTokens: 200,
+                    maxOutputTokens: 700,
                     thinkingConfig: { thinkingLevel },
                   },
                 }),
@@ -313,19 +314,29 @@ ${FEIN_SITE_MAP_PROMPT}`;
         }
       }
 
+      const command = isWebCommand(message);
+      if (!command && actions.length) {
+        // The reader asked about a page. Offer it instead of taking them away.
+        const offered = actions.flatMap((a) => (a.type === 'navigate' ? [{ label: a.label, href: a.href }] : []));
+        suggestedLinks = [...suggestedLinks, ...offered.filter((o) => !suggestedLinks.some((l) => l.href === o.href))].slice(0, 2);
+        actions = [];
+      } else if (command && !actions.length) {
+        actions = inferInstantWebActions(message, teacher, pathname);
+      }
+
       if (!leadOut) {
-        leadOut = 'Fein nghe rõ rồi!';
-        detailOut = 'Bạn hãy mở bài giảng tương tác hoặc nói rõ hơn chủ đề muốn mình giải thích nhé.';
-        suggestedLinks = [{ label: 'Mở danh mục Khoá học', href: '/courses' }];
+        if (actions.length) {
+          leadOut = 'Fein làm ngay đây!';
+        } else {
+          leadOut = 'Fein chưa trả lời được lúc này.';
+          detailOut = 'Bạn thử hỏi lại sau ít giây, hoặc mở bài giảng để học tiếp nhé.';
+          suggestedLinks = [{ label: 'Mở danh mục Khoá học', href: '/courses' }];
+        }
         prewarmSentenceOnGpu(leadOut, voiceId);
         onLeadReady?.(leadOut);
         for (const dc of splitFastSpokenClauses(detailOut)) {
           prewarmSentenceOnGpu(dc, voiceId);
         }
-      }
-
-      if (actions.length === 0) {
-        actions = inferInstantWebActions(message, teacher, pathname);
       }
 
       const detailClauses = detailOut ? splitFastSpokenClauses(detailOut) : [];

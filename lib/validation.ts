@@ -35,6 +35,12 @@ export function transcript(v: unknown, duration: number): Segment[] {
     })
     .sort((a, b) => a.start - b.start);
 }
+/** `seed-60s.mp3` is a silent placeholder. A lecture with it would play without a voice. */
+export function requireRecordedVoice(lesson: Lesson): void {
+  if (lesson.video.kind === 'whiteboard' && /\/seed-\d+s\.mp3$/i.test(lesson.video.src))
+    throw new AppError('Bài chưa có giọng đọc. Hãy bấm "Tạo lại toàn bộ video" trước khi xuất bản.', 409);
+}
+
 export function parseLesson(input: Record<string, unknown>, id?: string): Lesson {
   const duration = number(input.duration, 8 * 3600, 'thời lượng video', 1);
   const v = object(input.video);
@@ -91,7 +97,7 @@ export function parseLesson(input: Record<string, unknown>, id?: string): Lesson
         activity.explanation = field(c.explanation ?? '', 1500, 'lời giải', true);
         if (input.published === true && (
           activity.choices.length < 2 || activity.choices.some((x) => !x) ||
-          new Set(activity.choices.map((x) => x.toLocaleLowerCase('vi'))).size !== activity.choices.length ||
+          new Set(activity.choices).size !== activity.choices.length ||
           activity.correctIndex === undefined || activity.correctIndex >= activity.choices.length ||
           !activity.explanation
         )) throw new AppError('Bài toán cần ít nhất hai phương án khác nhau, một đáp án đúng và lời giải.');

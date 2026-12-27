@@ -28,6 +28,7 @@ import { FeinAvatar } from '@/components/learner/FeinAvatar';
 import { LessonTranscript } from '@/components/learner/LessonTranscript';
 import { CheckpointConversation, inputChoices } from '@/components/learner/CheckpointConversation';
 import { LessonPlayer, type Playback } from '@/components/learner/Player';
+import { MathText } from '@/components/MathText';
 import { FeinCoDrawBoard, WhiteboardStage } from '@/components/WhiteboardStage';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { StudyReport } from '@/components/learner/StudyReport';
@@ -42,11 +43,13 @@ import {
   type StudentLesson,
   type StudentSession,
 } from '@/lib/types';
+import { deadline, unlockVoicePlayer } from '@/lib/voice-player';
 import '@/components/learner/learner.css';
 
 type SessionResponse = { session: StudentSession; lesson?: StudentLesson };
 type Saved = { id: string; second: number; mode: InputMode };
 const blankServices = { tts: false, stt: false };
+const activityIcons = { teach: Presentation, trap: ScanSearch, apply: ListChecks };
 class RequestError extends Error {
   constructor(
     message: string,
@@ -59,11 +62,12 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
     path,
     body === undefined
-      ? { cache: 'no-store' }
+      ? { cache: 'no-store', signal: deadline(30_000) }
       : {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
+          signal: deadline(60_000),
         },
   );
   const result = await response.json().catch(() => ({}));
@@ -93,21 +97,66 @@ function message(error: unknown) {
   return error instanceof RequestError ? error.message : 'Kết nối bị gián đoạn. Hãy thử lại.';
 }
 
-const SILENT_UNLOCK_WAV =
-  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
-function unlockBrowserAudio() {
-  try {
-    const a = new Audio(SILENT_UNLOCK_WAV);
-    a.volume = 0.01;
-    void a.play().then(() => a.pause()).catch(() => {});
-  } catch {
-    // ignore
-  }
+function LoadingRoom() {
+  return (
+    <div className="rf-load-skeleton" role="status">
+      <span>Đang mở bài học…</span>
+      <i />
+      <i />
+      <i />
+    </div>
+  );
+}
+
+function CheckpointOutline({
+  checkpoints,
+  completed,
+  activeId,
+  onReview,
+}: {
+  checkpoints: Checkpoint[];
+  completed: string[];
+  activeId?: string;
+  onReview?: (checkpoint: Checkpoint) => void;
+}) {
+  return (
+    <ol>
+      {checkpoints.map((cp, i) => {
+        const done = completed.includes(cp.id);
+        const Icon = activityIcons[cp.mode];
+        const label = (
+          <>
+            <small>
+              {stamp(cp.at)} · {modeNames[cp.mode]}
+            </small>
+            <strong>{cp.title}</strong>
+          </>
+        );
+        return (
+          <li
+            className={'rf-mode-' + cp.mode + (activeId === cp.id ? ' rf-current' : done ? ' rf-checked' : '')}
+            key={cp.id}
+          >
+            <span className="rf-step" role="img" aria-label={done ? 'Hoàn thành' : 'Điểm dừng ' + (i + 1)}>
+              {done ? <Check size={17} /> : <Icon size={18} />}
+            </span>
+            {done && onReview ? (
+              <button type="button" className="rf-outline-jump" title="Xem lại đoạn này" onClick={() => onReview(cp)}>
+                {label}
+              </button>
+            ) : (
+              <div>{label}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 export default function LearnRoomClient() {
   return (
-    <Suspense fallback={<main className="rf-learner">Đang mở bài học…</main>}>
+    <Suspense fallback={<main className="rf-learner"><LoadingRoom /></main>}>
       <LessonRoute />
     </Suspense>
   );
@@ -173,7 +222,8 @@ function Classroom({
   const [review, setReview] = useState<Checkpoint | null>(null);
   const [newAttempt, setNewAttempt] = useState(false);
   const [mode, setMode] = useState<InputMode>('voice');
-  const [autoMic, setAutoMic] = useState(true);
+  /** Off until the learner has allowed the microphone, so the browser never asks before they tap it. */
+  const [autoMic, setAutoMic] = useState(false);
   const [helpAt, setHelpAt] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [pending, setPending] = useState(false);
@@ -197,8 +247,19 @@ function Classroom({
   const lastServerSync = useRef(0);
   const finishPending = useRef(false);
   const endedBehindGate = useRef(false);
+  const clipStopped = useRef(false);
+  /** Set when the learner comes back to a lesson they finished: the board first, their results under it. */
+  const [revisiting, setRevisiting] = useState(false);
   const limit = playback.current?.duration() || lesson?.duration || 0;
 
+  useEffect(() => {
+    void navigator.permissions
+      ?.query({ name: 'microphone' as PermissionName })
+      .then((permission) => {
+        if (permission.state === 'granted') setAutoMic(true);
+      })
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     let disposed = false;
     async function open() {
@@ -320,6 +381,7 @@ function Classroom({
           save(key, { id: restoredSession.id, second: initialSec, mode: restoredMode });
           currentSession.current = restoredSession;
           setSession(restoredSession);
+          setRevisiting(Boolean(restoredSession.finishedAt) && !requestedId);
 
           if (!restoredSession.finishedAt) {
             const dueCp =
@@ -343,6 +405,13 @@ function Classroom({
           }
         }
         setLesson(material);
+        // Used once: a reload later on continues from the saved position instead.
+        if (resumeAt !== null)
+          window.history.replaceState(
+            null,
+            '',
+            '/learn/' + encodeURIComponent(lessonId) + (requestedId ? '?session=' + encodeURIComponent(requestedId) : ''),
+          );
       } catch (failure) {
         if (!disposed) setLoadError(message(failure));
       }
@@ -433,7 +502,7 @@ function Classroom({
 
   async function join() {
     if (!name.trim() || pending) return;
-    unlockBrowserAudio();
+    unlockVoicePlayer();
     setPending(true);
     setError('');
     try {
@@ -482,12 +551,31 @@ function Classroom({
     setActive(checkpoint);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   }
+  /** Pauses when an excerpt is over. Pressing play again carries on past its end. */
+  function stopOnceAt(end: number, value: number) {
+    if (value < end - 0.5) clipStopped.current = false;
+    if (value < end || clipStopped.current) return;
+    clipStopped.current = true;
+    playback.current?.pause();
+  }
+  /** The player refuses to start until React has lifted the lock of the closing conversation. */
+  function playSoon() {
+    window.requestAnimationFrame(() => {
+      if (!gate.current) playback.current?.play();
+    });
+  }
+  function showPlayer() {
+    if (window.matchMedia('(max-width: 960px)').matches)
+      videoArea.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function reviewCheckpoint(checkpoint: Checkpoint) {
+    seekTime(checkpoint.reviewStart);
+    playback.current?.play();
+  }
   function updateTime(value: number) {
     if (bridge) {
       setElapsed(Math.floor(value));
-      if (value >= bridge.clipEnd) {
-        playback.current?.pause();
-      }
+      stopOnceAt(bridge.clipEnd, value);
       return;
     }
     const learner = currentSession.current;
@@ -505,13 +593,7 @@ function Classroom({
     lastPlayback.current = value;
     const clip = reviewClip.current;
     if (learner.finishedAt && clip) {
-      const end = Math.min(currentLimit, clip.at);
-      if (value >= end - 0.02) {
-        playback.current?.pause();
-        if (value > end + 0.15) playback.current?.seek(end);
-        setElapsed(Math.floor(end));
-        return;
-      }
+      stopOnceAt(Math.min(currentLimit, clip.at) - 0.02, value);
       if (value + 0.3 < clip.reviewStart) {
         playback.current?.seek(clip.reviewStart);
         return;
@@ -555,6 +637,7 @@ function Classroom({
         '/api/sessions/' + encodeURIComponent(learner.id) + '/finish',
         {},
       );
+      setRevisiting(false);
       updateSession(result.session);
       save(key, { id: learner.id, second: 0, mode });
       setElapsed(0);
@@ -619,10 +702,8 @@ function Classroom({
         playback.current?.seek(nextSec);
       }
     }
-    // Defer play() to next animation frame so React flushes `setActive(null)` (blocked=false) before play() runs!
-    window.requestAnimationFrame(() => {
-      if (!gate.current) playback.current?.play();
-    });
+    showPlayer();
+    playSoon();
   }
   function playerReady() {
     setReady(true);
@@ -660,7 +741,7 @@ function Classroom({
         setPractice({
           ...practice,
           turns: [...practice.turns, { checkpointId, answer, evaluation: result.evaluation }],
-          completed: result.evaluation.status === 'understood' ? [checkpointId] : [],
+          completed: result.evaluation.status === 'understood' || result.evaluation.unmarked ? [checkpointId] : [],
         });
         if (result.evaluation.sketch) setActiveSketch(result.evaluation.sketch);
         return;
@@ -671,6 +752,7 @@ function Classroom({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ checkpointId: gate.current.id, answer, requestId, voice: DEFAULT_FEIN_VOICE_ID, stream: true }),
+          signal: deadline(60_000),
         },
       );
       if (!res.ok) {
@@ -731,12 +813,17 @@ function Classroom({
             <>
               <h1>Chưa mở được bài học</h1>
               <p>{loadError}</p>
-              <button className="rf-primary" onClick={() => setReload((value) => value + 1)}>
-                Thử lại
-              </button>
+              <div className="rf-pass-actions">
+                <button className="rf-primary" onClick={() => setReload((value) => value + 1)}>
+                  Thử lại
+                </button>
+                <Link className="rf-secondary" href="/courses">
+                  Về danh mục khoá học
+                </Link>
+              </div>
             </>
           ) : (
-            <p>Đang mở bài học…</p>
+            <LoadingRoom />
           )}
         </section>
       </main>
@@ -782,17 +869,22 @@ function Classroom({
   function jumpToNext() {
     if (nextCheckpoint && !active && helpAt === null && ready) openGate(nextCheckpoint);
   }
-  const activityIcons = { teach: Presentation, trap: ScanSearch, apply: ListChecks };
+  const asking = !joining && Boolean(session) && (helpAt !== null || Boolean(active));
+  const started = Boolean(session) && !joining;
+  const report = showReport && <StudyReport lesson={lesson} session={showReport} onReview={playReview} />;
+  const nextLessons = [...kgData.unlocks].sort((a, b) =>
+    a.lessonTitle.localeCompare(b.lessonTitle, 'vi', { numeric: true }),
+  );
   return (
     <main className="rf-learner">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <Link
-          className="rf-back !mb-0"
+          className="rf-back !mb-0 !min-h-11"
           href={lesson.courseId ? `/courses/${encodeURIComponent(lesson.courseId)}` : '/courses'}
         >
           <ArrowLeft size={15} /> {lesson.courseId ? 'Quay lại lộ trình khoá học' : 'Danh mục khoá học'}
         </Link>
-        <div className="rf-metadata !mt-0">
+        <div className="rf-metadata !mt-0" data-started={started || undefined}>
           <span>
             <Clock3 size={14} />
             {stamp(lesson.duration)}
@@ -809,12 +901,13 @@ function Classroom({
         </div>
       </div>
 
-      <header className="rf-lesson-heading">
-        <h1>{lesson.title}</h1>
-        {lesson.description && <p className="rf-subtitle">{lesson.description}</p>}
+      <header className="rf-lesson-heading" data-started={started || undefined}>
+        {/* "Big-O" and "k-NN" stay on one line. */}
+        <h1>{lesson.title.replace(/(?<=\p{L})-(?=\p{Lu})/gu, '\u2011')}</h1>
+        {lesson.description && <p className="rf-subtitle"><MathText text={lesson.description} /></p>}
       </header>
 
-      <div className="rf-study-grid">
+      <div className="rf-study-grid" data-asking={asking || undefined}>
         <div className="rf-study-main">
           {bridge && (
             <section
@@ -895,7 +988,7 @@ function Classroom({
               </div>
             </section>
           )}
-          {showReport && <StudyReport lesson={lesson} session={showReport} onReview={playReview} />}
+          {!revisiting && report}
           <div ref={videoArea} className="rf-player-card">
             {joining ? (
               lesson.video.kind === 'whiteboard' && lesson.whiteboard ? (
@@ -916,10 +1009,10 @@ function Classroom({
                     }}
                   >
                     <span>
-                      ✨ Xem thử liền mạch toàn bộ {lesson.whiteboard.boards.length} bảng trắng (không dừng câu hỏi)
+                      Xem trước {lesson.whiteboard.boards.length} bảng của bài, chưa có câu hỏi
                     </span>
                     <span style={{ fontWeight: 500, color: '#1e40af' }}>
-                      Nhập tên ở khung bên cạnh để bắt đầu học tương tác cùng Fein →
+                      Nhập tên để bắt đầu học cùng Fein
                     </span>
                   </div>
                   <WhiteboardStage
@@ -994,7 +1087,11 @@ function Classroom({
             )}
             <div className="rf-film-footer">
               <span>
-                <Play size={13} fill="currentColor" />{' '}
+                {session && !joining && !review && lesson.checkpoints.length > 0 ? (
+                  <CheckCircle2 size={14} />
+                ) : (
+                  <Play size={13} fill="currentColor" />
+                )}{' '}
                 {review && !joining
                   ? 'Đang ôn · ' + review.title
                   : session && !joining && lesson.checkpoints.length > 0
@@ -1014,7 +1111,7 @@ function Classroom({
                     type="button"
                     size="sm"
                     material="tinted"
-                    className="bg-[#0b3b66] text-white"
+                    className="bg-[#0b3b66] text-white max-[720px]:!h-11"
                     icon={<HelpCircle size={14} />}
                     onClick={() => {
                       playback.current?.pause();
@@ -1053,15 +1150,15 @@ function Classroom({
                       playback.current?.play();
                     }}
                   >
-                    Phát lại đoạn trước
+                    Xem lại đoạn này
                   </button>
                   <button
                     type="button"
-                    className="rf-text-action"
+                    className="rf-text-action rf-clip-pause"
                     disabled={!ready}
                     onClick={() => playback.current?.pause()}
                   >
-                    Dừng đoạn ôn
+                    Tạm dừng
                   </button>
                 </div>
               </div>
@@ -1093,6 +1190,7 @@ function Classroom({
           {!joining && (
             <LessonTranscript url={captions} at={elapsed} checkpoints={lesson.checkpoints} seek={seekTime} />
           )}
+          {revisiting && report}
           {atEnd && !finished && !joining && (
             <section className="rf-notice" aria-live="polite">
               {pending ? (
@@ -1120,23 +1218,27 @@ function Classroom({
               mode={mode}
               setMode={setInputMode}
               services={services}
+              autoMic={autoMic}
               onSketch={(sk) => setActiveSketch(sk)}
-              onClose={() => setHelpAt(null)}
+              onClose={() => {
+                setHelpAt(null);
+                setActiveSketch(null);
+                showPlayer();
+              }}
               onSeekSource={(second) => {
                 const target = Math.min(second, nextCheckpoint?.at ?? lesson.duration);
-                if (active) {
-                  gate.current = null;
-                  setActive(null);
-                }
-                playback.current?.pause();
+                setHelpAt(null);
+                setActiveSketch(null);
                 playback.current?.seek(target);
                 updateTime(target);
-                if (target !== nextCheckpoint?.at) setHelpAt(target);
+                showPlayer();
+                playSoon();
               }}
               onResume={() => {
                 setHelpAt(null);
                 setActiveSketch(null);
-                playback.current?.play();
+                showPlayer();
+                playSoon();
               }}
             />
           )}
@@ -1272,40 +1374,11 @@ function Classroom({
                   : `${lesson.checkpoints.length} điểm dừng`}
                 )
               </summary>
-              <ol style={{ marginTop: 14 }}>
-                {lesson.checkpoints.map((cp, i) => {
-                  const done = !joining && session?.completed.includes(cp.id);
-                  const Icon = activityIcons[cp.mode];
-                  return (
-                    <li
-                      className={
-                        'rf-mode-' + cp.mode + (active?.id === cp.id ? ' rf-current' : done ? ' rf-checked' : '')
-                      }
-                      key={cp.id}
-                      onClick={
-                        done && !active && ready
-                          ? () => {
-                              seekTime(cp.reviewStart);
-                              playback.current?.play();
-                            }
-                          : undefined
-                      }
-                      title={done && !active ? 'Bấm để xem lại đoạn này' : undefined}
-                      style={done && !active ? { cursor: 'pointer' } : undefined}
-                    >
-                      <span className="rf-step" aria-label={done ? 'Hoàn thành' : 'Điểm dừng ' + (i + 1)}>
-                        {done ? <Check size={17} /> : <Icon size={18} />}
-                      </span>
-                      <div>
-                        <small>
-                          {stamp(cp.at)} · {modeNames[cp.mode]}
-                        </small>
-                        <strong>{cp.title}</strong>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <CheckpointOutline
+                checkpoints={lesson.checkpoints}
+                completed={joining ? [] : session?.completed ?? []}
+                activeId={active?.id}
+              />
             </details>
           ) : (
             <section className="rf-outline">
@@ -1329,40 +1402,11 @@ function Classroom({
                   <i style={{ width: percent + '%' }} />
                 </div>
               )}
-              <ol>
-                {lesson.checkpoints.map((cp, i) => {
-                  const done = !joining && session?.completed.includes(cp.id);
-                  const Icon = activityIcons[cp.mode];
-                  return (
-                    <li
-                      className={
-                        'rf-mode-' + cp.mode + (active?.id === cp.id ? ' rf-current' : done ? ' rf-checked' : '')
-                      }
-                      key={cp.id}
-                      onClick={
-                        done && !active && ready
-                          ? () => {
-                              seekTime(cp.reviewStart);
-                              playback.current?.play();
-                            }
-                          : undefined
-                      }
-                      title={done && !active ? 'Bấm để xem lại đoạn này' : undefined}
-                      style={done && !active ? { cursor: 'pointer' } : undefined}
-                    >
-                      <span className="rf-step" aria-label={done ? 'Hoàn thành' : 'Điểm dừng ' + (i + 1)}>
-                        {done ? <Check size={17} /> : <Icon size={18} />}
-                      </span>
-                      <div>
-                        <small>
-                          {stamp(cp.at)} · {modeNames[cp.mode]}
-                        </small>
-                        <strong>{cp.title}</strong>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <CheckpointOutline
+                checkpoints={lesson.checkpoints}
+                completed={joining ? [] : session?.completed ?? []}
+                onReview={ready && !joining ? reviewCheckpoint : undefined}
+              />
               {!joining && !finished && !active && nextCheckpoint && (
                 <button type="button" disabled={!ready} className="rf-next-marker" onClick={jumpToNext}>
                   <Flag size={15} /> Đến điểm dừng tiếp theo <ArrowRight size={14} />
@@ -1395,7 +1439,7 @@ function Classroom({
                     setError('');
                   }}
                 >
-                  <RotateCcw size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} /> Bắt đầu lượt học mới
+                  <RotateCcw size={13} /> Bắt đầu lượt học mới
                 </button>
               )}
             </section>
@@ -1403,20 +1447,20 @@ function Classroom({
           {(kgData.prerequisites.length > 0 || kgData.unlocks.length > 0) && (
             <section
               className="rf-outline"
-              aria-label="Đồ thị kiến thức nền liên kết"
+              aria-label="Bài liên quan"
               style={{ marginTop: 14, display: 'grid', gap: 10 }}
             >
               <div className="rf-outline-title">
                 <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Compass size={17} color="#1267d6" /> Đồ thị Kiến thức Nền
+                  <Compass size={17} color="#1267d6" /> Bài liên quan
                 </h2>
               </div>
               {kgData.prerequisites.length > 0 && (
                 <div style={{ display: 'grid', gap: 8 }}>
                   <small style={{ fontWeight: 600, color: '#52637a', fontSize: '0.76rem' }}>
                     {session || bridge
-                      ? 'Kiến thức nền tảng liên quan (bấm để vá nhanh & tự quay lại):'
-                      : 'Kiến thức nền tảng nên nắm trước bài này:'}
+                      ? 'Nên nắm trước (bấm để xem nhanh rồi quay lại):'
+                      : 'Nên nắm trước bài này:'}
                   </small>
                   {kgData.prerequisites.map((pr) => {
                     const rootFromId = bridge ? bridge.fromLessonId : lesson.id;
@@ -1459,9 +1503,9 @@ function Classroom({
               {kgData.unlocks.length > 0 && (
                 <div style={{ display: 'grid', gap: 6 }}>
                   <small style={{ fontWeight: 600, color: '#52637a', fontSize: '0.76rem' }}>
-                    Mở khoá bài nâng cao tiếp theo:
+                    Học tiếp:
                   </small>
-                  {kgData.unlocks.map((un) => (
+                  {nextLessons.map((un) => (
                     <Link
                       key={un.lessonId}
                       href={`/learn/${encodeURIComponent(un.lessonId)}`}

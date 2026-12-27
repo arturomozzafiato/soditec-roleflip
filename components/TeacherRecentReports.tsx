@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
-  CheckCircle2,
   ClipboardList,
   MessageSquareText,
   RefreshCw,
@@ -13,7 +12,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { StudentSession } from '@/lib/types';
+import { masteryOf, waitingCount, type StudentSession } from '@/lib/types';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 
@@ -74,17 +73,14 @@ export default function TeacherRecentReports({
     let lowMastery = 0;
     for (const it of items) {
       const reviewsCount = Object.keys(it.session.reviews || {}).length;
-      if (reviewsCount === 0) unreviewed++;
+      if (reviewsCount === 0 || waitingCount(it.session) > 0) unreviewed++;
       const roteFlags =
         it.session.personalReport?.roteFlagsCount ??
         it.session.turns.filter(
           (t) => t.evaluation.roteSuspected || t.evaluation.status === 'rephrase',
         ).length;
       if (roteFlags > 0) rote++;
-      const mastery =
-        it.session.personalReport?.masteryScore ??
-        Math.round((it.session.completed.length / Math.max(1, it.checkpointCount)) * 100);
-      if (mastery < 70) lowMastery++;
+      if ((masteryOf(it.session, it.checkpointCount) ?? 100) < 70) lowMastery++;
     }
     return { unreviewed, rote, lowMastery };
   }, [items]);
@@ -103,11 +99,9 @@ export default function TeacherRecentReports({
         it.session.turns.filter(
           (t) => t.evaluation.roteSuspected || t.evaluation.status === 'rephrase',
         ).length;
-      const mastery =
-        it.session.personalReport?.masteryScore ??
-        Math.round((it.session.completed.length / Math.max(1, it.checkpointCount)) * 100);
+      const mastery = masteryOf(it.session, it.checkpointCount) ?? 100;
 
-      if (triage === 'unreviewed') return reviewsCount === 0;
+      if (triage === 'unreviewed') return reviewsCount === 0 || waitingCount(it.session) > 0;
       if (triage === 'rote') return roteFlags > 0;
       if (triage === 'low_mastery') return mastery < 70;
       return true;
@@ -125,14 +119,11 @@ export default function TeacherRecentReports({
     >
       <div className="split" style={{ alignItems: 'flex-start' }}>
         <div>
-          <span className="sd-chip indigo" style={{ marginBottom: 6 }}>
-            <CheckCircle2 size={12} /> Đồng bộ báo cáo Active Recall
-          </span>
           <h2 style={{ fontSize: '1.16rem', fontWeight: 700, margin: 0 }}>
             Báo cáo học viên mới gửi về ({items.length})
           </h2>
           <p className="fine" style={{ marginTop: 2 }}>
-            Ưu tiên chấm các bài chưa có nhận xét hoặc có cảnh báo học vẹt.
+            Ưu tiên chấm các bài chưa có nhận xét hoặc cần tự diễn đạt lại.
           </p>
         </div>
         <GlassButton
@@ -204,7 +195,7 @@ export default function TeacherRecentReports({
             options={[
               { value: 'all', label: `Tất cả (${items.length})` },
               { value: 'unreviewed', label: `Chưa nhận xét (${counts.unreviewed})` },
-              { value: 'rote', label: `Học vẹt (${counts.rote})` },
+              { value: 'rote', label: `Cần tự diễn đạt lại (${counts.rote})` },
               { value: 'low_mastery', label: `Nắm bài <70% (${counts.lowMastery})` },
             ]}
             className="!bg-[#0b3b66]/[0.07]"
@@ -234,9 +225,7 @@ export default function TeacherRecentReports({
         <div style={{ display: 'grid', gap: 8 }}>
           {visibleItems.map((it) => {
             const pr = it.session.personalReport;
-            const mastery =
-              pr?.masteryScore ??
-              Math.round((it.session.completed.length / Math.max(1, it.checkpointCount)) * 100);
+            const mastery = masteryOf(it.session, it.checkpointCount);
             const roteFlags =
               pr?.roteFlagsCount ??
               it.session.turns.filter(
@@ -267,12 +256,15 @@ export default function TeacherRecentReports({
                         {it.session.userEmail}
                       </span>
                     )}
-                    <span className={'badge ' + (mastery >= 70 ? 'green' : 'amber')}>
-                      <Award size={12} /> {mastery}%
+                    <span className={'badge ' + (mastery !== null && mastery >= 70 ? 'green' : 'amber')}>
+                      <Award size={12} /> {mastery === null ? 'Chờ bạn chấm' : `${mastery}%`}
                     </span>
+                    {mastery !== null && waitingCount(it.session) > 0 && (
+                      <span className="badge amber">{waitingCount(it.session)} câu chờ bạn chấm</span>
+                    )}
                     {roteFlags > 0 ? (
                       <span className="badge amber">
-                        <ShieldAlert size={12} /> {roteFlags} học vẹt
+                        <ShieldAlert size={12} /> {roteFlags} lần đọc lại lời giảng
                       </span>
                     ) : (
                       <span className="badge">
@@ -281,7 +273,7 @@ export default function TeacherRecentReports({
                     )}
                     <span className={'badge ' + (reviewedCount > 0 ? 'green' : '')}>
                       <MessageSquareText size={12} />{' '}
-                      {reviewedCount > 0 ? `Đã chấm ${reviewedCount} mốc` : 'Chờ nhận xét'}
+                      {reviewedCount > 0 ? `Đã chấm ${reviewedCount} câu` : 'Chờ nhận xét'}
                     </span>
                   </div>
 

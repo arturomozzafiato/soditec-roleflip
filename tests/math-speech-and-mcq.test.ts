@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import sharedVectors from './fixtures/math-speech-vectors.json';
 import { spellMathLettersVi, verbalizeSpecialTokens } from '../lib/speech-verbalizer';
+import { formatMathForWhiteboard } from '../lib/math-format';
 import { normalizeBilingualCustomSpeech } from '../lib/vbee-pronunciation';
 import { computeSpeechEndWaitMs } from '../lib/speech-turn-detector';
 import { evaluateTurn } from '../lib/fein';
@@ -81,6 +82,44 @@ test('verbalizer separates contiguous math characters like du and derivatives wi
   const eng = normalizeBilingualCustomSpeech('Khái niệm Dynamic Programming và Eigenvalue rất quan trọng.');
   assert.match(eng, /Dynamic Programming/);
   assert.match(eng, /Eigenvalue/);
+});
+
+test('units, comparisons, sets and signs are read as a Vietnamese lecturer would say them', () => {
+  const cases: Array<[string, string]> = [
+    ['Tổng của 2 số và 3 hàm số là 5 cạnh.', 'Tổng của hai số và ba hàm số là năm cạnh.'],
+    ['Lớp học lúc 8h30 kéo dài 2 h.', 'Lớp học lúc tám giờ ba mươi kéo dài hai giờ.'],
+    ['Vì a < b và x > 0 nên đúng.', 'Vì a nhỏ hơn bê và ích lớn hơn không nên đúng.'],
+    ['Ta có $a < b$.', 'Ta có a nhỏ hơn bê.'],
+    ['Góc $\\alpha$ và $\\pi$ và $\\mu$ của bài.', 'Góc alpha và pi và mu của bài.'],
+    ['Cho tập C và tập X, nhóm D của lớp.', 'Cho tập xê và tập ích, nhóm đê của lớp.'],
+    ['Khi x = -0,5 thì sai.', 'Khi ích bằng âm không phẩy năm thì sai.'],
+    ['Em 12 tuổi học bài.', 'Em mười hai tuổi học bài.'],
+    ['Ta có (a + b)^2 và $\\sigma^2$ của mẫu.', 'Ta có, a cộng bê, bình phương và sigma bình phương của mẫu.'],
+    ['Tỉ số a/b của bài.', 'Tỉ số a trên bê của bài.'],
+    ['Xét |x| của bài.', 'Xét giá trị tuyệt đối của ích của bài.'],
+    ['Xe chạy 60 km/h trên đường.', 'Xe chạy sáu mươi ki lô mét trên giờ trên đường.'],
+    ['Có 100 000 sinh viên.', 'Có một trăm nghìn sinh viên.'],
+    ['Ngày 02/09/1945 là lễ.', 'ngày hai tháng chín năm một nghìn chín trăm bốn mươi lăm là lễ.'],
+    ['Số $3{,}14$ là gần đúng.', 'Số ba phẩy mười bốn là gần đúng.'],
+    ['Khi $x \\to 0$ thì hàm $f: A \\to B$ của bài.', 'Khi ích tiến tới không thì hàm ép: a đến bê của bài.'],
+    ['Độ phức tạp $O(n^2)$ của bài.', 'Độ phức tạp O of n squared của bài.'],
+    ['Tổng $\\sum_{i=1}^{n} i$ của bài.', 'Tổng tổng sigma từ i bằng một đến nờ của i của bài.'],
+    ['Nhiệt độ $90^\\circ$ của bài.', 'Nhiệt độ chín mươi độ của bài.'],
+  ];
+  for (const [input, expected] of cases) assert.equal(normalizeBilingualCustomSpeech(input), expected, input);
+});
+
+test('nested roots and fractions leave no LaTeX on the board', () => {
+  const cases: Array<[string, string]> = [
+    ['\\sqrt{\\frac{a}{b}}', '√(a/b)'],
+    ['\\frac{\\sqrt{x^2+1}}{\\frac{1}{2}}', '√(x²+1)/(1/2)'],
+    ['e^{\\frac{x}{2}}', 'e^(x/2)'],
+    ['\\sum_{i=1}^{n} x_i^2', '∑_{i=1}ⁿ xᵢ²'],
+    ['90^\\circ', '90°'],
+    ['\\Delta_1 = \\varphi_n', 'Δ₁ = φₙ'],
+    ['x^2y', 'x²y'],
+  ];
+  for (const [input, expected] of cases) assert.equal(formatMathForWhiteboard(input), expected, input);
 });
 
 test('computeSpeechEndWaitMs extends wait for hesitation fillers without slowing complete sentences', () => {
@@ -223,4 +262,13 @@ test('All shared TS/Python math-speech vectors pass identically on TypeScript ve
       }
     }
   }
+});
+
+test('a slash next to a bracket or a variable is spoken', () => {
+  const say = normalizeBilingualCustomSpeech;
+  assert.equal(say('Tổng bằng n(n+1)/2.'), 'Tổng bằng nờ, nờ cộng một, trên hai.');
+  assert.match(say('Giá trị 1/(n+1).'), /một trên, nờ cộng một/);
+  assert.equal(say('Lấy n/2 phần tử.'), 'Lấy nờ trên hai phần tử.');
+  assert.match(say('Dùng và/hoặc đều được.'), /và\/hoặc/);
+  assert.match(say('Tốc độ 60 km/h.'), /ki lô mét trên giờ/);
 });

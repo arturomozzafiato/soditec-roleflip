@@ -1,13 +1,8 @@
 import { createHash, createHmac, createVerify, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
+import { safeNextPath } from './next-path';
 import { AppError, db, secret } from './store';
-import {
-  extractHustMssv,
-  getUserByEmail,
-  loginWithGmail,
-  loginWithHustSso,
-  type PublicUser,
-} from './users';
+import { getUserByEmail, loginWithHustSso, loginWithVerifiedGoogleEmail, type PublicUser } from './users';
 
 export interface StoredOAuthConfig {
   googleClientId?: string;
@@ -190,12 +185,14 @@ export function resolvePublicOrigin(req: Request): string {
 }
 
 export function sanitizeNextPath(raw: string | null | undefined, fallback = '/'): string {
-  if (!raw || typeof raw !== 'string') return fallback;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return fallback;
-  }
-  return trimmed.slice(0, 300);
+  return safeNextPath(raw) ?? fallback;
+}
+
+/** Where to go after signing in: the page asked for, unless this account cannot open it. */
+export function destinationAfterSignIn(user: PublicUser, nextPath: string | null | undefined): string {
+  const home = user.role === 'student' ? '/' : '/teacher';
+  if (!nextPath || nextPath === '/') return home;
+  return nextPath.startsWith('/teacher') && user.role === 'student' ? home : nextPath;
 }
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
@@ -475,28 +472,7 @@ async function upsertVerifiedGoogleAccount(params: {
   if (email.endsWith('@sis.hust.edu.vn') || email.endsWith('@hust.edu.vn')) {
     return loginWithHustSso({ email, name, role });
   }
-  // Support both @gmail.com/@googlemail.com AND Google Workspace custom domains verified by Google OIDC
-  if (email.endsWith('@gmail.com') || email.endsWith('@googlemail.com')) {
-    return loginWithGmail({ email, name, role });
-  }
-  const d = db();
-  const existing = getUserByEmail(email);
-  if (existing) return existing;
-  const id = randomBytes(16).toString('hex');
-  const displayName = name.trim() || email.split('@')[0];
-  const createdAt = new Date().toISOString();
-  d.prepare(
-    'INSERT INTO users (id, email, name, role, provider, mssv, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)',
-  ).run(id, email, displayName, role, 'gmail', extractHustMssv(email), createdAt);
-  return {
-    id,
-    email,
-    name: displayName,
-    role,
-    provider: 'gmail',
-    mssv: extractHustMssv(email),
-    createdAt,
-  };
+  return loginWithVerifiedGoogleEmail({ email, name, role });
 }
 
 export async function exchangeMicrosoftHustCodeForUser(params: {
@@ -538,7 +514,7 @@ export async function exchangeMicrosoftHustCodeForUser(params: {
     throw new AppError('Microsoft Entra ID không trả về access_token hợp lệ.', 401);
   }
 
-  return verifyMicrosoftAccessTokenForHustUser(tokens.access_token);
+  return hustUserFromMicrosoftGraph(tokens.access_token);
 }
 
 let cachedFirebaseCerts: { expiresAt: number; certs: Record<string, string> } | null = null;
@@ -619,7 +595,7 @@ export async function verifyFirebaseIdTokenForUser(
   }
 
   const email = String(payload.email || '').trim().toLowerCase();
-  if (!email || payload.email_verified === false) {
+  if (!email || payload.email_verified !== true) {
     throw new AppError('Tài khoản của bạn chưa cung cấp địa chỉ email đã xác minh.', 401);
   }
 
@@ -654,10 +630,12 @@ export async function verifyFirebaseIdTokenForUser(
   });
 }
 
-export async function verifyMicrosoftAccessTokenForHustUser(
-  accessToken: string,
-): Promise<PublicUser> {
-  const meRes = await fetch('https://graph.microsoft.com/v1.0/me?$select=displayName,mail,userPrincipalName', {
+/**
+ * Only for a token this server just received for its own sign-in code. Microsoft Graph accepts tokens issued
+ * to any app, so a token sent by a browser proves nothing about who is signing in here.
+ */
+async function hustUserFromMicrosoftGraph(accessToken: string): Promise<PublicUser> {
+  const meRes = await fetch('https://graph.microsoft.com/v1.0/me?$select=displayName,userPrincipalName', {
     headers: { Authorization: `Bearer ${accessToken.trim()}` },
     signal: AbortSignal.timeout(8000),
     cache: 'no-store',
@@ -667,24 +645,14 @@ export async function verifyMicrosoftAccessTokenForHustUser(
     throw new AppError('Không thể xác minh tài khoản Microsoft 365 qua Microsoft Graph.', 401);
   }
 
-  const profile = (await meRes.json()) as {
-    displayName?: string;
-    mail?: string | null;
-    userPrincipalName?: string | null;
-  };
+  const profile = (await meRes.json()) as { displayName?: string; userPrincipalName?: string | null };
 
-  const candidates = [profile.mail, profile.userPrincipalName]
-    .filter((v): v is string => typeof v === 'string' && v.includes('@'))
-    .map((v) => v.trim().toLowerCase());
-
-  const hustEmail = candidates.find(
-    (e) => e.endsWith('@sis.hust.edu.vn') || e.endsWith('@hust.edu.vn'),
-  );
-
-  if (!hustEmail) {
-    const shown = candidates[0] || 'tài khoản vừa chọn';
+  // Any tenant's admin can write any address into `mail`. A sign-in name can only use a domain that the
+  // tenant has proved it owns.
+  const hustEmail = String(profile.userPrincipalName || '').trim().toLowerCase();
+  if (!hustEmail.endsWith('@sis.hust.edu.vn') && !hustEmail.endsWith('@hust.edu.vn')) {
     throw new AppError(
-      `Tài khoản Microsoft (${shown}) không thuộc tên miền Đại học Bách khoa Hà Nội (@sis.hust.edu.vn hoặc @hust.edu.vn).`,
+      `Tài khoản Microsoft (${hustEmail || 'vừa chọn'}) không thuộc tên miền Đại học Bách khoa Hà Nội (@sis.hust.edu.vn hoặc @hust.edu.vn).`,
       403,
     );
   }

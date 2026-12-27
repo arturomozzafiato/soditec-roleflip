@@ -9,16 +9,17 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  CircleAlert,
   Code2,
   Cpu,
   Globe,
   Lock,
   RotateCcw,
   Search,
-  Sparkles,
   Workflow,
 } from 'lucide-react';
-import type { EnrollmentTrack, LMSCourse } from '@/lib/lms-types';
+import type { CourseCard } from '@/lib/lms-course';
+import type { EnrollmentTrack } from '@/lib/lms-types';
 import { rememberEnroll, takePendingEnroll } from '@/lib/pending-enroll';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
@@ -29,32 +30,13 @@ function trackLabelVi(track: EnrollmentTrack): string {
   return 'Học dự thính';
 }
 
-function countCourseUnits(course: LMSCourse): { units: number; roleflip: number } {
-  let units = 0;
-  let roleflip = 0;
-  for (const sec of course.sections) {
-    if (sec.hideFromLearners) continue;
-    for (const sub of sec.subsections) {
-      if (sub.hideFromLearners) continue;
-      for (const u of sub.units) {
-        if (!u.published || u.hideFromLearners) continue;
-        units++;
-        for (const c of u.components) {
-          if (c.type === 'roleflip') roleflip++;
-        }
-      }
-    }
-  }
-  return { units, roleflip };
-}
-
-function coverVisualForCourse(course: LMSCourse) {
+function coverVisualForCourse(course: CourseCard) {
   const num = course.number.toLowerCase();
   if (num.includes('dsa') || num.includes('it3011')) {
     return {
       gradient:
         'radial-gradient(circle at 86% 20%, rgba(56, 163, 241, 0.42) 0%, transparent 48%), linear-gradient(135deg, #072847 0%, #0b3b66 52%, #1267d6 100%)',
-      domain: 'Cấu trúc dữ liệu & Giải thuật',
+      domain: 'Giải thuật',
       Icon: Workflow,
     };
   }
@@ -62,7 +44,7 @@ function coverVisualForCourse(course: LMSCourse) {
     return {
       gradient:
         'radial-gradient(circle at 84% 22%, rgba(242, 183, 5, 0.34) 0%, transparent 46%), linear-gradient(135deg, #0b2948 0%, #164e87 56%, #1e78d6 100%)',
-      domain: 'Trí tuệ Nhân tạo & Toán nền tảng',
+      domain: 'Toán & AI',
       Icon: Cpu,
     };
   }
@@ -70,7 +52,7 @@ function coverVisualForCourse(course: LMSCourse) {
     return {
       gradient:
         'radial-gradient(circle at 85% 20%, rgba(56, 189, 248, 0.32) 0%, transparent 48%), linear-gradient(135deg, #0f2942 0%, #0e5a8a 58%, #0284c7 100%)',
-      domain: 'Kỹ thuật Phần mềm & Tự động hoá',
+      domain: 'Phần mềm',
       Icon: Code2,
     };
   }
@@ -78,14 +60,14 @@ function coverVisualForCourse(course: LMSCourse) {
     return {
       gradient:
         'radial-gradient(circle at 85% 22%, rgba(242, 183, 5, 0.32) 0%, transparent 45%), linear-gradient(135deg, #10375c 0%, #1267d6 65%, #38a3f1 100%)',
-      domain: 'Ngôn ngữ & Giao tiếp Học thuật',
+      domain: 'Ngôn ngữ',
       Icon: Globe,
     };
   }
   return {
     gradient:
       'radial-gradient(circle at 88% 18%, rgba(242, 183, 5, 0.3) 0%, transparent 45%), linear-gradient(135deg, #0b3b66 0%, #1267d6 68%, #2e8ef0 100%)',
-    domain: 'Đánh giá & Luyện thi Đại cương',
+    domain: 'Đại cương',
     Icon: BookOpen,
   };
 }
@@ -99,17 +81,18 @@ function EnterCourseLabel() {
 export default function CatalogClient({
   courses,
   enrolledIds: initialEnrolled,
-  studentId = '',
   initialEnrolledOnly = false,
   isTeacher = false,
   signedIn,
+  limit,
 }: {
-  courses: LMSCourse[];
+  courses: CourseCard[];
   enrolledIds: string[];
-  studentId?: string;
   initialEnrolledOnly?: boolean;
   isTeacher?: boolean;
   signedIn: boolean;
+  /** Shows only this many courses, the learner's own first, and no filters. */
+  limit?: number;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState('');
@@ -119,12 +102,13 @@ export default function CatalogClient({
   const [enrolledIds, setEnrolledIds] = useState<string[]>(initialEnrolled);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
 
   const orgs = Array.from(new Set(courses.map((c) => c.org)));
   const hasActiveFilter =
     query.trim().length > 0 || orgFilter !== 'all' || pacingFilter !== 'all' || enrolledOnly;
 
-  const filtered = courses.filter((c) => {
+  const matching = courses.filter((c) => {
     const q = query.trim().toLowerCase();
     const matchQ =
       !q ||
@@ -137,6 +121,11 @@ export default function CatalogClient({
     const matchEnrolled = !enrolledOnly || enrolledIds.includes(c.id);
     return matchQ && matchOrg && matchPacing && matchEnrolled;
   });
+  const filtered = limit
+    ? [...matching]
+        .sort((a, b) => Number(initialEnrolled.includes(b.id)) - Number(initialEnrolled.includes(a.id)))
+        .slice(0, limit)
+    : matching;
 
   function resetFilters() {
     setQuery('');
@@ -150,7 +139,7 @@ export default function CatalogClient({
     router.push('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search));
   }
 
-  async function enroll(course: LMSCourse) {
+  async function enroll(course: CourseCard) {
     if (busyId) return;
     if (!signedIn) {
       signInToEnroll(course.id);
@@ -159,11 +148,12 @@ export default function CatalogClient({
     const track: EnrollmentTrack = course.enrollmentTracks.includes('honor') ? 'honor' : 'audit';
     setBusyId(course.id);
     setMessage('');
+    setFailed(false);
     try {
       const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/enroll', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'enroll', ...(studentId ? { studentId } : {}), track }),
+        body: JSON.stringify({ action: 'enroll', track }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
@@ -171,12 +161,14 @@ export default function CatalogClient({
         return;
       }
       if (!res.ok) {
+        setFailed(true);
         setMessage(data.error || 'Không thể ghi danh khoá học.');
         return;
       }
       setEnrolledIds((prev) => Array.from(new Set([...prev, course.id])));
       setMessage(`Đã ghi danh thành công vào «${course.title}» (${trackLabelVi(track)}).`);
     } catch {
+      setFailed(true);
       setMessage('Kết nối tạm thời gián đoạn. Vui lòng bấm Ghi danh lại.');
     } finally {
       setBusyId(null);
@@ -204,8 +196,8 @@ export default function CatalogClient({
         <h3>Chưa có khoá học được mở</h3>
         <p style={{ maxWidth: '42ch', marginInline: 'auto' }}>
           {isTeacher
-            ? 'Bắt đầu tạo khoá học mới từ đề cương PDF hoặc trong Studio.'
-            : 'Bạn có thể thử bảng trắng, điểm dừng và truy vết trong bài học mẫu.'}
+            ? 'Tạo khoá học từ đề cương PDF, hoặc tự soạn từng phần.'
+            : 'Trong lúc chờ, bạn có thể học thử một bài mẫu cùng Fein.'}
         </p>
         <div className="mt-2 flex flex-wrap justify-center gap-3">
           <GlassButton asChild size="md" material="tinted" className="bg-[#0b3b66] text-white">
@@ -216,8 +208,6 @@ export default function CatalogClient({
               asChild
               size="md"
               material="clear"
-              icon={<Sparkles />}
-              iconPosition="start"
             >
               <Link href="/teacher/ai-course">Tạo khoá học mới</Link>
             </GlassButton>
@@ -229,7 +219,7 @@ export default function CatalogClient({
 
   return (
     <div>
-      <div className="sd-catalog-toolbar">
+      {!limit && <div className="sd-catalog-toolbar">
         <label className="sd-catalog-search">
           <Search size={16} color="#475569" />
           <input
@@ -289,9 +279,9 @@ export default function CatalogClient({
             />
           )}
         </div>
-      </div>
+      </div>}
 
-      <div className="sd-catalog-status-bar">
+      {!limit && <div className="sd-catalog-status-bar">
         <span className="sd-catalog-count" data-testid="course-count">
           {hasActiveFilter
             ? `Hiển thị ${filtered.length} / ${courses.length} khoá học`
@@ -302,11 +292,11 @@ export default function CatalogClient({
             <RotateCcw size={13} /> Xoá bộ lọc
           </button>
         )}
-      </div>
+      </div>}
 
       {message && (
-        <div className="sd-catalog-toast" role="status">
-          <CheckCircle2 size={16} />
+        <div className={'sd-catalog-toast' + (failed ? ' is-error' : '')} role={failed ? 'alert' : 'status'}>
+          {failed ? <CircleAlert size={16} /> : <CheckCircle2 size={16} />}
           <span>{message}</span>
         </div>
       )}
@@ -329,7 +319,7 @@ export default function CatalogClient({
             className="bg-[#0b3b66] text-white"
             onClick={resetFilters}
           >
-            Xoá bộ lọc &amp; Xem tất cả ({courses.length})
+            Xem tất cả {courses.length} khoá học
           </GlassButton>
         </div>
       ) : (
@@ -339,13 +329,13 @@ export default function CatalogClient({
             filtered.length === 1
               ? { gridTemplateColumns: 'minmax(0, 680px)' }
               : filtered.length === 2
-                ? { gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 460px))' }
+                ? { gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 460px))' }
                 : undefined
           }
         >
           {filtered.map((course, idx) => {
             const isEnrolled = enrolledIds.includes(course.id);
-            const { units, roleflip } = countCourseUnits(course);
+            const { units, roleflip } = course;
             const visual = coverVisualForCourse(course);
             const VisualIcon = visual.Icon;
 
@@ -365,10 +355,10 @@ export default function CatalogClient({
                     <div className="sd-course-thumb-art" style={{ background: visual.gradient }}>
                       <div className="sd-course-art-top" style={{ gap: 8 }}>
                         <span className="sd-course-art-domain" title={visual.domain}>
-                          <VisualIcon size={13} /> {visual.domain}
+                          <VisualIcon size={13} /> <span>{visual.domain}</span>
                         </span>
                         <span className="sd-course-art-units" style={{ flexShrink: 0 }}>
-                          {roleflip > 0 ? `${roleflip} bài Fein AI` : `${Math.max(1, units)} chuyên đề`}
+                          {roleflip > 0 ? `${roleflip} bài cùng Fein` : `${Math.max(1, units)} chuyên đề`}
                         </span>
                       </div>
                       <div
@@ -389,7 +379,7 @@ export default function CatalogClient({
                     </span>
                     {course.enrollmentTracks.includes('honor') && (
                       <span className="sd-chip emerald">
-                        <Award size={12} /> Cấp chứng chỉ
+                        <Award size={12} /> Có chứng chỉ
                       </span>
                     )}
                   </div>
@@ -401,10 +391,12 @@ export default function CatalogClient({
                       <Building2 size={13} />
                       {course.org} · <strong>{course.number}</strong>
                     </span>
-                    <span className="sd-course-meta-date">
-                      <Calendar size={12} />
-                      {new Date(course.startDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
-                    </span>
+                    {course.startDate && (
+                      <span className="sd-course-meta-date">
+                        <Calendar size={12} />
+                        {new Date(course.startDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+                      </span>
+                    )}
                   </div>
 
                   <h3>
@@ -437,13 +429,11 @@ export default function CatalogClient({
                       <GlassButton
                         size="md"
                         material="tinted"
-                        icon={<Sparkles />}
-                        iconPosition="start"
                         className="bg-[#1267d6] text-white"
                         disabled={busyId === course.id}
                         onClick={() => void enroll(course)}
                       >
-                        {busyId === course.id ? 'Đang ghi danh…' : 'Ghi danh ngay'}
+                        {busyId === course.id ? 'Đang ghi danh…' : 'Ghi danh'}
                       </GlassButton>
                     )}
                   </div>

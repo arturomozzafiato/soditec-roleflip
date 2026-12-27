@@ -8,6 +8,7 @@ import Reports from '@/components/Reports';
 import Login from '@/components/Login';
 import { notFound } from 'next/navigation';
 
+export const metadata = { title: 'Báo cáo bài học' };
 export const dynamic = 'force-dynamic';
 
 export default async function ReportPage({

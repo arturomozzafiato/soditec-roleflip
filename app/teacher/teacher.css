@@ -395,7 +395,7 @@
 }
 
 .studio-status.draft {
-  color: #a16207;
+  color: #854d0e;
   background: rgba(255, 159, 10, 0.14);
 }
 
@@ -466,7 +466,7 @@
 
 .teacher-studio .badge.amber {
   background: rgba(255, 159, 10, 0.14);
-  color: #a16207;
+  color: #854d0e;
 }
 
 .teacher-studio .notice {
@@ -496,7 +496,26 @@
 
 .teacher-studio input::placeholder,
 .teacher-studio textarea::placeholder {
-  color: #8e8e93;
+  color: #667085;
+}
+
+.teacher-studio select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.teacher-studio .studio-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.teacher-studio .studio-number input:not([type='radio']):not([type='checkbox']) {
+  width: 84px;
+  font-size: 0.82rem;
+  padding: 4px 8px;
 }
 
 .teacher-studio .field input[type='file'] {
@@ -629,13 +648,13 @@
 
 .studio-index-dot.trap,
 .studio-marker.trap {
-  background: #ff9f0a;
+  background: #b45309;
   color: #ffffff;
 }
 
 .studio-index-dot.apply,
 .studio-marker.apply {
-  background: #34c759;
+  background: #15803d;
   color: #ffffff;
 }
 
@@ -1074,12 +1093,6 @@
   border-color: rgba(255, 255, 255, 0.36);
   color: #ffffff;
   box-shadow: 0 8px 22px rgba(18, 103, 214, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.34);
-}
-
-@media (max-width: 640px) {
-  .teacher-studio .studio-stats {
-    grid-template-columns: 1fr !important;
-  }
 }
 
 .teacher-studio .studio-nav,

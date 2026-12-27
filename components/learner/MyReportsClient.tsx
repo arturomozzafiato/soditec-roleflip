@@ -18,9 +18,10 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { stamp, statusNames, type StudentSession } from '@/lib/types';
+import { masteryOf, stamp, statusNames, unmarkedName, waitingCount, type StudentSession } from '@/lib/types';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { MathText } from '@/components/MathText';
 
 export interface LearnerReportEntry {
   session: StudentSession;
@@ -32,13 +33,8 @@ export interface LearnerReportEntry {
 
 type FilterMode = 'all' | 'teacher_feedback' | 'needs_review' | 'strong';
 
-function computeMastery(entry: LearnerReportEntry): number {
-  const pr = entry.session.personalReport;
-  if (typeof pr?.masteryScore === 'number') return pr.masteryScore;
-  return Math.round(
-    (entry.session.completed.length / Math.max(1, entry.checkpointCount)) * 100,
-  );
-}
+const computeMastery = (entry: LearnerReportEntry) => masteryOf(entry.session, entry.checkpointCount);
+const isNumber = (value: number | null): value is number => value !== null;
 
 function computeRoteFlags(entry: LearnerReportEntry): number {
   const pr = entry.session.personalReport;
@@ -69,7 +65,8 @@ export default function MyReportsClient({
     }
     return Array.from(map.entries()).map(([lessonId, attempts]) => {
       const latest = attempts[0];
-      const bestMastery = Math.max(...attempts.map(computeMastery));
+      const scores = attempts.map(computeMastery).filter(isNumber);
+      const bestMastery = scores.length ? Math.max(...scores) : null;
       const teacherNotesCount = attempts.reduce(
         (sum, a) => sum + Object.keys(a.session.reviews || {}).length,
         0,
@@ -88,10 +85,10 @@ export default function MyReportsClient({
     if (!reports.length) {
       return { lessons: 0, avgMastery: 0, independentRate: 100, teacherFeedbacks: 0 };
     }
-    const masteries = grouped.map((g) => computeMastery(g.latest));
-    const avgMastery = Math.round(
-      masteries.reduce((s, m) => s + m, 0) / Math.max(1, masteries.length),
-    );
+    const masteries = grouped.map((g) => computeMastery(g.latest)).filter(isNumber);
+    const avgMastery = masteries.length
+      ? Math.round(masteries.reduce((s, m) => s + m, 0) / masteries.length)
+      : null;
     const cleanCount = grouped.filter((g) => computeRoteFlags(g.latest) === 0).length;
     const independentRate = Math.round((cleanCount / Math.max(1, grouped.length)) * 100);
     const teacherFeedbacks = grouped.reduce((s, g) => s + g.teacherNotesCount, 0);
@@ -109,8 +106,8 @@ export default function MyReportsClient({
       if (q && !g.latest.lessonTitle.toLowerCase().includes(q)) return false;
       const m = computeMastery(g.latest);
       if (filter === 'teacher_feedback') return g.teacherNotesCount > 0;
-      if (filter === 'needs_review') return m < 70;
-      if (filter === 'strong') return m >= 80;
+      if (filter === 'needs_review') return m !== null && m < 70;
+      if (filter === 'strong') return m !== null && m >= 80;
       return true;
     });
   }, [grouped, query, filter]);
@@ -134,7 +131,7 @@ export default function MyReportsClient({
         <p className="fine" style={{ maxWidth: '46ch', lineHeight: 1.6 }}>
           {isSignedIn
             ? 'Khi bạn hoàn thành một bài giảng tương tác cùng Sâu Fein, điểm nắm bài, nhận xét AI và phản hồi của Giảng viên sẽ tự động lưu tại đây.'
-            : 'Đăng nhập bằng tài khoản Sinh viên hoặc Google để lưu và xem lại toàn bộ kết quả Active Recall, nhận xét của Giảng viên trên mọi thiết bị.'}
+            : 'Đăng nhập để lưu kết quả và xem lại nhận xét của giảng viên trên mọi thiết bị.'}
         </p>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
           {!isSignedIn && (
@@ -170,7 +167,7 @@ export default function MyReportsClient({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
           gap: 12,
         }}
       >
@@ -181,20 +178,20 @@ export default function MyReportsClient({
           </div>
         </div>
         <div className="panel" style={{ padding: '14px 16px' }}>
-          <span className="fine">Mức độ nắm bài TB</span>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#15803d', marginTop: 2 }}>
-            {kpis.avgMastery}%
+          <span className="fine">Mức độ nắm bài trung bình</span>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0b3b66', marginTop: 2 }}>
+            {kpis.avgMastery === null ? 'Chờ chấm' : `${kpis.avgMastery}%`}
           </div>
         </div>
         <div className="panel" style={{ padding: '14px 16px' }}>
-          <span className="fine">Tự diễn đạt độc lập</span>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0284c7', marginTop: 2 }}>
+          <span className="fine">Bài trả lời bằng lời của mình</span>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0b3b66', marginTop: 2 }}>
             {kpis.independentRate}%
           </div>
         </div>
         <div className="panel" style={{ padding: '14px 16px' }}>
-          <span className="fine">Phản hồi Giảng viên</span>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#1267d6', marginTop: 2 }}>
+          <span className="fine">Nhận xét của giảng viên</span>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0b3b66', marginTop: 2 }}>
             {kpis.teacherFeedbacks}
           </div>
         </div>
@@ -248,9 +245,9 @@ export default function MyReportsClient({
           onValueChange={setFilter}
           options={[
             { value: 'all', label: 'Tất cả' },
-            { value: 'teacher_feedback', label: 'Có phản hồi GV' },
-            { value: 'needs_review', label: 'Cần ôn (<70%)' },
-            { value: 'strong', label: 'Đạt tốt (≥80%)' },
+            { value: 'teacher_feedback', label: 'Có nhận xét' },
+            { value: 'needs_review', label: 'Nên ôn lại' },
+            { value: 'strong', label: 'Đã nắm tốt' },
           ]}
           className="!bg-[#0b3b66]/[0.07]"
           highlightClassName="bg-white/95 shadow-sm"
@@ -295,12 +292,15 @@ export default function MyReportsClient({
                 >
                   <div style={{ display: 'grid', gap: 6, flex: '1 1 320px' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                      <span className={'badge ' + (mastery >= 70 ? 'green' : 'amber')}>
-                        <Award size={13} /> Nắm bài: {mastery}%
+                      <span className={'badge ' + (mastery !== null && mastery >= 70 ? 'green' : 'amber')}>
+                        <Award size={13} /> {mastery === null ? unmarkedName : `Nắm bài: ${mastery}%`}
                       </span>
+                      {mastery !== null && waitingCount(session) > 0 && (
+                        <span className="badge amber">{waitingCount(session)} câu chờ chấm</span>
+                      )}
                       {attempts.length > 1 && (
                         <span className="badge" style={{ background: '#f1f5f9', color: '#334155' }}>
-                          {attempts.length} lần học · Cao nhất {bestMastery}%
+                          {attempts.length} lần học{bestMastery !== null && ` · Cao nhất ${bestMastery}%`}
                         </span>
                       )}
                       {roteFlags > 0 ? (
@@ -314,7 +314,7 @@ export default function MyReportsClient({
                       )}
                       {teacherNotesCount > 0 && (
                         <span className="badge" style={{ background: '#eff6ff', color: '#1267d6' }}>
-                          <MessageSquareText size={13} /> {teacherNotesCount} nhận xét GV
+                          <MessageSquareText size={13} /> {teacherNotesCount} nhận xét của giảng viên
                         </span>
                       )}
                     </div>
@@ -374,7 +374,7 @@ export default function MyReportsClient({
                       <Sparkles size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
                       Fein tổng kết:
                     </strong>
-                    {pr.aiTakeaway}
+                    <MathText text={pr.aiTakeaway} />
                   </div>
                 )}
 
@@ -409,7 +409,7 @@ export default function MyReportsClient({
                             <span className="badge" style={{ fontSize: '0.7rem', marginRight: 6 }}>
                               {statusNames[rv.status]}
                             </span>
-                            {rv.note || 'Đã ghi nhận đánh giá.'}
+                            <MathText text={rv.note || 'Đã ghi nhận đánh giá.'} />
                           </div>
                         ))}
                       </div>
@@ -436,12 +436,16 @@ export default function MyReportsClient({
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                               <strong style={{ fontSize: '0.9rem', color: '#0b3b66' }}>{cpTitle}</strong>
                               <span className={'badge ' + (status === 'understood' ? 'green' : 'amber')}>
-                                {status === 'missing' ? 'Chưa trả lời' : statusNames[status]}
+                                {status === 'missing'
+                                  ? 'Chưa trả lời'
+                                  : lastEval?.unmarked && !rv
+                                    ? unmarkedName
+                                    : statusNames[status]}
                               </span>
                             </div>
-                            {lastEval?.feedback && (
+                            {lastEval?.feedback && !(lastEval.unmarked && rv) && (
                               <p style={{ margin: 0, fontSize: '0.84rem', color: '#334155' }}>
-                                {lastEval.feedback}
+                                <MathText text={lastEval.feedback} />
                               </p>
                             )}
                             {cpTurns.length === 0 && (
@@ -482,8 +486,11 @@ export default function MyReportsClient({
                                 }}
                               >
                                 <span>
-                                  Lần {attempts.length - 1 - idx} · Nắm bài{' '}
-                                  <strong>{computeMastery(prev)}%</strong> ·{' '}
+                                  Lần {attempts.length - 1 - idx} ·{' '}
+                                  <strong>
+                                    {computeMastery(prev) === null ? unmarkedName : `Nắm bài ${computeMastery(prev)}%`}
+                                  </strong>{' '}
+                                  ·{' '}
                                   {prev.session.finishedAt
                                     ? new Date(prev.session.finishedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
                                     : ''}

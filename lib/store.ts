@@ -78,6 +78,12 @@ export function db() {
     CREATE INDEX IF NOT EXISTS sessions_by_lesson ON sessions(lesson_id);
     CREATE INDEX IF NOT EXISTS sessions_by_owner ON sessions(owner);
     CREATE TABLE IF NOT EXISTS submissions (session_id TEXT, request_id TEXT, checkpoint TEXT, answer TEXT, PRIMARY KEY(session_id,request_id));`);
+  try {
+    d.exec("CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(json_extract(data,'$.userId'))");
+  } catch (error) {
+    // A damaged row only makes lookups slower. It must not keep the site from starting.
+    console.error('[RoleFlip] sessions_by_user index', error);
+  }
   const shouldSeedFixtures =
     process.env.ROLEFLIP_SEED_DEMO === '1' || Boolean(process.env.NODE_TEST_CONTEXT);
   if (shouldSeedFixtures) {
@@ -116,8 +122,12 @@ const SEEDED_LESSON_BY_ID = new Map<string, Lesson>([
 ]);
 
 function parseLessonCached(id: string, rawData: string): Lesson {
+  return structuredClone(parseLessonShared(id, rawData));
+}
+
+function parseLessonShared(id: string, rawData: string): Lesson {
   const cached = storeState.lessonParseCache.get(id);
-  if (cached && cached.raw === rawData) return structuredClone(cached.parsed);
+  if (cached && cached.raw === rawData) return cached.parsed;
   const parsed = JSON.parse(rawData) as Lesson;
   // Backfill pre-authored 4-option MCQ choiceExplanations for seeded lessons cached in older SQLite snapshots
   const seeded = SEEDED_LESSON_BY_ID.get(id);
@@ -140,7 +150,7 @@ function parseLessonCached(id: string, rawData: string): Lesson {
     if (oldest) storeState.lessonParseCache.delete(oldest);
   }
   storeState.lessonParseCache.set(id, { raw: rawData, parsed });
-  return structuredClone(parsed);
+  return parsed;
 }
 
 export function getLesson(id: string): Lesson {
@@ -185,11 +195,25 @@ export function publicLesson(lesson: Lesson): StudentLesson {
     ...(boardEnds ? { boardEnds } : {}),
   };
 }
-export function listLessons() {
+export function listLessons(): Lesson[] {
+  return readLessons().map((lesson) => structuredClone(lesson) as Lesson);
+}
+/** Every lesson, shared with the cache: for lists and lookups that change nothing. */
+export function readLessons(): readonly Readonly<Lesson>[] {
   return db()
     .prepare('SELECT id, data FROM lessons ORDER BY rowid DESC')
     .all()
-    .map((r) => parseLessonCached(String(r.id), String(r.data)));
+    .map((r) => parseLessonShared(String(r.id), String(r.data)));
+}
+export function countLessons(): number {
+  return Number(db().prepare('SELECT COUNT(*) AS c FROM lessons').get()?.c ?? 0);
+}
+
+/** What the server recorded about a lesson and an editor neither shows nor sends back. */
+function withServerFields(edited: Lesson, existing: Lesson): Lesson {
+  return existing.feinVoiceVersion && edited.video.src === existing.video.src
+    ? { ...edited, feinVoiceVersion: existing.feinVoiceVersion }
+    : edited;
 }
 export function saveLesson(lesson: Lesson, isNew: boolean) {
   if (isNew) {
@@ -197,7 +221,7 @@ export function saveLesson(lesson: Lesson, isNew: boolean) {
     import('./db-cloud-sync').then((m) => m.scheduleDatabaseCloudSync()).catch(() => {});
   } else {
     const expected = lesson.revision;
-    const updated = { ...lesson, revision: expected + 1 };
+    const updated = { ...withServerFields(lesson, getLesson(lesson.id)), revision: expected + 1 };
     const result = db()
       .prepare(
         "UPDATE lessons SET data=? WHERE id=? AND json_extract(data,'$.revision')=? AND json_extract(data,'$.published')=0",
@@ -241,8 +265,10 @@ export function forceSaveLessonAudioRepair(lesson: Lesson): Lesson {
 
 export function saveTeacherEditedLesson(lesson: Lesson): Lesson {
   const existing = getLesson(lesson.id);
+  if (lesson.revision !== existing.revision)
+    throw new AppError('Bài học vừa được sửa ở nơi khác. Hãy mở lại bài để không ghi đè bản mới hơn.', 409);
   const updated: Lesson = {
-    ...lesson,
+    ...withServerFields(lesson, existing),
     revision: existing.revision + 1,
     updatedAt: new Date().toISOString(),
   };
@@ -258,6 +284,11 @@ export function startSession(
   userMeta?: { userId?: string; userEmail?: string },
 ): StudentSession {
   if (!getLesson(lessonId).published) throw new AppError('Bài học chưa xuất bản.', 404);
+  // Starting over before the first answer reuses the empty attempt.
+  const open = findLatestSessionForLesson(lessonId, owner, userMeta?.userId);
+  if (open && !open.finishedAt && !open.turns.length && !open.completed.length) {
+    return transaction(() => update({ ...open, name, lastPositionSec: 0 }));
+  }
   const session: StudentSession = {
     id: randomUUID(),
     lessonId,
@@ -282,14 +313,14 @@ export function findLatestSessionForLesson(
 ): StudentSession | null {
   if (!owner && !userId) return null;
   const rows = db()
-    .prepare('SELECT owner,data FROM sessions WHERE lesson_id=? ORDER BY rowid DESC LIMIT 30')
-    .all(lessonId) as Array<{ owner: string; data: string }>;
+    .prepare(
+      "SELECT data FROM sessions WHERE (owner=? OR json_extract(data,'$.userId')=?) AND lesson_id=? ORDER BY rowid DESC",
+    )
+    .all(owner || '', userId || '', lessonId) as Array<{ data: string }>;
   let fallbackFinished: StudentSession | null = null;
   for (const row of rows) {
     try {
       const parsed = JSON.parse(String(row.data)) as StudentSession;
-      const matches = (owner && row.owner === owner) || (userId && parsed.userId === userId);
-      if (!matches) continue;
       if (!parsed.finishedAt) return parsed;
       if (!fallbackFinished) fallbackFinished = parsed;
     } catch {
@@ -378,7 +409,7 @@ export function recordTurn(
     if (s.turns.length !== priorCount)
       throw new AppError('Một câu trả lời khác vừa được ghi. Hãy mở lại lượt học.', 409);
     s.turns.push(turn);
-    if (turn.evaluation.status === 'understood') {
+    if (turn.evaluation.status === 'understood' || turn.evaluation.unmarked) {
       s.completed.push(turn.checkpointId);
       s.lastPositionSec = Math.max(s.lastPositionSec ?? 0, Number((cp.at + 0.25).toFixed(2)));
     }
@@ -392,7 +423,7 @@ export function finishSession(id: string, owner: string, userId?: string) {
   return transaction(() => {
     const s = getSession(id, owner, userId);
     if (s.finishedAt) return s;
-    if (s.completed.length !== getLesson(s.lessonId).checkpoints.length)
+    if (!getLesson(s.lessonId).checkpoints.every((c) => s.completed.includes(c.id)))
       throw new AppError('Hãy hoàn thành các điểm dừng trước khi kết thúc.', 409);
     s.finishedAt = new Date().toISOString();
     db().prepare('DELETE FROM overviews WHERE lesson_id=? AND sample=0').run(s.lessonId);
@@ -405,6 +436,9 @@ export function reviewSession(id: string, checkpointId: string, value: TeacherRe
     if (!s.finishedAt || !s.completed.includes(checkpointId))
       throw new AppError('Điểm dừng chưa hoàn thành.');
     s.reviews = { ...s.reviews, [checkpointId]: value };
+    // The learner's report shows the lecturer's verdict, not the one before it.
+    if (s.personalReport)
+      s.personalReport = { ...s.personalReport, ...computePersonalReportMetrics(getLesson(s.lessonId), s) };
     db().prepare('DELETE FROM overviews WHERE lesson_id=? AND sample=0').run(s.lessonId);
     return update(s);
   });
@@ -445,15 +479,26 @@ export function generateOverview(lessonId: string, sample: boolean) {
   });
 }
 
-export function saveOverview(lessonId: string, sample: boolean, data: ReturnType<typeof summarize>) {
-  db()
-    .prepare('INSERT OR REPLACE INTO overviews VALUES (?,?,?)')
-    .run(lessonId, Number(sample), JSON.stringify(data));
-  return data;
+/**
+ * Adds the AI's comments to `base`, the summary they were written about. That takes seconds, and a learner who
+ * finishes meanwhile clears the summary: storing the old numbers again would hide that learner from the class.
+ */
+export function saveOverview(
+  lessonId: string,
+  sample: boolean,
+  base: ReturnType<typeof summarize>,
+  data: ReturnType<typeof summarize>,
+): boolean {
+  const saved = db()
+    .prepare('UPDATE overviews SET data=? WHERE lesson_id=? AND sample=? AND data=?')
+    .run(JSON.stringify(data), lessonId, Number(sample), JSON.stringify(base));
+  if (!saved.changes) return false;
+  import('./db-cloud-sync').then((m) => m.scheduleDatabaseCloudSync()).catch(() => {});
+  return true;
 }
 
 export function computePersonalReportMetrics(lesson: Lesson, session: StudentSession) {
-  const cpCount = Math.max(1, lesson.checkpoints.length);
+  let scored = 0;
   let scoreAcc = 0;
   let roteFlagsCount = 0;
   let deepeningResolvedCount = 0;
@@ -467,6 +512,9 @@ export function computePersonalReportMetrics(lesson: Lesson, session: StudentSes
     roteFlagsCount += turns.filter((t) => t.evaluation.roteSuspected || t.evaluation.status === 'rephrase').length;
     if (hadDeepening && finalStatus === 'understood') deepeningResolvedCount++;
 
+    // An answer nobody judged says nothing about the learner until the lecturer reviews it.
+    if (turns.at(-1)?.evaluation.unmarked && !review?.status) continue;
+    scored++;
     if (finalStatus === 'understood') {
       scoreAcc += hadRote ? 85 : 100;
     } else if (finalStatus === 'developing') {
@@ -476,11 +524,11 @@ export function computePersonalReportMetrics(lesson: Lesson, session: StudentSes
     }
   }
 
-  const masteryScore = Math.round(scoreAcc / cpCount);
+  const masteryScore = scored ? Math.round(scoreAcc / scored) : null;
   const activeRecallLevel: 'deep' | 'solid' | 'needs_review' =
-    masteryScore >= 90 && roteFlagsCount === 0
+    masteryScore !== null && masteryScore >= 90 && roteFlagsCount === 0
       ? 'deep'
-      : masteryScore >= 70
+      : masteryScore !== null && masteryScore >= 70
         ? 'solid'
         : 'needs_review';
 
@@ -509,22 +557,20 @@ export function listLearnerFinishedSessions(
   userId?: string | null,
   limit = 40,
 ): Array<{ session: StudentSession; lessonTitle: string; duration: number; checkpointCount: number }> {
+  if (!owner && !userId) return [];
   const rows = db()
     .prepare(
-      "SELECT owner, data FROM sessions WHERE json_extract(data,'$.finishedAt') IS NOT NULL ORDER BY json_extract(data,'$.finishedAt') DESC, rowid DESC LIMIT 300",
+      "SELECT data FROM sessions WHERE (owner=? OR json_extract(data,'$.userId')=?) AND json_extract(data,'$.finishedAt') IS NOT NULL ORDER BY json_extract(data,'$.finishedAt') DESC, rowid DESC",
     )
-    .all() as Array<{ owner: string; data: string }>;
+    .all(owner || '', userId || '') as Array<{ data: string }>;
 
-  const lessonsById = new Map(listLessons().map((l) => [l.id, l]));
+  const lessonsById = new Map(readLessons().map((l) => [l.id, l]));
   const out: Array<{ session: StudentSession; lessonTitle: string; duration: number; checkpointCount: number }> = [];
   const seen = new Set<string>();
 
   for (const r of rows) {
     const s = JSON.parse(String(r.data)) as StudentSession;
     if (seen.has(s.id)) continue;
-    const matchesOwner = Boolean(owner && r.owner === owner);
-    const matchesUser = Boolean(userId && s.userId === userId);
-    if (!matchesOwner && !matchesUser) continue;
     const lesson = lessonsById.get(s.lessonId);
     if (!lesson) continue;
     seen.add(s.id);
@@ -539,6 +585,18 @@ export function listLearnerFinishedSessions(
   return out;
 }
 
+/** Lessons one account has finished with Fein, for course progress. */
+export function finishedLessonIds(userId: string): Set<string> {
+  return new Set(
+    db()
+      .prepare(
+        "SELECT DISTINCT lesson_id FROM sessions WHERE (owner=? OR json_extract(data,'$.userId')=?) AND json_extract(data,'$.finishedAt') IS NOT NULL",
+      )
+      .all(`user:${userId}`, userId)
+      .map((r) => String(r.lesson_id)),
+  );
+}
+
 export function listAllRecentFinishedReports(limit = 35): Array<{
   session: StudentSession;
   lessonTitle: string;
@@ -551,7 +609,7 @@ export function listAllRecentFinishedReports(limit = 35): Array<{
     )
     .all(Math.min(100, Math.max(1, limit))) as Array<{ data: string }>;
 
-  const lessonsById = new Map(listLessons().map((l) => [l.id, l]));
+  const lessonsById = new Map(readLessons().map((l) => [l.id, l]));
   const out: Array<{
     session: StudentSession;
     lessonTitle: string;

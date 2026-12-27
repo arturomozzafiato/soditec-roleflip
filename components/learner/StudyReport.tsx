@@ -2,14 +2,16 @@
 
 import Link from 'next/link';
 import {
+  masteryOf,
   modeNames,
   stamp,
   statusNames,
+  unmarkedName,
   type Checkpoint,
   type StudentLesson,
   type StudentSession,
 } from '@/lib/types';
-import { assessmentSource } from './assessment';
+import { MathText } from '@/components/MathText';
 import {
   Award,
   ChartNoAxesColumnIncreasing,
@@ -44,8 +46,8 @@ export function StudyReport({
 
   const pr = session.personalReport;
   const passedCount = rows.filter((item) => item.status === 'understood').length;
-  const masteryScore =
-    pr?.masteryScore ?? Math.round((passedCount / Math.max(1, rows.length)) * 100);
+  const waiting = rows.filter((item) => item.result?.unmarked && !item.teacher).length;
+  const masteryScore = masteryOf(session, rows.length);
   const roteFlags =
     pr?.roteFlagsCount ??
     session.turns.filter((t) => t.evaluation.roteSuspected || t.evaluation.status === 'rephrase').length;
@@ -55,7 +57,7 @@ export function StudyReport({
       <div className="rf-report-header">
         <div>
           <p className="rf-eyebrow">Báo cáo cá nhân · {session.name}</p>
-          <h2 id="rf-report-title">Báo cáo tự ôn tập &amp; Đánh giá Active Recall</h2>
+          <h2 id="rf-report-title">Kết quả bài học</h2>
         </div>
         <span className="rf-done-mark" aria-hidden="true">
           <CheckCheck size={22} />
@@ -80,7 +82,7 @@ export function StudyReport({
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 500 }}>
           <Send size={15} />
-          Giảng viên đã nhận được kết quả tự động trên Bảng điều khiển Quản trị. Chọn đoạn video bên dưới để ôn lại từng ý.
+          Giảng viên đã nhận được kết quả của bạn. Bấm «Xem lại» ở từng câu để ôn đúng đoạn bài giảng.
         </span>
         <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -106,10 +108,14 @@ export function StudyReport({
           <dt>
             <Award size={15} /> Mức độ nắm bài
           </dt>
-          <dd>
-            {masteryScore}
-            <small>%</small>
-          </dd>
+          {masteryScore === null ? (
+            <dd style={{ fontSize: '1.02rem' }}>{rows.length ? unmarkedName : 'Không có câu hỏi'}</dd>
+          ) : (
+            <dd>
+              {masteryScore}
+              <small>%</small>
+            </dd>
+          )}
         </div>
         <div>
           <dt>
@@ -117,15 +123,17 @@ export function StudyReport({
           </dt>
           <dd>
             {passedCount}
-            <small>/{rows.length} điểm dừng</small>
+            <small>
+              /{rows.length} điểm dừng{waiting > 0 && ` · ${waiting} chờ chấm`}
+            </small>
           </dd>
         </div>
         <div>
           <dt>
-            <ShieldCheck size={15} /> Diễn đạt độc lập
+            <ShieldCheck size={15} /> Bằng lời của bạn
           </dt>
           <dd style={{ fontSize: '1.02rem' }}>
-            {roteFlags === 0 ? 'Tự diễn đạt' : `${roteFlags} lượt nhắc`}
+            {roteFlags === 0 ? 'Có' : `${roteFlags} lần được nhắc`}
           </dd>
         </div>
       </dl>
@@ -145,7 +153,7 @@ export function StudyReport({
           <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
             <Sparkles size={15} /> Tổng kết cá nhân từ Fein:
           </strong>
-          <div>{pr.aiTakeaway}</div>
+          <div><MathText text={pr.aiTakeaway} /></div>
         </div>
       )}
 
@@ -157,7 +165,9 @@ export function StudyReport({
                 ? status === 'understood'
                   ? 'Đáp án đúng'
                   : 'Cần xem lại lời giải'
-                : statusNames[status]}
+                : result?.unmarked && !teacher
+                  ? unmarkedName
+                  : statusNames[status]}
             </span>
             {hadDeepening && status === 'understood' && (
               <span
@@ -184,13 +194,18 @@ export function StudyReport({
                   fontWeight: 600,
                 }}
               >
-                Đã nhắc diễn đạt lại (tránh học vẹt)
+                Đã được nhắc nói bằng lời của mình
               </span>
             )}
           </div>
           <h3>{checkpoint.title}</h3>
           <p className="rf-hint">
-            {modeNames[checkpoint.mode]} · {turns.length} lượt trao đổi
+            {modeNames[checkpoint.mode]} ·{' '}
+            {checkpoint.choices?.length && status === 'understood' && !teacher
+              ? turns.length > 1
+                ? `Đúng ở lần thứ ${turns.length}`
+                : 'Đúng ngay lần đầu'
+              : `${turns.length} lượt trao đổi`}
           </p>
           {teacher?.note && (
             <p
@@ -204,8 +219,12 @@ export function StudyReport({
               <strong>Giảng viên nhận xét:</strong> {teacher.note}
             </p>
           )}
-          {result?.feedback && <p>{result.feedback}</p>}
-          {result?.evidence && <p className="rf-report-evidence">{result.evidence}</p>}
+          {result?.unmarked && teacher ? (
+            <p>Giảng viên đã xem và chấm câu trả lời này.</p>
+          ) : (
+            result?.feedback && <p><MathText text={result.feedback} /></p>
+          )}
+          {result?.evidence && <p className="rf-report-evidence"><MathText text={result.evidence} /></p>}
           <div className="rf-result-actions">
             <button type="button" className="rf-secondary" onClick={() => onReview(checkpoint)}>
               <RotateCcw size={15} /> Xem lại {stamp(checkpoint.reviewStart)} – {stamp(checkpoint.at)}
@@ -215,7 +234,7 @@ export function StudyReport({
               <div className="rf-transcript">
                 <p>
                   <b style={{ display: 'block', fontSize: '0.76rem', color: '#52637a', marginBottom: 2 }}>Fein: </b>
-                  {checkpoint.prompt}
+                  <MathText text={checkpoint.prompt} />
                 </p>
                 {turns.map((turn, i) => (
                   <div key={i}>
@@ -227,7 +246,7 @@ export function StudyReport({
                     </p>
                     <p>
                       <b style={{ display: 'block', fontSize: '0.76rem', color: '#52637a', marginBottom: 2 }}>Fein: </b>
-                      {turn.evaluation.feedback}
+                      <MathText text={turn.evaluation.feedback} />
                     </p>
                   </div>
                 ))}

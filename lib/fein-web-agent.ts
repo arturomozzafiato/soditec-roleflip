@@ -24,10 +24,10 @@ export const ALLOWED_STATIC_ROUTES = new Set([
 
 export const FEIN_SITE_MAP_PROMPT = `
 CẤU TRÚC TRANG WEB & CÔNG CỤ ĐIỀU KHIỂN (MCP WEB ACTIONS):
-Bạn có khả năng điều khiển trực tiếp trình duyệt bằng mảng "actions". MỖI KHI người dùng bày tỏ muốn mở trang, tạo khóa học từ file PDF, thu âm giọng của chính mình, chấm báo cáo, quản lý lớp, tìm khóa học, hoặc thao tác trên trang — HÃY TRẢ VỀ action tương ứng trong "actions" để tự động thực thi ngay lập tức!
+Bạn có khả năng điều khiển trực tiếp trình duyệt bằng mảng "actions". Khi người dùng RA LỆNH mở trang hoặc thao tác trên trang, hãy trả về action tương ứng trong "actions" để thực hiện ngay. Khi họ chỉ HỎI về một tính năng, hãy trả lời bằng lời và đưa trang liên quan vào "suggestedLinks".
 
 Danh sách route & hành động hợp lệ:
-1. Tạo khoá học tự động từ file PDF / Syllabus (Giảng viên):
+1. Tạo khoá học tự động từ file đề cương PDF (Giảng viên):
    - { "type": "navigate", "href": "/teacher/ai-course", "label": "Mở trang Tạo khoá học từ PDF" }
    - Nếu người dùng muốn chọn file PDF ngay: thêm { "type": "click", "selector": "[data-fein-action='pick-syllabus-pdf']", "label": "Mở chọn tệp PDF" }
 2. Phòng thu giọng AI cá nhân / Ghi âm giọng chính mình / Huấn luyện giọng (Giảng viên):
@@ -39,11 +39,11 @@ Danh sách route & hành động hợp lệ:
    - { "type": "navigate", "href": "/teacher", "label": "Mở Phòng Giảng viên" }
    - Cuộn tới báo cáo mới: { "type": "scroll", "selector": "#teacher-recent-reports", "label": "Xem báo cáo học viên" }
    - Cuộn tới thư viện bài giảng: { "type": "scroll", "selector": "#studio-lessons-heading", "label": "Xem thư viện bài giảng" }
-5. Quản lý lớp, Phổ điểm, Coi thi, Tự luận ORA & Xuất eHUST (Giảng viên):
+5. Quản lý lớp, Phổ điểm, Coi thi, Tự luận & Xuất eHUST (Giảng viên):
    - { "type": "navigate", "href": "/teacher/instructor", "label": "Mở Quản lý lớp & Thi" }
    - Chuyển tab: "[data-fein-tab='roster']" | "[data-fein-tab='grades']" | "[data-fein-tab='exams']" | "[data-fein-tab='export']"
-6. CMS Studio chỉnh sửa cấu trúc khoá học:
-   - { "type": "navigate", "href": "/teacher/studio", "label": "Mở CMS Studio" }
+6. Soạn khoá học, chỉnh sửa cấu trúc khoá học (Giảng viên):
+   - { "type": "navigate", "href": "/teacher/studio", "label": "Mở trang Soạn khoá học" }
 7. Ngân hàng câu hỏi:
    - { "type": "navigate", "href": "/teacher/libraries", "label": "Mở Ngân hàng câu hỏi" }
 8. Danh mục khoá học (Mọi người dùng):
@@ -55,7 +55,7 @@ Danh sách route & hành động hợp lệ:
 
 QUY TẮC:
 - Chỉ trả về actions khi người dùng thực sự muốn mở/chuyển trang hoặc thao tác. Nếu họ chỉ hỏi kiến thức thuần túy (VD: "giải thích định lý Pythagoras"), để "actions": [].
-- Chỉ dùng các selector an toàn bắt đầu bằng "#", "[data-fein-action=", hoặc "[data-fein-tab=".
+- Chỉ dùng các selector đã liệt kê ở trên.
 `;
 
 export function sanitizeFeinActions(
@@ -87,10 +87,9 @@ export function sanitizeFeinActions(
       });
     } else if (type === 'click' || type === 'focus' || type === 'scroll') {
       const selector = String(obj.selector || '').trim();
-      if (
-        /^#[a-zA-Z0-9_-]+$/.test(selector) ||
-        /^\[data-fein-(?:action|tab)=['"][a-zA-Z0-9_-]+['"]\]$/.test(selector)
-      ) {
+      const marked = /^\[data-fein-(?:action|tab)=['"][a-zA-Z0-9_-]+['"]\]$/.test(selector);
+      // Fein may point at any section, but only press buttons that were marked for it.
+      if (marked || (type !== 'click' && /^#[a-zA-Z0-9_-]+$/.test(selector))) {
         out.push({ type, selector, label: label || 'Thực hiện thao tác' });
       }
     }
@@ -107,6 +106,18 @@ function stripVi(s: string): string {
     .toLowerCase();
 }
 
+const COMMAND =
+  /^(?:(?:fein|phin|oi|a|nhe|hay|lam on|vui long|please|giup|cho|ho|dum|em|minh|toi|anh|chi|ban|muon|can|co the|ngay|luon)\s+)*(?:mo|vao|chuyen|di|toi|dua|dan|sang|qua|ve|quay|lui|xem|bat|hien|an|dong|tat|cuon|keo|len|xuong|tao|them|lam|soan|quan ly|sinh|nhap|upload|tai|thu|ghi|train|huan|luyen|dang|tim|open|go|back|scroll|show)(?:\s|$)/;
+const QUESTION =
+  /\b(?:la gi|the nao|tai sao|vi sao|bao nhieu|bao gio|khi nao|o dau|lam sao|cach nao|giai thich|dinh nghia|chung minh|khac nhau|so sanh|vi du|nghia la|what|why|how|when)\b/;
+
+/** An order to the website ("mở trang chủ", "khóa học"), as opposed to a question that mentions a page. */
+export function isWebCommand(message: string): boolean {
+  const said = stripVi(message.trim()).replace(/[.!?,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!said || QUESTION.test(said)) return false;
+  return COMMAND.test(said) || said.split(' ').length <= 4;
+}
+
 /**
  * Deterministic fast-path intent detector so common teacher/student commands
  * ALWAYS trigger instant (<20ms) navigation & DOM interaction on both client and server.
@@ -119,15 +130,8 @@ export function inferInstantWebActions(
   const m = message.toLocaleLowerCase('vi').trim();
   const ascii = stripVi(m);
 
-  // Guard: pure knowledge questions ("là gì", "giải thích", "tại sao") shouldn't hijack navigation unless explicit nav verb present
-  const hasExplicitNavVerb =
-    /\b(mo|vao|chuyen|di toi|dua toi|dan toi|sang trang|qua trang|ve trang|quay lai|lui lai|xem|bat|hien|an|dong|cuon|keo|tao|lam|thu am|ghi am|train|huan luyen|dang nhap|dang ky|open|go to|back|home)\b/.test(
-      ascii,
-    );
-  const looksLikePureConceptQuestion =
-    /\b(la gi|giai thich|tai sao|dinh nghia|chung minh|tinh toan|vi du ve|so sanh)\b/.test(ascii) &&
-    !hasExplicitNavVerb;
-  if (looksLikePureConceptQuestion) return [];
+  // Leaving the page in the middle of a question would lose what the reader was doing.
+  if (!isWebCommand(message)) return [];
 
   // 0. Toggle chat bubble / scroll / back / home
   if (/\b(an|dong|tat)\s*(khung\s*)?(chat|hoi thoai|bubble)\b/.test(ascii)) {
@@ -206,11 +210,11 @@ export function inferInstantWebActions(
     if (pathname !== '/teacher/instructor') {
       acts.push({ type: 'navigate', href: '/teacher/instructor', label: 'Mở Quản lý lớp & Thi' });
     }
-    if (/(pho diem|cham lai)/.test(ascii)) {
+    if (/\b(pho diem|cham lai)\b/.test(ascii)) {
       acts.push({ type: 'click', selector: "[data-fein-tab='grades']", label: 'Mở tab Phổ điểm' });
-    } else if (/(thi|tu luan|ora)/.test(ascii)) {
+    } else if (/\b(coi thi|bai thi|ky thi|tu luan|ora)\b/.test(ascii)) {
       acts.push({ type: 'click', selector: "[data-fein-tab='exams']", label: 'Mở tab Thi & Tự luận' });
-    } else if (/(ehust|chung chi|xuat)/.test(ascii)) {
+    } else if (/\b(ehust|chung chi|xuat)\b/.test(ascii)) {
       acts.push({ type: 'click', selector: "[data-fein-tab='export']", label: 'Mở tab Chứng chỉ & eHUST' });
     }
     return acts;
@@ -238,9 +242,9 @@ export function inferInstantWebActions(
       : [{ type: 'navigate', href: '/my-reports', label: 'Mở Báo cáo học tập' }];
   }
 
-  // 7. CMS Studio / Ngân hàng câu hỏi
-  if (/\b(cms|studio)\b/.test(ascii) && teacher) {
-    return [{ type: 'navigate', href: '/teacher/studio', label: 'Mở CMS Studio' }];
+  // 7. Soạn khoá học / Ngân hàng câu hỏi
+  if (/\b(cms|studio|soan khoa hoc)\b/.test(ascii) && teacher) {
+    return [{ type: 'navigate', href: '/teacher/studio', label: 'Mở trang Soạn khoá học' }];
   }
   if (/\b(ngan hang cau hoi|thu vien cau hoi)\b/.test(ascii) && teacher) {
     return [{ type: 'navigate', href: '/teacher/libraries', label: 'Mở Ngân hàng câu hỏi' }];

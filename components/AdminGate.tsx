@@ -49,7 +49,7 @@ export default function AdminGate() {
             Xác thực Admin · 4 Phòng thu Giọng Fein
           </h2>
           <span className="fine">
-            Nhập mã Admin riêng của bạn (hoặc đăng nhập Gmail thành viên nhóm) để vào thẳng phòng thu cá nhân
+            Đăng nhập bằng Gmail thành viên nhóm để vào phòng thu của bạn, hoặc nhập mã Admin.
           </span>
         </div>
       </div>
@@ -83,13 +83,13 @@ export default function AdminGate() {
 
       <form className="fields" onSubmit={(e) => void unlock(e)}>
         <label className="field">
-          Mã Admin cá nhân
+          Mã Admin
           <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
             <input
               type={showCode ? 'text' : 'password'}
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="Nhập mã Admin của bạn…"
+              placeholder="Nhập mã Admin…"
               autoComplete="current-password"
               autoFocus
               required

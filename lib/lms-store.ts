@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { AppError, db } from './store';
+import { oraMaxScore, settledAttempt } from './lms-grading';
+import { safeCourseContent } from './lms-course';
+import { escapeHtml, safeHtml } from './safe-html';
+import { AppError, db, finishedLessonIds } from './store';
+import { getUserByStudentId } from './users';
 import {
   SEED_COURSES,
   SEED_DISCUSSIONS,
@@ -91,8 +95,9 @@ function cleanCourse(course: LMSCourse): LMSCourse {
     const seedDsa = SEED_COURSES.find((c) => c.id === course.id);
     if (seedDsa) sections = seedDsa.sections;
   }
-  return {
+  return safeCourseContent({
     ...course,
+    ...ownSettings(course),
     shortDescription: stripInVideoQuizText(course.shortDescription),
     overviewHtml: stripInVideoQuizText(course.overviewHtml),
     updates: course.updates.map((u) => ({
@@ -102,6 +107,7 @@ function cleanCourse(course: LMSCourse): LMSCourse {
     })),
     advancedSettings: {
       ...course.advancedSettings,
+      ...ownSettings(course).advancedSettings,
       advancedModules: course.advancedSettings.advancedModules.filter((m) => m !== 'invideoquiz_v2'),
     },
     sections: sections.map((sec) => ({
@@ -114,12 +120,110 @@ function cleanCourse(course: LMSCourse): LMSCourse {
         })),
       })),
     })),
+  });
+}
+
+/** Courses made before `blankCourse` existed were copies of the LaTeX course, down to its certificate and staff. */
+function ownSettings(course: LMSCourse): Partial<LMSCourse> {
+  const latex = SEED_COURSES[0];
+  if (
+    course.id === latex.id ||
+    course.advancedSettings.certificateNameLong !== latex.advancedSettings.certificateNameLong
+  ) {
+    return {};
+  }
+  const own = blankCourse(course);
+  const kept = <K extends keyof LMSCourse>(key: K, replacement: LMSCourse[K]) =>
+    JSON.stringify(course[key]) === JSON.stringify(latex[key]) ? replacement : course[key];
+  const firstDate = course.updates[0]?.date;
+  return {
+    team: kept('team', []),
+    introVideoId: kept('introVideoId', ''),
+    startDate: kept('startDate', firstDate && Number.isFinite(Date.parse(firstDate)) ? firstDate : course.startDate),
+    endDate: kept('endDate', ''),
+    enrollmentEnd: kept('enrollmentEnd', ''),
+    advertisedStart: kept('advertisedStart', ''),
+    advancedSettings: {
+      ...course.advancedSettings,
+      certificateNameLong: own.advancedSettings.certificateNameLong,
+      certificateNameShort: own.advancedSettings.certificateNameShort,
+      sebConfig: own.advancedSettings.sebConfig,
+    },
+  };
+}
+
+/** Settings of a new course: nothing in it belongs to another course. */
+export function blankCourse(about: Pick<LMSCourse, 'id' | 'org' | 'number' | 'run' | 'title'>): LMSCourse {
+  const { id, org, number, run, title } = about;
+  const today = new Date().toISOString();
+  return {
+    id, org, number, run, title,
+    shortDescription: '',
+    overviewHtml: '',
+    bannerUrl: '',
+    introVideoId: '',
+    pacing: 'self',
+    startDate: today,
+    endDate: '',
+    enrollmentStart: today,
+    enrollmentEnd: '',
+    advertisedStart: '',
+    invitationOnly: false,
+    published: false,
+    enrollmentTracks: ['audit', 'honor'],
+    gradingPolicy: {
+      passCutoff: 0.5,
+      disableProgressGraph: false,
+      categories: [
+        { id: 'hw', name: 'Bài tập', shortLabel: 'BT', weight: 60, totalCount: 0, dropCount: 0 },
+        { id: 'exam', name: 'Thi cuối kỳ', shortLabel: 'Thi', weight: 40, totalCount: 0, dropCount: 0 },
+      ],
+    },
+    advancedSettings: {
+      advancedModules: [],
+      enableTimedExams: true,
+      enablePrerequisites: true,
+      maxAttempts: null,
+      showAnswer: 'always',
+      randomization: 'never',
+      discussionBlackoutDates: [],
+      whitelistIps: [],
+      sebConfig: {
+        enabled: false,
+        alwaysAllowStaff: true,
+        browserKey: '',
+        configKey: '',
+        whitelistPaths: [],
+        blacklistChapters: [],
+      },
+      certificateDisplayBehavior: 'early_with_info',
+      certificateNameLong: `Chứng nhận hoàn thành khoá học ${title}`,
+      certificateNameShort: title,
+      certificateActive: true,
+    },
+    updates: [],
+    textbooks: [],
+    handoutsHtml: '',
+    uploadedFiles: [],
+    cohorts: [],
+    contentGroups: [],
+    team: [],
+    sections: [],
   };
 }
 
 export function isCoursePublic(course: LMSCourse): boolean {
   if (course.published === false) return false;
-  return course.sections.some((s) => !s.hideFromLearners && s.subsections.some((sub) => sub.units.some((u) => u.published)));
+  return course.sections.some(
+    (s) =>
+      !s.hideFromLearners &&
+      s.subsections.some((sub) => !sub.hideFromLearners && sub.units.some((u) => u.published && !u.hideFromLearners)),
+  );
+}
+
+/** An invitation-only course opens only for students a lecturer has added. */
+export function canOpenCourse(course: LMSCourse, studentId: string): boolean {
+  return isCoursePublic(course) && (!course.invitationOnly || Boolean(getEnrollment(course.id, studentId)));
 }
 
 export function listPublishedLMSCourses(): LMSCourse[] {
@@ -144,7 +248,15 @@ export function listLMSCourses(): LMSCourse[] {
   return lmsDb()
     .prepare('SELECT id, data FROM lms_courses ORDER BY rowid ASC')
     .all()
-    .map((r) => parseCleanCourseCached(String(r.id), String(r.data)));
+    .flatMap((r) => {
+      try {
+        return [parseCleanCourseCached(String(r.id), String(r.data))];
+      } catch (error) {
+        // One damaged course must not take the home page and every other course down with it.
+        console.error('[RoleFlip] unreadable course', r.id, error);
+        return [];
+      }
+    });
 }
 
 export function getLMSCourse(courseId: string): LMSCourse {
@@ -154,9 +266,16 @@ export function getLMSCourse(courseId: string): LMSCourse {
 }
 
 export function saveLMSCourse(course: LMSCourse): LMSCourse {
-  lmsDb().prepare('INSERT OR REPLACE INTO lms_courses VALUES (?,?)').run(course.id, JSON.stringify(course));
+  const d = lmsDb();
+  const stored = d.prepare("SELECT json_extract(data,'$.revision') AS revision FROM lms_courses WHERE id=?").get(course.id);
+  const next = { ...course, revision: Number(stored?.revision ?? 0) + 1 };
+  // An upsert keeps the row where it is, so saving a course does not move it to the end of the catalogue.
+  d.prepare('INSERT INTO lms_courses VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(
+    course.id,
+    JSON.stringify(next),
+  );
   import('./db-cloud-sync').then((m) => m.scheduleDatabaseCloudSync()).catch(() => {});
-  return course;
+  return getLMSCourse(course.id);
 }
 
 export function deleteLMSCourse(courseId: string): void {
@@ -179,22 +298,11 @@ export function deleteLMSCourse(courseId: string): void {
       `).run(courseId);
       d.prepare("DELETE FROM course_jobs WHERE json_extract(data, '$.courseId')=?").run(courseId);
     }
-    const retained = new Map<string, string>();
-    for (const course of listLMSCourses()) {
-      if (course.id === courseId) continue;
-      for (const section of course.sections) {
-        for (const subsection of section.subsections) {
-          for (const unit of subsection.units) {
-            for (const component of unit.components) {
-              if (component.roleflipLessonId) retained.set(component.roleflipLessonId, course.id);
-            }
-          }
-        }
-      }
-    }
+    // Looks for the lesson in the raw text, because a course that cannot be read may still use it.
+    const usedElsewhere = d.prepare('SELECT id FROM lms_courses WHERE id<>? AND instr(data, ?) LIMIT 1');
     const lessons = d.prepare("SELECT id FROM lessons WHERE json_extract(data, '$.courseId')=?").all(courseId);
     for (const { id } of lessons) {
-      const remainingCourse = retained.get(String(id));
+      const remainingCourse = usedElsewhere.get(courseId, `"roleflipLessonId":${JSON.stringify(String(id))}`)?.id;
       if (remainingCourse) {
         d.prepare("UPDATE lessons SET data=json_set(data, '$.courseId', ?) WHERE id=?").run(remainingCourse, id);
         continue;
@@ -229,43 +337,45 @@ export function createLMSCourse(input: {
   const run = input.run.trim().replace(/[^A-Za-z0-9_-]/g, '');
   if (!input.title.trim() || !number || !run)
     throw new AppError('Vui lòng nhập đầy đủ Tên môn học, Mã môn học và Mã lớp học.');
-  const id = `course-v1:${org}+${number}+${run}`;
+  const id = `course-v1:${org.replace(/[^\p{L}\p{N}_-]/gu, '') || 'SoDiTEC'}+${number}+${run}`;
   const existing = lmsDb().prepare('SELECT 1 FROM lms_courses WHERE id=?').get(id);
   if (existing) throw new AppError('Khoá học với mã tổ chức/môn/lớp này đã tồn tại.', 409);
 
   if (input.rerunFromId) {
     const src = structuredClone(getLMSCourse(input.rerunFromId));
+    const own = blankCourse({ id, org, number, run, title: input.title.trim() });
+    // Last term's dates would close the new class before it starts.
+    for (const sub of src.sections.flatMap((s) => s.subsections)) delete sub.dueDate;
     const cloned: LMSCourse = {
       ...src,
       id,
       org,
       number,
       run,
-      title: input.title.trim(),
+      title: own.title,
+      published: false,
+      startDate: own.startDate,
+      endDate: '',
+      enrollmentStart: own.enrollmentStart,
+      enrollmentEnd: '',
+      advertisedStart: '',
       updates: [],
       cohorts: [],
+      advancedSettings: {
+        ...src.advancedSettings,
+        discussionBlackoutDates: [],
+        certificateNameLong: own.advancedSettings.certificateNameLong,
+        certificateNameShort: own.advancedSettings.certificateNameShort,
+      },
     };
     return saveLMSCourse(cloned);
   }
 
+  const title = input.title.trim();
   const fresh: LMSCourse = {
-    ...structuredClone(SEED_COURSES[0]),
-    id,
-    org,
-    number,
-    run,
-    title: input.title.trim(),
-    shortDescription: 'Khoá học mới được khởi tạo trên SoDiTEC Studio.',
-    overviewHtml: `<section class="about"><h2>${input.title.trim()}</h2><p>Mô tả khoá học.</p></section>`,
-    bannerUrl: '',
-    introVideoId: '',
+    ...blankCourse({ id, org, number, run, title }),
+    overviewHtml: `<section class="about"><h2>${escapeHtml(title)}</h2><p>Mô tả khoá học.</p></section>`,
     pacing: input.pacing || 'self',
-    updates: [],
-    textbooks: [],
-    handoutsHtml: '',
-    uploadedFiles: [],
-    cohorts: [],
-    contentGroups: [],
     sections: [
       {
         id: 'sec-' + randomUUID().slice(0, 8),
@@ -290,7 +400,7 @@ export function createLMSCourse(input: {
                     id: 'comp-' + randomUUID().slice(0, 8),
                     type: 'html',
                     title: 'Giới thiệu',
-                    html: '<p>Soạn nội dung bài giảng tại CMS Studio.</p>',
+                    html: '<p>Nội dung đang được soạn.</p>',
                   },
                 ],
               },
@@ -307,7 +417,13 @@ export function listCourseEnrollments(courseId: string): LMSEnrollment[] {
   return lmsDb()
     .prepare('SELECT data FROM lms_enrollments WHERE course_id=?')
     .all(courseId)
-    .map((r) => JSON.parse(String(r.data)) as LMSEnrollment);
+    .map((r) => {
+      const e = JSON.parse(String(r.data)) as LMSEnrollment;
+      // Students added by ID get their name and email as soon as they have an account.
+      const unknown = !e.email || e.email === `${e.studentId}@sis.hust.edu.vn`;
+      const user = unknown ? getUserByStudentId(e.studentId) : null;
+      return unknown ? { ...e, studentName: user?.name || `MSSV ${e.studentId}`, email: user?.email || '' } : e;
+    });
 }
 
 export function listStudentEnrollments(studentId: string): LMSEnrollment[] {
@@ -341,11 +457,17 @@ export function enrollStudent(
   byStaff = false,
 ): LMSEnrollment {
   const course = getLMSCourse(courseId);
-  if (course.invitationOnly && !byStaff)
-    throw new AppError('Khoá học này ở chế độ Chỉ mời (Invitation Only). Vui lòng liên hệ giảng viên.', 403);
-  if (!byStaff && !isCoursePublic(course)) throw new AppError('Khoá học chưa được xuất bản.', 404);
   const existing = getEnrollment(courseId, studentId);
   if (existing) return existing;
+  if (!course.enrollmentTracks.includes(track)) throw new AppError('Khoá học không mở hình thức ghi danh này.');
+  if (!byStaff) {
+    if (!isCoursePublic(course)) throw new AppError('Khoá học chưa được xuất bản.', 404);
+    if (course.invitationOnly)
+      throw new AppError('Khoá học này chỉ dành cho học viên được mời. Vui lòng liên hệ giảng viên.', 403);
+    if (Date.parse(course.enrollmentStart) > Date.now())
+      throw new AppError('Khoá học chưa đến ngày mở ghi danh.', 403);
+    if (Date.parse(course.enrollmentEnd) < Date.now()) throw new AppError('Khoá học đã hết hạn ghi danh.', 403);
+  }
   return saveEnrollment({
     courseId,
     studentId,
@@ -360,6 +482,25 @@ export function enrollStudent(
     dueExtensions: {},
     certificateIssuedAt: null,
   });
+}
+
+const WELCOME_COURSE_ID = 'course-v1:SoDiTEC+Latex01+2023-10';
+
+/** New students start with one open course. Someone who left it on purpose is not put back at the next sign-in. */
+export function enrollInWelcomeCourse(user: { id: string; role: string; mssv: string | null; name: string; email: string }): void {
+  if (user.role !== 'student') return;
+  const d = lmsDb();
+  const seen = `welcome:${user.id}`;
+  if (d.prepare('SELECT 1 FROM config WHERE k=?').get(seen)) return;
+  if (!d.prepare('SELECT 1 FROM lms_courses WHERE id=?').get(WELCOME_COURSE_ID)) return;
+  const track = defaultTrack(getLMSCourse(WELCOME_COURSE_ID));
+  enrollStudent(WELCOME_COURSE_ID, user.mssv || user.email, user.name, user.email, track, true);
+  d.prepare('INSERT OR IGNORE INTO config VALUES (?,?)').run(seen, new Date().toISOString());
+}
+
+/** Students get the certificate track when the course has one. */
+export function defaultTrack(course: LMSCourse): EnrollmentTrack {
+  return course.enrollmentTracks.includes('honor') ? 'honor' : course.enrollmentTracks[0] || 'audit';
 }
 
 export function unenrollStudent(courseId: string, studentId: string) {
@@ -382,13 +523,21 @@ export function saveSubmission(sub: ProblemSubmissionRecord): ProblemSubmissionR
   return sub;
 }
 
+export function deleteSubmission(courseId: string, studentId: string, componentId: string): void {
+  lmsDb()
+    .prepare('DELETE FROM lms_submissions WHERE course_id=? AND student_id=? AND component_id=?')
+    .run(courseId, studentId, componentId);
+}
+
 export function listExamAttempts(courseId: string, studentId?: string): TimedExamAttempt[] {
   const rows = studentId
     ? lmsDb()
         .prepare('SELECT data FROM lms_exam_attempts WHERE course_id=? AND student_id=?')
         .all(courseId, studentId)
     : lmsDb().prepare('SELECT data FROM lms_exam_attempts WHERE course_id=?').all(courseId);
-  return rows.map((r) => JSON.parse(String(r.data)) as TimedExamAttempt);
+  if (!rows.length) return [];
+  const course = getLMSCourse(courseId);
+  return rows.map((r) => settledAttempt(course, JSON.parse(String(r.data)) as TimedExamAttempt));
 }
 
 export function saveExamAttempt(attempt: TimedExamAttempt): TimedExamAttempt {
@@ -416,11 +565,17 @@ export function listLibraries(): QuestionLibrary[] {
   return lmsDb()
     .prepare('SELECT data FROM lms_libraries ORDER BY rowid ASC')
     .all()
-    .map((r) => JSON.parse(String(r.data)) as QuestionLibrary);
+    .map((r) => {
+      const library = JSON.parse(String(r.data)) as QuestionLibrary;
+      for (const q of library.questions) if (q.problem) q.problem.promptHtml = safeHtml(q.problem.promptHtml);
+      return library;
+    });
 }
 
 export function saveLibrary(lib: QuestionLibrary): QuestionLibrary {
-  lmsDb().prepare('INSERT OR REPLACE INTO lms_libraries VALUES (?,?)').run(lib.id, JSON.stringify(lib));
+  lmsDb()
+    .prepare('INSERT INTO lms_libraries VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+    .run(lib.id, JSON.stringify(lib));
   return lib;
 }
 
@@ -428,24 +583,28 @@ export function computeStudentProgress(course: LMSCourse, studentId: string) {
   const subs = listSubmissions(course.id, studentId);
   const subByComp = new Map(subs.map((s) => [s.componentId, s]));
   const categories = course.gradingPolicy.categories;
+  const user = getUserByStudentId(studentId);
+  const finishedLessons = user ? finishedLessonIds(user.id) : new Set<string>();
 
-  const sectionDetails = course.sections.map((sec) => {
-    const subsections = sec.subsections.map((sub) => {
+  const visibleSections = course.sections.filter((s) => !s.hideFromLearners);
+  const sectionDetails = visibleSections.map((sec) => {
+    const subsections = sec.subsections.filter((s) => !s.hideFromLearners).map((sub) => {
       let earned = 0;
       let possible = 0;
+      const count = (componentId: string, weight: number) => {
+        possible += weight;
+        earned += Math.min(weight, subByComp.get(componentId)?.score ?? 0);
+      };
       for (const u of sub.units) {
-        if (!u.published) continue;
+        if (!u.published || u.hideFromLearners) continue;
         for (const c of u.components) {
-          if (c.type === 'problem' && c.problem) {
-            possible += c.problem.weight;
-            earned += subByComp.get(c.id)?.score ?? 0;
-          } else if (c.type === 'coderunner' && c.coderunner) {
-            possible += c.coderunner.weight;
-            earned += subByComp.get(c.id)?.score ?? 0;
-          } else if (c.type === 'ora' && c.ora) {
-            const maxOra = c.ora.rubric.reduce((s, r) => s + Math.max(...r.options.map((o) => o.points), 0), 0);
-            possible += maxOra;
-            earned += subByComp.get(c.id)?.score ?? 0;
+          if (c.type === 'problem' && c.problem) count(c.id, c.problem.weight);
+          else if (c.type === 'coderunner' && c.coderunner) count(c.id, c.coderunner.weight);
+          else if (c.type === 'ora' && c.ora) count(c.id, oraMaxScore(c.ora));
+          else if (c.type === 'roleflip' && c.roleflipLessonId) {
+            // A lesson with Fein counts as one point, earned by finishing every checkpoint.
+            possible += 1;
+            if (finishedLessons.has(c.roleflipLessonId)) earned += 1;
           }
         }
       }
@@ -455,7 +614,7 @@ export function computeStudentProgress(course: LMSCourse, studentId: string) {
         gradingCategory: sub.gradingCategory,
         earned,
         possible,
-        ratio: possible > 0 ? earned / possible : 1,
+        ratio: possible > 0 ? earned / possible : 0,
       };
     });
     return { id: sec.id, title: sec.title, subsections };
@@ -469,12 +628,16 @@ export function computeStudentProgress(course: LMSCourse, studentId: string) {
     const ratios = items.map((i) => i.ratio).sort((a, b) => a - b);
     const kept = cat.dropCount > 0 ? ratios.slice(Math.min(cat.dropCount, Math.max(0, ratios.length - 1))) : ratios;
     const avg = kept.length ? kept.reduce((a, b) => a + b, 0) / kept.length : 0;
-    totalWeighted += avg * cat.weight;
-    totalWeight += cat.weight;
+    // A category without any exercise cannot be earned, so it must not pull the grade down.
+    if (items.length) {
+      totalWeighted += avg * cat.weight;
+      totalWeight += cat.weight;
+    }
     return { ...cat, averagePercent: Math.round(avg * 100), itemCount: items.length };
   });
 
-  const overallPercent = totalWeight > 0 ? Math.round(totalWeighted / (totalWeight / 100)) : 0;
-  const passed = overallPercent / 100 >= course.gradingPolicy.passCutoff;
+  const grade = totalWeight > 0 ? totalWeighted / totalWeight : 0;
+  const overallPercent = Math.round(grade * 100);
+  const passed = totalWeight > 0 && grade + 1e-9 >= course.gradingPolicy.passCutoff;
   return { overallPercent, passed, categoryBreakdown, sectionDetails, submissions: subs };
 }

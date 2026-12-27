@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  cleanChoices,
   hasLikelyUnaccentedVietnamese,
   repairCheckpoints,
   signCourseWorkerToken,
   verifyCourseWorkerToken,
 } from '../lib/course-generator';
+import { remapCheckpoints } from '../lib/checkpoint-timeline';
 import { buildSilentMp3Frames, hasUniformMp3Format, inspectAndCleanMp3 } from '../lib/mp3-utils';
 import { ensureSeekableMp3 } from '../lib/mp3-xing';
 import { normalizeBilingualCustomSpeech } from '../lib/vbee-pronunciation';
@@ -71,7 +73,7 @@ test('repairCheckpoints fixes out-of-order, duplicate, out-of-range, and missing
     { kind: 'summary' as const, title: 'S1', layout: 'notes' as const, steps: [{ narration: 'e', action: { type: 'write' as const, text: 'e' } }] },
   ];
   const repaired = repairCheckpoints([
-    { afterBoardIndex: 9, mode: 'apply', title: '', prompt: '', note: '', choices: ['A', 'A'], correctIndex: 9 },
+    { afterBoardIndex: 9, mode: 'apply', title: '', prompt: '', note: '', choices: ['A', 'a', 'A', 'B', 'C'], correctIndex: 4 },
     { afterBoardIndex: 9, mode: 'trap', title: '', prompt: 'Bẫy?', note: '' },
     { afterBoardIndex: 4, mode: 'teach', title: 'Giải thích', prompt: 'Nêu lại?', note: 'OK' },
   ], boards, 'Định lý giá trị trung bình');
@@ -83,11 +85,33 @@ test('repairCheckpoints fixes out-of-order, duplicate, out-of-range, and missing
   const apply = repaired.find((cp) => cp.mode === 'apply')!;
   assert.equal(boards[apply.afterBoardIndex].kind, 'example');
   assert.equal(apply.choices?.length, 4);
-  assert.equal(new Set(apply.choices?.map((c) => c.toLocaleLowerCase('vi'))).size, 4);
+  assert.deepEqual(apply.choices, ['A', 'a', 'B', 'C']);
+  assert.equal(apply.choices?.[apply.correctIndex!], 'C', 'Removing a repeated choice must not move the key');
   assert.equal(apply.choiceExplanations?.length, 4);
   const trap = repaired.find((cp) => cp.mode === 'trap')!;
   assert.ok(trap.fallacy && trap.explanation);
   assert.ok(['teach', 'trap', 'apply'].every((m) => repaired.some((cp) => cp.mode === m)));
+});
+
+test('a multiple-choice question without a usable key is never given an invented one', () => {
+  assert.equal(cleanChoices({ choices: ['A', 'A'], correctIndex: 9 }), null);
+  assert.equal(cleanChoices({ choices: ['A', 'B', 'C', 'D'] }), null);
+  assert.equal(cleanChoices({ choices: ['Đúng', '', ' '], correctIndex: 0 }), null);
+  const many = cleanChoices({ choices: ['a', 'b', 'c', 'd', 'e', 'f'], correctIndex: 5 });
+  assert.deepEqual(many?.choices, ['a', 'b', 'c', 'f']);
+  assert.equal(many?.correctIndex, 3);
+});
+
+test('questions stay at the same moment of the lecture when the voice is recorded again', () => {
+  const before = { duration: 20, stepTimings: [{ start: 0, end: 5 }, { start: 5, end: 10 }, { start: 10, end: 20 }] };
+  const after = { duration: 32, stepTimings: [{ start: 0, end: 10 }, { start: 10, end: 12 }, { start: 12, end: 32 }] };
+  const question = { id: 'cp', mode: 'teach' as const, title: '', prompt: '', note: '' };
+  const moved = remapCheckpoints(
+    [{ ...question, at: 10, reviewStart: 5 }, { ...question, id: 'cp2', at: 15, reviewStart: 10 }],
+    before,
+    after,
+  );
+  assert.deepEqual(moved.map((c) => [c.at, c.reviewStart]), [[12, 10], [22, 12]]);
 });
 
 test('Vietnamese hyphenated words like véc-tơ and an-pha are never split as math subtraction', () => {

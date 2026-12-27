@@ -25,8 +25,26 @@ import {
 import { type AudioServices, type InputMode, useSpeech } from './useSpeech';
 import { assessmentSource } from './assessment';
 import FeinCaterpillar, { FeinLiveStage } from '@/components/FeinCaterpillar';
+import { deadline, unlockVoicePlayer } from '@/lib/voice-player';
 import { PrerequisiteBridgeCard } from './PrerequisiteBridgeCard';
 import { MathText } from '@/components/MathText';
+
+const isPhoneLayout = () => window.matchMedia('(max-width: 960px)').matches;
+
+/** Puts the question or Fein's newest answer on screen, starting from its first line. */
+export function showLatestReply(thread: HTMLElement | null) {
+  const replies = thread?.querySelectorAll<HTMLElement>('.rf-fein-message');
+  const latest = replies?.[replies.length - 1];
+  if (thread && latest) thread.scrollTop = latest.offsetTop - thread.offsetTop - 6;
+}
+
+/** On a phone the conversation sits below the board, which stays at the top of the screen where there is room. */
+export function bringIntoView(element: HTMLElement | null) {
+  if (!element || !isPhoneLayout()) return;
+  const board = element.closest('.rf-study-grid')?.querySelector<HTMLElement>('.rf-player-card');
+  const covered = board && getComputedStyle(board).position === 'sticky' ? board.offsetHeight : 0;
+  window.scrollBy({ top: element.getBoundingClientRect().top - covered - 10, behavior: 'smooth' });
+}
 
 export const inputChoices: { mode: InputMode; label: string }[] = [
   { mode: 'voice', label: 'Giọng nói' },
@@ -76,6 +94,7 @@ export function CheckpointConversation({
   const [lastFollowTicket, setLastFollowTicket] = useState<string | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLElement>(null);
   const pending = useRef(false);
   const submission = useRef<{ answer: string; id: string } | null>(null);
   const turns = session.turns.filter((turn) => turn.checkpointId === checkpoint.id);
@@ -121,21 +140,25 @@ export function CheckpointConversation({
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
+    bringIntoView(dock.current);
   }, []);
 
   useEffect(() => {
-    const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [turns.length, followUps.length, complete, chattingMore]);
+    showLatestReply(threadRef.current);
+  }, [turns.length, followUps.length]);
 
   useEffect(() => {
     if (mode !== 'voice') return;
     let expired = false;
     const timer = window.setTimeout(async () => {
       const first = commands.current;
-      if (first.canRead) await first.speak(latestText, first.lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket);
+      const heard =
+        first.canRead &&
+        (await first.speak(latestText, first.lastFollowTicket ?? turns.at(-1)?.evaluation.audioTicket));
       const latest = commands.current;
+      // Moving on closes the conversation, so only when the learner has heard the feedback in it.
       if (
+        heard &&
         !expired &&
         latest.complete &&
         !wasCompleteOnMount.current &&
@@ -165,6 +188,7 @@ export function CheckpointConversation({
   async function submit(value: string) {
     const answer = value.trim();
     if (!answer || pending.current) return;
+    speech.dropMic();
     if (complete) {
       await submitFollowUp(answer);
       return;
@@ -209,6 +233,7 @@ export function CheckpointConversation({
           question,
           history,
         }),
+        signal: deadline(60_000),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Chưa nhận được phản hồi.');
@@ -220,7 +245,8 @@ export function CheckpointConversation({
       ]);
       setDraft('');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Chưa gửi được câu hỏi.');
+      const own = failure instanceof Error && !['TypeError', 'TimeoutError', 'AbortError'].includes(failure.name);
+      setError(own ? failure.message : 'Kết nối bị gián đoạn. Hãy gửi lại câu hỏi.');
     } finally {
       pending.current = false;
       setSending(false);
@@ -261,6 +287,7 @@ export function CheckpointConversation({
   }
 
   function toggleMicrophone() {
+    unlockVoicePlayer();
     if (speech.phase === 'listening') {
       if (mode === 'voice') setAutoMic(false);
       speech.stop();
@@ -276,15 +303,17 @@ export function CheckpointConversation({
     if (speech.phase === 'listening') return 'Fein đang nghe';
     if (speech.phase === 'requesting') return 'Đang mở micro';
     if (speech.phase === 'transcribing') return 'Đang chép lời';
-    if (complete) return 'Đã vượt qua điểm dừng';
+    if (complete) return unmarked ? 'Có thể học tiếp' : 'Đã vượt qua điểm dừng';
     return isChoice ? 'Chọn một đáp án' : 'Đến lượt bạn';
   }
 
+  const unmarked = Boolean(turns.at(-1)?.evaluation.unmarked);
   const status = speakingStatus();
   const showComposer = !complete || chattingMore;
 
   return (
-    <aside
+    <section
+      ref={dock}
       className={'rf-fein-dock rf-dialog' + (minimized ? ' rf-minimized' : '')}
       aria-labelledby="rf-checkpoint-title"
     >
@@ -361,7 +390,9 @@ export function CheckpointConversation({
                             fontWeight: 600,
                           }}
                         >
-                          Chống học vẹt · Trùng {turn.evaluation.transcriptSimilarity ?? 95}% lời giảng
+                          {turn.evaluation.transcriptSimilarity !== undefined
+                            ? `Giống ${turn.evaluation.transcriptSimilarity}% lời giảng`
+                            : 'Hãy nói bằng lời của bạn'}
                         </span>
                       )}
                       {turn.evaluation.deepeningAsked && (
@@ -376,7 +407,7 @@ export function CheckpointConversation({
                             fontWeight: 600,
                           }}
                         >
-                          Câu hỏi đào sâu bản chất
+                          Câu hỏi đào sâu
                         </span>
                       )}
                       {turn.evaluation.sketch && (
@@ -391,7 +422,9 @@ export function CheckpointConversation({
                             fontWeight: 600,
                           }}
                         >
-                          ✏️ Đã khoanh đỏ &amp; vẽ gợi ý trên bảng
+                          {turn.evaluation.sketch.annotations?.length
+                          ? '✏️ Đã khoanh đỏ & vẽ gợi ý trên bảng'
+                          : '✏️ Đã vẽ gợi ý'}
                         </span>
                       )}
                     </strong>
@@ -459,7 +492,9 @@ export function CheckpointConversation({
                 <p>
                   <CheckCircle2 size={17} />
                   <span>
-                    Bạn đã vượt qua điểm dừng này!
+                    {unmarked
+                      ? 'Fein chưa chấm được lượt này, nhưng bạn có thể học tiếp.'
+                      : 'Bạn đã vượt qua điểm dừng này!'}
                   </span>
                 </p>
                 <div className="rf-pass-actions">
@@ -476,6 +511,12 @@ export function CheckpointConversation({
                   </button>
                 </div>
               </div>
+            )}
+
+            {speech.notice && (
+              <p className="rf-alert" role="status">
+                {speech.notice}
+              </p>
             )}
 
             {showComposer &&
@@ -537,7 +578,7 @@ export function CheckpointConversation({
                       <button
                         type="button"
                         className="rf-secondary"
-                        disabled={sending || speech.speaking || ['requesting', 'transcribing'].includes(speech.phase)}
+                        disabled={sending || ['requesting', 'transcribing'].includes(speech.phase)}
                         onClick={() => (speech.phase === 'listening' ? speech.stop() : void speech.start())}
                       >
                         <Mic size={15} />
@@ -556,6 +597,7 @@ export function CheckpointConversation({
                   <div className="min-w-0 max-w-full overflow-x-auto">
                     <GlassTabs
                       aria-label="Cách trò chuyện với Fein"
+                      className="rf-input-modes"
                       size="sm"
                       value={mode}
                       onValueChange={(next) => setMode(next as InputMode)}
@@ -599,14 +641,13 @@ export function CheckpointConversation({
                         className="shrink-0 font-semibold text-[#0b3b66] hover:underline disabled:opacity-40"
                         disabled={
                           sending ||
-                          speech.speaking ||
                           speech.phase === 'requesting' ||
                           speech.phase === 'transcribing'
                         }
                         onClick={toggleMicrophone}
                       >
                         <Mic size={13} className="mr-1 inline" />
-                        {speech.phase === 'listening' ? 'Dừng' : 'Bật mic'}
+                        {speech.phase === 'listening' ? 'Nói xong' : speech.speaking ? 'Ngắt lời Fein' : 'Bật mic'}
                       </button>
                     </div>
                   )}
@@ -638,7 +679,11 @@ export function CheckpointConversation({
                       }
                       value={draft}
                       disabled={sending}
-                      onChange={(ev) => setDraft(ev.target.value)}
+                      onChange={(ev) => {
+                        // Words still being recognised would be added to what is typed now.
+                        speech.dropMic();
+                        setDraft(ev.target.value);
+                      }}
                     />
                     <div className="rf-send-row">
                       <small>
@@ -649,7 +694,7 @@ export function CheckpointConversation({
                       <button
                         type="submit"
                         className="rf-primary"
-                        disabled={!draft.trim() || sending || speech.phase !== 'idle'}
+                        disabled={!draft.trim() || sending || speech.phase === 'transcribing'}
                       >
                         {sending ? 'Fein đang suy nghĩ…' : complete ? 'Gửi cho Fein' : 'Gửi câu trả lời'}{' '}
                         <Send size={15} />
@@ -659,11 +704,6 @@ export function CheckpointConversation({
                 </>
               ))}
 
-            {speech.notice && (
-              <p className="rf-alert" role="status">
-                {speech.notice}
-              </p>
-            )}
             {error && (
               <p className="rf-alert" role="alert">
                 {error}
@@ -683,6 +723,7 @@ export function CheckpointConversation({
             <Maximize2 size={15} /> Mở Fein · {modeNames[checkpoint.mode]}
           </button>
           <div
+            aria-hidden="true"
             className={
               'rf-dock-mascot' +
               (speech.speaking ? ' speaking' : speech.phase === 'listening' ? ' listening' : '')
@@ -699,6 +740,6 @@ export function CheckpointConversation({
           </div>
         </div>
       )}
-    </aside>
+    </section>
   );
 }

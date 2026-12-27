@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { MathText } from '@/components/MathText';
+import { CodeExercise, EssayExercise, ProblemExercise, type ExerciseNotice } from '@/components/lms/CourseExercises';
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
-  Code2,
   Eye,
   FileText,
   Flag,
@@ -23,7 +22,6 @@ import {
   Presentation,
   Send,
   Sparkles,
-  Terminal,
   Video,
 } from 'lucide-react';
 import type {
@@ -34,8 +32,9 @@ import type {
   LMSEnrollment,
   ProblemSubmissionRecord,
   TimedExamAttempt,
-  UnitComponent,
 } from '@/lib/lms-types';
+import { examDeadline, hasAnswer, isPastDue, missingPrerequisite } from '@/lib/lms-grading';
+import { gradingName } from '@/lib/grading-names';
 import { stamp } from '@/lib/types';
 
 type ProgressSummary = {
@@ -57,13 +56,28 @@ type ProgressSummary = {
   submissions: ProblemSubmissionRecord[];
 };
 
-function formatStudentLabel(id: string | undefined, enrollment: LMSEnrollment | null): string {
-  if (enrollment?.studentName && !enrollment.studentName.startsWith('Sinh viên guest')) {
-    return enrollment.studentName;
-  }
-  if (!id || id.startsWith('guest:')) return 'Học viên trải nghiệm';
-  return id;
+function dateVi(date: string | undefined): string {
+  return date && Number.isFinite(Date.parse(date))
+    ? new Date(date).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+    : '';
 }
+
+async function post<T>(url: string, payload: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error('Mất kết nối tới máy chủ. Hãy kiểm tra mạng rồi thử lại.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Không thể hoàn tất yêu cầu. Hãy thử lại.');
+  return data as T;
+}
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Không thể hoàn tất. Hãy thử lại.');
 
 function trackLabelVi(track: string | undefined): string {
   if (track === 'honor') return 'Chứng nhận hoàn thành';
@@ -77,8 +91,8 @@ const COMP_TYPE_LABELS: Record<string, string> = {
   video: 'Video bài giảng',
   roleflip: 'Bảng trắng Fein AI',
   problem: 'Bài tập chấm điểm',
-  coderunner: 'Chấm Code tự động',
-  ora: 'Tự luận Rubric',
+  coderunner: 'Bài lập trình',
+  ora: 'Bài tự luận',
   quiz_navigation: 'Bản đồ câu hỏi',
   exam_result: 'Kết quả bài thi',
   zoom_lti: 'Lớp trực tuyến',
@@ -91,7 +105,8 @@ export default function CoursewareClient({
   initialAttempts,
   initialDiscussions,
   isTeacher,
-  defaultStudentId = '202614819',
+  studentName,
+  serverNow,
 }: {
   course: LMSCourse;
   initialEnrollment: LMSEnrollment | null;
@@ -99,11 +114,12 @@ export default function CoursewareClient({
   initialAttempts: TimedExamAttempt[];
   initialDiscussions: DiscussionPost[];
   isTeacher: boolean;
-  defaultStudentId?: string;
+  studentName: string;
+  serverNow: number;
 }) {
+  const api = '/api/lms/courses/' + encodeURIComponent(course.id);
   const [tab, setTab] = useState<'course' | 'player' | 'progress' | 'discussion' | 'textbooks' | 'cert'>('course');
   const [viewAs, setViewAs] = useState<'learner' | 'staff'>(isTeacher ? 'staff' : 'learner');
-  const [specificMssv] = useState(defaultStudentId);
   const [enrollment, setEnrollment] = useState<LMSEnrollment | null>(initialEnrollment);
   const [progress, setProgress] = useState<ProgressSummary>(initialProgress);
   const [attempts, setAttempts] = useState<TimedExamAttempt[]>(initialAttempts);
@@ -113,49 +129,81 @@ export default function CoursewareClient({
   );
   const [dismissedUpdate, setDismissedUpdate] = useState(false);
 
-  // Active sequence state + flat course-wide unit list for seamless Trước/Tiếp navigation
-  const allSubsections = course.sections.flatMap((s) => s.subsections);
-  const [activeSubId, setActiveSubId] = useState<string>(
-    allSubsections[1]?.id || allSubsections[0]?.id || '',
+  // An exam sends its questions only after the clock has started.
+  const [openedExams, setOpenedExams] = useState<Record<string, CourseSubsection>>({});
+  const staffView = viewAs === 'staff';
+  const sections = course.sections
+    .filter((s) => staffView || !s.hideFromLearners)
+    .map((s) => ({
+      ...s,
+      subsections: s.subsections
+        .filter((sub) => staffView || !sub.hideFromLearners)
+        .map((sub) => openedExams[sub.id] || sub),
+    }));
+  const allSubsections = sections.flatMap((s) => s.subsections);
+  const unitsOf = (sub: CourseSubsection) => sub.units.filter((u) => staffView || (u.published && !u.hideFromLearners));
+
+  // Answers already handed in are shown again after a reload.
+  const [answers, setAnswers] = useState<Record<string, unknown>>(() =>
+    Object.fromEntries(initialProgress.submissions.map((s) => [s.componentId, s.answer])),
   );
-  const [activeUnitIdx, setActiveUnitIdx] = useState(0);
-  const [oraStepIdx, setOraStepIdx] = useState<Record<string, number>>({});
+  const [notices, setNotices] = useState<Record<string, ExerciseNotice>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pageError, setPageError] = useState('');
 
-  const activeSub: CourseSubsection | undefined =
-    allSubsections.find((s) => s.id === activeSubId) || allSubsections[0];
-  const visibleUnits: CourseUnit[] = (activeSub?.units || []).filter(
-    (u) => viewAs === 'staff' || (u.published && !u.hideFromLearners),
+  const subByComp = new Map(progress.submissions.map((s) => [s.componentId, s]));
+  const completedUnitIds = enrollment?.completedUnitIds || [];
+  const ratios = new Map(
+    progress.sectionDetails.flatMap((s) => s.subsections.map((x) => [x.id, x.possible > 0 ? x.earned / x.possible : null] as const)),
   );
-  const activeUnit: CourseUnit | undefined = visibleUnits[activeUnitIdx] || visibleUnits[0];
+  function requiredBefore(sub: CourseSubsection): CourseSubsection | null {
+    if (staffView) return null;
+    return missingPrerequisite(course, sub, {
+      attempts,
+      completedUnitIds,
+      ratioOf: (id) => ratios.get(id) ?? null,
+    });
+  }
 
-  // Problem & component interaction state
-  const [answers, setAnswers] = useState<Record<string, unknown>>({});
-  const [feedback, setFeedback] = useState<Record<string, string>>({});
-  const [showAnswers, setShowAnswers] = useState<Record<string, boolean>>({});
-  const [debugOpen, setDebugOpen] = useState<Record<string, boolean>>({});
-  const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
-  const [codeResults, setCodeResults] = useState<
-    Record<string, { name: string; input: string; expected: string; actual: string; passed: boolean }[]>
-  >({});
-  const [oraTexts, setOraTexts] = useState<Record<string, string>>({});
+  // One list of every open unit, so Trước and Tiếp continue across chapters.
+  const flatCourseUnits: { sub: CourseSubsection; unit: CourseUnit }[] = allSubsections
+    .filter((sub) => !requiredBefore(sub))
+    .flatMap((sub) => unitsOf(sub).map((unit) => ({ sub, unit })));
+  const firstOpen = flatCourseUnits.find((it) => !completedUnitIds.includes(it.unit.id)) || flatCourseUnits[0];
+  const [activeUnitId, setActiveUnitId] = useState(firstOpen?.unit.id || '');
+  const active = flatCourseUnits.find((it) => it.unit.id === activeUnitId) || firstOpen;
+  const activeSub = active?.sub;
+  const activeUnit = active?.unit;
+  const visibleUnits = activeSub ? unitsOf(activeSub) : [];
 
-  // Timed Exam countdown
+  // Exam countdown. The deadline belongs to the server's clock, not to the one on this device.
   const activeAttempt = attempts.find((a) => a.subsectionId === activeSub?.id);
+  const deadline = activeSub ? examDeadline(activeSub, activeAttempt) : null;
+  const clockOffset = useRef(0);
+  useEffect(() => {
+    clockOffset.current = serverNow - Date.now();
+  }, [serverNow]);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   useEffect(() => {
-    if (!activeSub?.timedExamMinutes || activeAttempt?.status !== 'in_progress') {
+    if (deadline === null) {
       setSecondsLeft(null);
       return;
     }
-    const totalSec = (activeSub.timedExamMinutes + (activeAttempt.allowanceMinutes || 0)) * 60;
-    const elapsed = Math.floor((Date.now() - Date.parse(activeAttempt.startedAt)) / 1000);
-    setSecondsLeft(Math.max(0, totalSec - elapsed));
-    const t = setInterval(() => {
-      const el = Math.floor((Date.now() - Date.parse(activeAttempt.startedAt)) / 1000);
-      setSecondsLeft(Math.max(0, totalSec - el));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [activeSub?.id, activeSub?.timedExamMinutes, activeAttempt?.status, activeAttempt?.startedAt, activeAttempt?.allowanceMinutes]);
+    const tick = () => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now() - clockOffset.current) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [deadline]);
+  const examFinishing = useRef(false);
+  useEffect(() => {
+    if (secondsLeft !== 0 || !activeSub || activeAttempt?.status !== 'in_progress') return;
+    void finishTimedExam(activeSub);
+    // Runs when the clock reaches zero; `finishTimedExam` is a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft === 0]);
+  const examOver = !staffView && Boolean(activeSub?.timedExamMinutes) && ['submitted', 'timed_out'].includes(activeAttempt?.status || '');
+  const examWaiting = !staffView && Boolean(activeSub?.timedExamMinutes) && (!activeAttempt || activeAttempt.status === 'reset');
+  const pastDue = !staffView && Boolean(activeSub && isPastDue(course, activeSub, enrollment));
 
   // Discussion composer
   const [postTitle, setPostTitle] = useState('');
@@ -163,188 +211,154 @@ export default function CoursewareClient({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [discError, setDiscError] = useState('');
 
-  const subByComp = new Map(progress.submissions.map((s) => [s.componentId, s]));
-
-  function openSubsection(subId: string, unitIndex = 0) {
-    setActiveSubId(subId);
-    setActiveUnitIdx(unitIndex);
+  const topRef = useRef<HTMLDivElement>(null);
+  function openUnit(unitId: string | undefined) {
+    if (!unitId) return;
+    setActiveUnitId(unitId);
     setTab('player');
+    // The next lesson starts at its beginning, not where the last one was left.
+    topRef.current?.scrollIntoView({ block: 'start' });
   }
 
-  async function toggleBookmark(unitId: string) {
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/enroll', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'bookmark', studentId: specificMssv, unitId }),
-    });
-    const data = await res.json();
-    if (data.enrollment) setEnrollment(data.enrollment);
-  }
-
-  async function markUnitComplete(unitId: string) {
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/enroll', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'complete_unit', studentId: specificMssv, unitId }),
-    });
-    const data = await res.json();
-    if (data.enrollment) setEnrollment(data.enrollment);
-  }
-
-  async function submitProblem(compId: string, ans: unknown) {
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'problem', componentId: compId, studentId: specificMssv, answer: ans }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setFeedback((f) => ({ ...f, [compId]: data.error || 'Lỗi nộp bài.' }));
-      return;
+  async function run(key: string, action: () => Promise<void>, onError: (message: string) => void = setPageError) {
+    if (busy) return;
+    setBusy(key);
+    setPageError('');
+    try {
+      await action();
+    } catch (error) {
+      onError(messageOf(error));
+    } finally {
+      setBusy(null);
     }
-    setFeedback((f) => ({
-      ...f,
-      [compId]: `${data.result.message} (Điểm đạt được: ${data.submission.score}/${data.submission.maxScore})`,
-    }));
-    if (data.progress) {
+  }
+
+  const updateUnit = (action: 'bookmark' | 'complete_unit', unitId: string) =>
+    run(action, async () => {
+      const data = await post<{ enrollment: LMSEnrollment }>(api + '/enroll', { action, unitId });
+      setEnrollment(data.enrollment);
+    });
+
+  type Graded = { submission: ProblemSubmissionRecord; result?: { correct: boolean; message: string }; progress: ProgressSummary };
+  async function sendAnswer(compId: string, payload: Record<string, unknown>) {
+    const data = await post<Graded>(api + '/submit', { ...payload, componentId: compId });
+    setProgress(data.progress);
+    setNotices((all) => {
+      const next = { ...all };
+      if (data.result) next[compId] = { tone: data.result.correct ? 'good' : 'info', text: data.result.message };
+      else delete next[compId];
+      return next;
+    });
+  }
+  const setNotice = (compId: string, text: string) =>
+    setNotices((all) => ({ ...all, [compId]: { tone: 'error', text } }));
+  const submitAnswer = (compId: string, payload: Record<string, unknown>) =>
+    run(compId, () => sendAnswer(compId, payload), (text) => setNotice(compId, text));
+
+  const keepAttempt = (attempt: TimedExamAttempt) =>
+    setAttempts((prev) => [...prev.filter((a) => a.subsectionId !== attempt.subsectionId), attempt]);
+
+  const startTimedExam = (sub: CourseSubsection) =>
+    run('exam', async () => {
+      const data = await post<{ attempt: TimedExamAttempt; subsection: CourseSubsection }>(api + '/submit', {
+        action: 'timed_exam_start',
+        subsectionId: sub.id,
+      });
+      setOpenedExams((all) => ({ ...all, [sub.id]: data.subsection }));
+      keepAttempt(data.attempt);
+    });
+
+  /** Answers chosen but not handed in yet. They are sent before the exam closes. */
+  function pendingAnswers(sub: CourseSubsection) {
+    return sub.units
+      .flatMap((u) => u.components)
+      .flatMap((c): Array<{ id: string; payload: Record<string, unknown> }> => {
+        const answer = answers[c.id];
+        const sent = subByComp.get(c.id);
+        if (sent && JSON.stringify(sent.answer) === JSON.stringify(answer)) return [];
+        if (c.problem) {
+          const noTriesLeft = c.problem.maxAttempts !== null && (sent?.attempts || 0) >= c.problem.maxAttempts;
+          return hasAnswer(c.problem, answer) && !noTriesLeft ? [{ id: c.id, payload: { action: 'problem', answer } }] : [];
+        }
+        if (typeof answer !== 'string' || !answer.trim()) return [];
+        if (c.coderunner) return [{ id: c.id, payload: { action: 'coderunner', code: answer } }];
+        return c.ora ? [{ id: c.id, payload: { action: 'ora', responseText: answer } }] : [];
+      });
+  }
+
+  async function finishTimedExam(sub: CourseSubsection) {
+    if (examFinishing.current) return;
+    examFinishing.current = true;
+    setBusy('exam');
+    setPageError('');
+    try {
+      for (const pending of pendingAnswers(sub)) {
+        try {
+          await sendAnswer(pending.id, pending.payload);
+        } catch (error) {
+          setNotice(pending.id, messageOf(error));
+        }
+      }
+      const data = await post<{ attempt: TimedExamAttempt; progress: ProgressSummary }>(api + '/submit', {
+        action: 'timed_exam_finish',
+        subsectionId: sub.id,
+      });
+      keepAttempt(data.attempt);
       setProgress(data.progress);
-    } else if (data.submission) {
-      setProgress((prev) => ({
-        ...prev,
-        submissions: [
-          ...prev.submissions.filter((s) => s.componentId !== compId),
-          data.submission,
-        ],
-      }));
+    } catch (error) {
+      setPageError(messageOf(error));
+    } finally {
+      examFinishing.current = false;
+      setBusy(null);
     }
   }
 
-  async function submitCode(compId: string, starter: string) {
-    const code = codeInputs[compId] ?? starter;
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'coderunner', componentId: compId, studentId: specificMssv, code }),
-    });
-    const data = await res.json();
-    if (data.testResults) setCodeResults((r) => ({ ...r, [compId]: data.testResults }));
-    if (data.progress) setProgress(data.progress);
+  function confirmFinishExam(sub: CourseSubsection) {
+    const pending = new Set(pendingAnswers(sub).map((p) => p.id));
+    const blank = sub.units
+      .flatMap((u) => u.components)
+      .filter((c) => (c.problem || c.coderunner || c.ora) && !subByComp.has(c.id) && !pending.has(c.id)).length;
+    const warning = blank ? `Còn ${blank} câu chưa trả lời. ` : '';
+    if (window.confirm(`${warning}Nộp bài thi? Sau khi nộp, bạn không thể sửa câu trả lời.`)) void finishTimedExam(sub);
   }
 
-  async function submitORA(compId: string) {
-    const text = oraTexts[compId] || '';
-    if (!text.trim()) return;
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'ora',
-        componentId: compId,
-        studentId: specificMssv,
-        responseText: text,
-        step: 'staff',
-      }),
-    });
-    const data = await res.json();
-    if (data.progress) setProgress(data.progress);
-    setFeedback((f) => ({ ...f, [compId]: 'Đã nộp bài tự luận ORA. Đang chờ giảng viên/TA chấm theo Rubric.' }));
-  }
-
-  async function startTimedExam(subId: string) {
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'timed_exam_start', subsectionId: subId, studentId: specificMssv }),
-    });
-    const data = await res.json();
-    if (data.attempt) {
-      setAttempts((prev) => [...prev.filter((a) => a.subsectionId !== subId), data.attempt]);
-    }
-  }
-
-  async function finishTimedExam(subId: string) {
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'timed_exam_finish', subsectionId: subId, studentId: specificMssv }),
-    });
-    const data = await res.json();
-    if (data.attempt) {
-      setAttempts((prev) => [...prev.filter((a) => a.subsectionId !== subId), data.attempt]);
-    }
-    if (data.progress) setProgress(data.progress);
-  }
-
-  async function createDiscussion(e: React.FormEvent) {
+  const createDiscussion = (e: React.FormEvent) => {
     e.preventDefault();
     setDiscError('');
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/discussions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: postTitle, body: postBody, authorId: specificMssv }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setDiscError(data.error || 'Không thể đăng bài.');
-      return;
-    }
-    setDiscussions((d) => [data.post, ...d]);
-    setPostTitle('');
-    setPostBody('');
+    void run(
+      'post',
+      async () => {
+        const data = await post<{ post: DiscussionPost }>(api + '/discussions', { title: postTitle, body: postBody });
+        setDiscussions((d) => [data.post, ...d]);
+        setPostTitle('');
+        setPostBody('');
+      },
+      setDiscError,
+    );
+  };
+
+  function sendReply(postId: string) {
+    const text = (replyDrafts[postId] || '').trim();
+    if (!text) return;
+    setDiscError('');
+    void run(
+      'reply-' + postId,
+      async () => {
+        const data = await post<{ post: DiscussionPost }>(api + '/discussions', { action: 'reply', postId, body: text });
+        setDiscussions((prev) => prev.map((p) => (p.id === postId ? data.post : p)));
+        setReplyDrafts((r) => ({ ...r, [postId]: '' }));
+      },
+      setDiscError,
+    );
   }
 
-  async function sendReply(postId: string) {
-    const bodyText = (replyDrafts[postId] || '').trim();
-    if (!bodyText) return;
-    const res = await fetch('/api/lms/courses/' + encodeURIComponent(course.id) + '/discussions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reply', postId, body: bodyText }),
-    });
-    const data = await res.json();
-    if (data.post) {
-      setDiscussions((prev) => prev.map((p) => (p.id === postId ? data.post : p)));
-      setReplyDrafts((r) => ({ ...r, [postId]: '' }));
-    }
-  }
-
-  function isSubLocked(sub: CourseSubsection): boolean {
-    if (viewAs === 'staff' || !course.advancedSettings.enablePrerequisites || !sub.prerequisiteSubsectionId)
-      return false;
-    const reqSub = allSubsections.find((s) => s.id === sub.prerequisiteSubsectionId);
-    if (!reqSub) return false;
-    if (reqSub.timedExamMinutes) {
-      const att = attempts.find((a) => a.subsectionId === reqSub.id);
-      return att?.status !== 'submitted' && att?.status !== 'timed_out';
-    }
-    return false;
-  }
-
-  const flatCourseUnits: { subId: string; subTitle: string; unitIdx: number; unit: CourseUnit }[] = [];
-  for (const sec of course.sections) {
-    if (viewAs !== 'staff' && sec.hideFromLearners) continue;
-    for (const sub of sec.subsections) {
-      if (viewAs !== 'staff' && sub.hideFromLearners) continue;
-      if (isSubLocked(sub)) continue;
-      const uList = sub.units.filter((u) => viewAs === 'staff' || (u.published && !u.hideFromLearners));
-      uList.forEach((u, idx) => {
-        flatCourseUnits.push({ subId: sub.id, subTitle: sub.title, unitIdx: idx, unit: u });
-      });
-    }
-  }
-  const currentFlatIdx = flatCourseUnits.findIndex(
-    (item) => item.subId === activeSub?.id && item.unit.id === activeUnit?.id,
-  );
+  const currentFlatIdx = flatCourseUnits.findIndex((item) => item.unit.id === activeUnit?.id);
   const prevFlat = currentFlatIdx > 0 ? flatCourseUnits[currentFlatIdx - 1] : null;
-  const nextFlat =
-    currentFlatIdx >= 0 && currentFlatIdx < flatCourseUnits.length - 1
-      ? flatCourseUnits[currentFlatIdx + 1]
-      : null;
-
-  const studentDisplayLabel = formatStudentLabel(specificMssv, enrollment);
+  const nextFlat = currentFlatIdx >= 0 ? flatCourseUnits[currentFlatIdx + 1] || null : null;
+  const studentDisplayLabel = enrollment?.studentName || studentName;
 
   return (
-    <main className="sd-container">
+    <main className="sd-container sd-courseware" ref={topRef}>
       {/* Top Course Breadcrumb & Role Switcher */}
       <div
         style={{
@@ -384,21 +398,22 @@ export default function CoursewareClient({
                 }}
               >
                 <Eye size={14} color="#0071e3" />
-                <span>Chế độ xem:</span>
+                <span style={{ whiteSpace: 'nowrap' }}>Chế độ xem:</span>
                 <select
+                  aria-label="Chế độ xem khoá học"
                   value={viewAs}
                   onChange={(e) => setViewAs(e.target.value as 'learner' | 'staff')}
                   style={{ border: 0, fontWeight: 600, color: '#0071e3', background: 'transparent' }}
                 >
                   <option value="staff">Giảng viên</option>
-                  <option value="learner">Học viên ({studentDisplayLabel})</option>
+                  <option value="learner">Học viên</option>
                 </select>
               </div>
-              <Link href="/teacher/studio" className="sd-btn-outline">
-                <Presentation size={14} /> Mở Studio
+              <Link href={'/teacher/studio?courseId=' + encodeURIComponent(course.id)} className="sd-btn-outline">
+                <Presentation size={14} /> Soạn khoá học
               </Link>
-              <Link href="/teacher/instructor" className="sd-btn-primary">
-                Quản lý lớp &amp; Thi
+              <Link href={'/teacher/instructor?courseId=' + encodeURIComponent(course.id)} className="sd-btn-primary">
+                Quản lý lớp &amp; thi
               </Link>
             </>
           )}
@@ -459,12 +474,19 @@ export default function CoursewareClient({
         ))}
       </div>
 
+      {pageError && (
+        <p role="alert" className="sd-page-error">
+          {pageError}
+        </p>
+      )}
+
       {/* TAB 1: COURSE OUTLINE */}
       {tab === 'course' && (
         <div className="sd-courseware-layout">
           <div style={{ display: 'grid', gap: 16 }}>
-            {!dismissedUpdate && course.updates[0] && (
+            {!dismissedUpdate && course.updates.map((update, i) => (
               <div
+                key={update.id}
                 style={{
                   background: '#eff6ff',
                   border: '1px solid #bfdbfe',
@@ -472,41 +494,42 @@ export default function CoursewareClient({
                   padding: 18,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <strong style={{ color: '#003366' }}>{course.updates[0].title}</strong>
-                  <button
-                    type="button"
-                    className="sd-btn-outline"
-                    style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                    onClick={() => setDismissedUpdate(true)}
-                  >
-                    Ẩn thông báo
-                  </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
+                  <strong style={{ color: '#003366' }}>{update.title}</strong>
+                  {i === 0 && (
+                    <button
+                      type="button"
+                      className="sd-btn-outline sd-nowrap"
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                      onClick={() => setDismissedUpdate(true)}
+                    >
+                      Ẩn thông báo
+                    </button>
+                  )}
                 </div>
                 <div
+                  className="sd-rich-text"
                   style={{ fontSize: '0.88rem', color: '#1e293b', lineHeight: 1.6 }}
-                  dangerouslySetInnerHTML={{ __html: course.updates[0].html }}
+                  dangerouslySetInnerHTML={{ __html: update.html }}
                 />
               </div>
-            )}
+            ))}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700 }}>Cấu trúc chương trình học</h2>
               <button
                 type="button"
-                className="sd-btn-outline"
+                className="sd-btn-outline sd-nowrap"
                 onClick={() => {
-                  const allOpen = course.sections.every((s) => openSections[s.id]);
-                  setOpenSections(Object.fromEntries(course.sections.map((s) => [s.id, !allOpen])));
+                  const allOpen = sections.every((s) => openSections[s.id]);
+                  setOpenSections(Object.fromEntries(sections.map((s) => [s.id, !allOpen])));
                 }}
               >
-                {course.sections.every((s) => openSections[s.id]) ? 'Thu gọn tất cả' : 'Mở rộng tất cả'}
+                {sections.every((s) => openSections[s.id]) ? 'Thu gọn tất cả' : 'Mở rộng tất cả'}
               </button>
             </div>
 
-            {course.sections
-              .filter((sec) => viewAs === 'staff' || !sec.hideFromLearners)
-              .map((sec) => {
+            {sections.map((sec) => {
                 const isOpen = !!openSections[sec.id];
                 return (
                   <section
@@ -520,6 +543,7 @@ export default function CoursewareClient({
                   >
                     <button
                       type="button"
+                      aria-expanded={isOpen}
                       onClick={() => setOpenSections((o) => ({ ...o, [sec.id]: !isOpen }))}
                       style={{
                         width: '100%',
@@ -541,10 +565,12 @@ export default function CoursewareClient({
 
                     {isOpen && (
                       <div style={{ borderTop: '1px solid #e2e8f0', padding: '8px 14px 14px', display: 'grid', gap: 8 }}>
-                        {sec.subsections
-                          .filter((sub) => viewAs === 'staff' || !sub.hideFromLearners)
-                          .map((sub) => {
-                            const locked = isSubLocked(sub);
+                        {sec.subsections.map((sub) => {
+                            const required = requiredBefore(sub);
+                            const locked = Boolean(required);
+                            const units = unitsOf(sub);
+                            const done = units.length > 0 && units.every((u) => completedUnitIds.includes(u.id));
+                            const due = course.pacing === 'instructor' ? enrollment?.dueExtensions?.[sub.id]?.newDueDate || sub.dueDate : undefined;
                             return (
                               <div
                                 key={sub.id}
@@ -559,9 +585,10 @@ export default function CoursewareClient({
                                   background: locked ? '#f8fafc' : '#ffffff',
                                 }}
                               >
-                                <div>
+                                <div style={{ minWidth: 0 }}>
                                   <div style={{ fontWeight: 650, fontSize: '0.92rem', color: '#0f172a' }}>
                                     {locked && <Lock size={13} style={{ marginRight: 6, verticalAlign: '-1px' }} />}
+                                    {done && <CheckCircle2 size={14} color="#15803d" aria-label="Đã hoàn thành" style={{ marginRight: 6, verticalAlign: '-2px' }} />}
                                     {sub.title}
                                   </div>
                                   <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -572,23 +599,28 @@ export default function CoursewareClient({
                                     ) : sub.units.some((u) => u.components.some((c) => c.type === 'roleflip')) ? (
                                       <span className="sd-chip indigo">Đối thoại kiểm chứng Fein AI</span>
                                     ) : null}
-                                    {sub.timedExamMinutes && (
+                                    {sub.timedExamMinutes ? (
                                       <span className="sd-chip amber">
-                                        <Clock3 size={11} /> Thi tính giờ {sub.timedExamMinutes}p
+                                        <Clock3 size={11} /> Thi tính giờ {sub.timedExamMinutes} phút
                                       </span>
-                                    )}
-                                    <span style={{ fontSize: '0.76rem', color: '#64748b' }}>
-                                      {sub.units.length} bài học
+                                    ) : null}
+                                    {due && <span className="sd-chip amber">Hạn nộp {dateVi(due)}</span>}
+                                    <span style={{ fontSize: '0.78rem', color: '#52637a' }}>
+                                      {required
+                                        ? `Mở khi bạn hoàn thành «${required.title}»`
+                                        : units.length
+                                          ? `${units.length} bài học`
+                                          : 'Chưa có nội dung'}
                                     </span>
                                   </div>
                                 </div>
                                 <button
                                   type="button"
-                                  className="sd-btn-primary"
-                                  disabled={locked}
-                                  onClick={() => openSubsection(sub.id, 0)}
+                                  className="sd-btn-primary sd-nowrap"
+                                  disabled={locked || !units.length}
+                                  onClick={() => openUnit(units[0]?.id)}
                                 >
-                                  {locked ? 'Cần hoàn thành bài trước' : 'Mở bài'}
+                                  {locked ? 'Đang khoá' : 'Mở bài'}
                                 </button>
                               </div>
                             );
@@ -606,10 +638,14 @@ export default function CoursewareClient({
                 type="button"
                 className="sd-btn-primary"
                 style={{ width: '100%' }}
-                onClick={() => openSubsection(activeSubId, 0)}
+                disabled={!activeUnit}
+                onClick={() => openUnit(activeUnit?.id)}
               >
-                <Play size={15} fill="currentColor" /> Tiếp tục bài đang học
+                <Play size={15} fill="currentColor" /> {completedUnitIds.length ? 'Học tiếp' : 'Bắt đầu học'}
               </button>
+              {activeUnit && (
+                <p style={{ marginTop: 8, fontSize: '0.82rem', color: '#52637a' }}>{activeUnit.title}</p>
+              )}
               <div style={{ marginTop: 16, fontSize: '0.84rem', display: 'grid', gap: 8 }}>
                 <strong style={{ color: '#003366' }}>Tiện ích học tập</strong>
                 <button
@@ -624,9 +660,10 @@ export default function CoursewareClient({
                   type="button"
                   className="sd-btn-outline"
                   style={{ justifyContent: 'flex-start' }}
+                  disabled={!course.updates.length || !dismissedUpdate}
                   onClick={() => setDismissedUpdate(false)}
                 >
-                  <FileText size={14} /> Thông báo môn học ({course.updates.length})
+                  <FileText size={14} /> Hiện thông báo môn học ({course.updates.length})
                 </button>
               </div>
             </div>
@@ -634,11 +671,13 @@ export default function CoursewareClient({
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 18, fontSize: '0.84rem' }}>
               <strong style={{ color: '#003366', display: 'block', marginBottom: 8 }}>Mốc thời gian</strong>
               <p style={{ color: '#475569' }}>
-                Bắt đầu: <b>{new Date(course.startDate).toLocaleDateString('vi-VN')}</b>
+                Bắt đầu: <b>{dateVi(course.startDate) || 'Đang cập nhật'}</b>
               </p>
-              <p style={{ color: '#475569', marginTop: 4 }}>
-                Kết thúc: <b>{new Date(course.endDate).toLocaleDateString('vi-VN')}</b>
-              </p>
+              {dateVi(course.endDate) && (
+                <p style={{ color: '#475569', marginTop: 4 }}>
+                  Kết thúc: <b>{dateVi(course.endDate)}</b>
+                </p>
+              )}
               <p style={{ color: '#475569', marginTop: 4 }}>
                 Lịch trình: <b>{course.pacing === 'self' ? 'Tự học linh hoạt' : 'Có giảng viên hướng dẫn'}</b>
               </p>
@@ -648,6 +687,11 @@ export default function CoursewareClient({
       )}
 
       {/* TAB 2: SEQUENCE PLAYER */}
+      {tab === 'player' && !activeSub && (
+        <p style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 24, color: '#52637a' }}>
+          Khoá học chưa có bài nào mở cho bạn.
+        </p>
+      )}
       {tab === 'player' && activeSub && (
         <div style={{ display: 'grid', gap: 16 }}>
           {/* Sequence Bar */}
@@ -665,19 +709,19 @@ export default function CoursewareClient({
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {visibleUnits.map((u, idx) => (
+              {visibleUnits.map((u) => (
                 <button
                   key={u.id}
                   type="button"
-                  onClick={() => {
-                    setActiveUnitIdx(idx);
-                  }}
+                  aria-current={u.id === activeUnit?.id ? 'true' : undefined}
+                  onClick={() => setActiveUnitId(u.id)}
                   style={{
                     padding: '8px 13px',
                     borderRadius: 10,
-                    border: '1px solid ' + (idx === activeUnitIdx ? '#0071e3' : 'rgba(0,0,0,0.1)'),
-                    background: idx === activeUnitIdx ? '#0071e3' : '#f5f5f7',
-                    color: idx === activeUnitIdx ? '#fff' : '#1d1d1f',
+                    border: '1px solid ' + (u.id === activeUnit?.id ? '#0b5ed7' : 'rgba(0,0,0,0.1)'),
+                    background: u.id === activeUnit?.id ? '#0b5ed7' : '#f5f5f7',
+                    color: u.id === activeUnit?.id ? '#fff' : '#1d1d1f',
+                    textAlign: 'left',
                     fontSize: '0.83rem',
                     fontWeight: 650,
                     display: 'inline-flex',
@@ -699,7 +743,8 @@ export default function CoursewareClient({
                     type="button"
                     className="sd-btn-outline"
                     aria-pressed={isBookmarked}
-                    onClick={() => void toggleBookmark(activeUnit.id)}
+                    disabled={busy === 'bookmark'}
+                    onClick={() => void updateUnit('bookmark', activeUnit.id)}
                     style={
                       isBookmarked
                         ? { background: '#eff6ff', borderColor: '#93c5fd', color: '#0b3b66', fontWeight: 600 }
@@ -715,9 +760,7 @@ export default function CoursewareClient({
                 type="button"
                 className="sd-btn-outline"
                 disabled={!prevFlat}
-                onClick={() => {
-                  if (prevFlat) openSubsection(prevFlat.subId, prevFlat.unitIdx);
-                }}
+                onClick={() => openUnit(prevFlat?.unit.id)}
               >
                 <ArrowLeft size={14} /> Bài trước
               </button>
@@ -725,9 +768,7 @@ export default function CoursewareClient({
                 type="button"
                 className="sd-btn-outline"
                 disabled={!nextFlat}
-                onClick={() => {
-                  if (nextFlat) openSubsection(nextFlat.subId, nextFlat.unitIdx);
-                }}
+                onClick={() => openUnit(nextFlat?.unit.id)}
               >
                 Bài tiếp <ArrowRight size={14} />
               </button>
@@ -735,8 +776,14 @@ export default function CoursewareClient({
           </div>
 
           {/* Timed Exam Banner if applicable */}
-          {activeSub.timedExamMinutes && (
+          {pastDue && (
+            <p role="status" className="sd-page-error">
+              Bài này đã hết hạn nộp. Bạn vẫn xem được nội dung nhưng không nộp được câu trả lời.
+            </p>
+          )}
+          {activeSub.timedExamMinutes ? (
             <div
+              className="sd-exam-bar"
               style={{
                 background: '#1d1d1f',
                 color: '#fff',
@@ -754,11 +801,12 @@ export default function CoursewareClient({
                 <div style={{ fontSize: '0.82rem', color: '#cbd5e1', marginTop: 2 }}>
                   Thời gian làm bài: {activeSub.timedExamMinutes} phút
                   {activeAttempt?.allowanceMinutes ? ` (+${activeAttempt.allowanceMinutes} phút bù giờ)` : ''}
+                  {examWaiting && '. Câu hỏi sẽ hiện khi bạn bấm bắt đầu và đồng hồ không thể dừng lại.'}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 {secondsLeft !== null && (
-                  <span className="sd-chip amber" style={{ fontSize: '0.9rem' }}>
+                  <span className="sd-chip amber" role="timer" style={{ fontSize: '0.9rem', fontVariantNumeric: 'tabular-nums' }}>
                     <Clock3 size={14} /> Còn lại: {stamp(secondsLeft)}
                   </span>
                 )}
@@ -766,31 +814,37 @@ export default function CoursewareClient({
                   <button
                     type="button"
                     className="sd-btn-cta"
-                    onClick={() => void startTimedExam(activeSub.id)}
+                    disabled={busy === 'exam'}
+                    onClick={() => void startTimedExam(activeSub)}
                   >
-                    Bắt đầu tính giờ làm bài
+                    {busy === 'exam' ? 'Đang mở đề…' : 'Bắt đầu tính giờ làm bài'}
                   </button>
                 ) : activeAttempt.status === 'in_progress' ? (
                   <button
                     type="button"
                     className="sd-btn-cta"
-                    onClick={() => void finishTimedExam(activeSub.id)}
+                    disabled={busy === 'exam'}
+                    onClick={() => confirmFinishExam(activeSub)}
                   >
-                    Kết thúc &amp; Nộp bài thi
+                    {busy === 'exam' ? 'Đang nộp bài…' : 'Kết thúc và nộp bài thi'}
                   </button>
                 ) : (
-                  <span className="sd-chip emerald">Đã nộp bài thi</span>
+                  <span className="sd-chip emerald">
+                    {activeAttempt.status === 'timed_out' ? 'Đã hết giờ làm bài' : 'Đã nộp bài thi'}
+                  </span>
                 )}
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* Unit Components */}
           {activeUnit ? (
-            <div style={{ display: 'grid', gap: 18 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
               {activeUnit.components.map((comp) => (
                 <div
                   key={comp.id}
+                  id={'bai-' + comp.id}
+                  className="sd-unit-card"
                   style={{
                     background: '#fff',
                     border: '1px solid #e2e8f0',
@@ -813,8 +867,13 @@ export default function CoursewareClient({
                   </div>
 
                   {comp.type === 'html' && comp.html && (
-                    <div style={{ lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: comp.html }} />
+                    <div className="sd-rich-text" style={{ lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: comp.html }} />
                   )}
+
+                  {comp.type === 'video' && comp.url && (
+                    <video src={comp.url} controls playsInline preload="metadata" style={{ width: '100%', borderRadius: 12 }} />
+                  )}
+                  {comp.type === 'audio' && comp.url && <audio src={comp.url} controls preload="metadata" style={{ width: '100%' }} />}
 
                   {comp.type === 'pdf' && comp.url && (
                     <div style={{ display: 'grid', gap: 10 }}>
@@ -852,335 +911,72 @@ export default function CoursewareClient({
                           và nhận báo cáo đánh giá có dẫn chứng từng giây từ video.
                         </p>
                       </div>
-                      <Link href={'/learn/' + comp.roleflipLessonId} className="sd-btn-primary">
+                      <Link href={'/learn/' + encodeURIComponent(comp.roleflipLessonId)} className="sd-btn-primary">
                         Mở phòng học RoleFlip <ArrowRight size={15} />
                       </Link>
                     </div>
                   )}
 
-                  {comp.type === 'problem' && comp.problem && (() => {
-                    const p = comp.problem;
-                    const sub = subByComp.get(comp.id);
+                  {comp.type === 'problem' && comp.problem && (
+                    <ProblemExercise
+                      problem={comp.problem}
+                      answer={answers[comp.id]}
+                      onAnswer={(answer) => setAnswers((a) => ({ ...a, [comp.id]: answer }))}
+                      onSubmit={() => void submitAnswer(comp.id, { action: 'problem', answer: answers[comp.id] })}
+                      staffView={staffView}
+                      submission={subByComp.get(comp.id)}
+                      notice={notices[comp.id]}
+                      busy={busy === comp.id || busy === 'exam'}
+                      closed={examOver || pastDue}
+                    />
+                  )}
+
+                  {comp.type === 'coderunner' && comp.coderunner && (() => {
+                    const code = String(answers[comp.id] ?? comp.coderunner.starterCode);
                     return (
-                      <div style={{ display: 'grid', gap: 12 }}>
-                        <div style={{ fontSize: '0.95rem', lineHeight: 1.55 }} dangerouslySetInnerHTML={{ __html: p.promptHtml }} />
-
-                        {p.kind === 'multiple_choice' && p.choices && (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
-                            {p.choices.map((ch, i) => (
-                              <label
-                                key={i}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'flex-start',
-                                  gap: 10,
-                                  padding: '10px 14px',
-                                  border: '1px solid ' + (answers[comp.id] === i ? '#0b5ed7' : '#e2e8f0'),
-                                  background: answers[comp.id] === i ? '#eff6ff' : '#fff',
-                                  borderRadius: 10,
-                                  cursor: 'pointer',
-                                  minWidth: 0,
-                                  maxWidth: '100%',
-                                }}
-                              >
-                                <input
-                                  type="radio"
-                                  name={'prob-' + comp.id}
-                                  checked={answers[comp.id] === i}
-                                  onChange={() => setAnswers((a) => ({ ...a, [comp.id]: i }))}
-                                  style={{ width: 17, height: 17, flexShrink: 0, marginTop: 3 }}
-                                />
-                                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{ch}</span>
-                              </label>
-                            ))}
-                          </div>
-                        )}
-
-                        {p.kind === 'checkbox_halves' && p.choices && (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
-                            {p.choices.map((ch, i) => {
-                              const arr = (answers[comp.id] as number[] | undefined) || [];
-                              const checked = arr.includes(i);
-                              return (
-                                <label
-                                  key={i}
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'flex-start',
-                                    gap: 10,
-                                    padding: '10px 14px',
-                                    border: '1px solid ' + (checked ? '#0b5ed7' : '#e2e8f0'),
-                                    background: checked ? '#eff6ff' : '#fff',
-                                    borderRadius: 10,
-                                    cursor: 'pointer',
-                                    minWidth: 0,
-                                    maxWidth: '100%',
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() =>
-                                      setAnswers((a) => ({
-                                        ...a,
-                                        [comp.id]: checked ? arr.filter((x) => x !== i) : [...arr, i],
-                                      }))
-                                    }
-                                    style={{ width: 17, height: 17, flexShrink: 0, marginTop: 3 }}
-                                  />
-                                  <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word', lineHeight: 1.45 }}>
-                                    {ch}
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {(p.kind === 'numerical' || p.kind === 'text_input') && (
-                          <input
-                            type="text"
-                            value={String(answers[comp.id] ?? '')}
-                            onChange={(e) => setAnswers((a) => ({ ...a, [comp.id]: e.target.value }))}
-                            placeholder={p.kind === 'numerical' ? 'Nhập giá trị số...' : 'Nhập câu trả lời...'}
-                            style={{
-                              maxWidth: 340,
-                              padding: '10px 12px',
-                              border: '1px solid #cbd5e1',
-                              borderRadius: 10,
-                            }}
-                          />
-                        )}
-
-                        {p.kind === 'dropdown' && p.dropdownOptions && (
-                          <div style={{ display: 'grid', gap: 10 }}>
-                            {p.dropdownOptions.map((dd, idx) => {
-                              const arr = (answers[comp.id] as string[] | undefined) || [];
-                              return (
-                                <label key={idx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                  <span style={{ minWidth: 160 }}>{dd.label}</span>
-                                  <select
-                                    value={arr[idx] || ''}
-                                    onChange={(e) => {
-                                      const next = [...arr];
-                                      next[idx] = e.target.value;
-                                      setAnswers((a) => ({ ...a, [comp.id]: next }));
-                                    }}
-                                    style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 8 }}
-                                  >
-                                    <option value="">-- Chọn --</option>
-                                    {dd.options.map((o) => (
-                                      <option key={o} value={o}>
-                                        {o}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                          <button
-                            type="button"
-                            className="sd-btn-primary"
-                            onClick={() => void submitProblem(comp.id, answers[comp.id])}
-                          >
-                            Nộp câu trả lời
-                          </button>
-                          {(viewAs === 'staff' || p.showAnswer === 'always') && (
-                            <button
-                              type="button"
-                              className="sd-btn-outline"
-                              onClick={() => setShowAnswers((s) => ({ ...s, [comp.id]: !s[comp.id] }))}
-                            >
-                              {showAnswers[comp.id] ? 'Ẩn lời giải' : 'Xem lời giải'}
-                            </button>
-                          )}
-                          {viewAs === 'staff' && (
-                            <button
-                              type="button"
-                              className="sd-btn-outline"
-                              onClick={() => setDebugOpen((d) => ({ ...d, [comp.id]: !d[comp.id] }))}
-                            >
-                              Thông tin kỹ thuật
-                            </button>
-                          )}
-                          {sub && (
-                            <span className={'sd-chip ' + (sub.score >= sub.maxScore ? 'emerald' : 'amber')}>
-                              Điểm: {sub.score}/{sub.maxScore} · Lần nộp: {sub.attempts}
-                            </span>
-                          )}
-                        </div>
-
-                        {(feedback[comp.id] || sub) && (
-                          <div
-                            role="status"
-                            style={{
-                              padding: '10px 14px',
-                              borderRadius: 11,
-                              background: sub && sub.score >= sub.maxScore ? '#ecfdf5' : '#eff6ff',
-                              border: '1px solid ' + (sub && sub.score >= sub.maxScore ? '#a7f3d0' : '#bfdbfe'),
-                              color: sub && sub.score >= sub.maxScore ? '#065f46' : '#0b3b66',
-                              fontSize: '0.86rem',
-                              fontWeight: 500,
-                              whiteSpace: 'pre-line',
-                            }}
-                          >
-                            <MathText text={feedback[comp.id] || `Đã ghi nhận bài làm · Điểm hiện tại: ${sub?.score}/${sub?.maxScore}`} />
-                          </div>
-                        )}
-
-                        {showAnswers[comp.id] && p.explanation && (
-                          <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: '0.86rem', whiteSpace: 'pre-line' }}>
-                            <strong>Giải thích:</strong> <MathText text={p.explanation} />
-                          </div>
-                        )}
-
-                        {debugOpen[comp.id] && (
-                          <pre style={{ background: '#0f172a', color: '#e2e8f0', padding: 12, borderRadius: 10, fontSize: '0.78rem', overflowX: 'auto' }}>
-                            {`location_id: ${p.locationId}\nweight: ${p.weight}\nshow_answer: ${p.showAnswer}`}
-                          </pre>
-                        )}
-                      </div>
+                      <CodeExercise
+                        exercise={comp.coderunner}
+                        code={code}
+                        onCode={(next) => setAnswers((a) => ({ ...a, [comp.id]: next }))}
+                        onSubmit={() => void submitAnswer(comp.id, { action: 'coderunner', code })}
+                        submission={subByComp.get(comp.id)}
+                        notice={notices[comp.id]}
+                        busy={busy === comp.id || busy === 'exam'}
+                        closed={examOver || pastDue}
+                      />
                     );
                   })()}
 
-                  {comp.type === 'coderunner' && comp.coderunner && (
-                    <div style={{ display: 'grid', gap: 12 }}>
-                      <div dangerouslySetInnerHTML={{ __html: comp.coderunner.prompt }} />
-                      <div style={{ display: 'flex', gap: 8, fontSize: '0.8rem', color: '#475569' }}>
-                        <span className="sd-chip">Ngôn ngữ: {comp.coderunner.language.toUpperCase()}</span>
-                        <span className="sd-chip">Giới hạn: {comp.coderunner.timeLimitSeconds}s</span>
-                        <span className="sd-chip">Điểm tối đa: {comp.coderunner.weight}</span>
-                      </div>
-                      <textarea
-                        rows={5}
-                        value={codeInputs[comp.id] ?? comp.coderunner.starterCode}
-                        onChange={(e) => setCodeInputs((c) => ({ ...c, [comp.id]: e.target.value }))}
-                        style={{
-                          fontFamily: 'JetBrains Mono, monospace',
-                          fontSize: '0.85rem',
-                          padding: 12,
-                          borderRadius: 10,
-                          border: '1px solid #cbd5e1',
-                          background: '#0f172a',
-                          color: '#f8fafc',
-                        }}
-                      />
-                      <div>
-                        <button
-                          type="button"
-                          className="sd-btn-primary"
-                          onClick={() => void submitCode(comp.id, comp.coderunner!.starterCode)}
-                        >
-                          <Terminal size={15} /> Chạy &amp; Chấm Test Cases
-                        </button>
-                      </div>
-                      {codeResults[comp.id] && (
-                        <div style={{ display: 'grid', gap: 6 }}>
-                          {codeResults[comp.id].map((tr) => (
-                            <div
-                              key={tr.name}
-                              style={{
-                                padding: '8px 12px',
-                                borderRadius: 9,
-                                background: tr.passed ? '#ecfdf5' : '#fef2f2',
-                                border: '1px solid ' + (tr.passed ? '#a7f3d0' : '#fecaca'),
-                                fontSize: '0.83rem',
-                              }}
-                            >
-                              <strong>{tr.name}:</strong> {tr.passed ? 'PASS' : 'FAIL'} · Input: <code>{tr.input}</code> → Output: <code>{tr.actual}</code>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
                   {comp.type === 'ora' && comp.ora && (
-                    <div style={{ display: 'grid', gap: 12 }}>
-                      <div dangerouslySetInnerHTML={{ __html: comp.ora.prompt }} />
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {[
-                          '1. Soạn & Nộp bài',
-                          '2. Đối chiếu Rubric',
-                          '3. Đánh giá chéo',
-                          '4. Tự đánh giá',
-                          '5. Giảng viên duyệt',
-                        ].map((st, sIdx) => {
-                          const cur = oraStepIdx[comp.id] ?? 0;
-                          return (
-                            <button
-                              key={st}
-                              type="button"
-                              onClick={() => setOraStepIdx((m) => ({ ...m, [comp.id]: sIdx }))}
-                              className={'sd-chip ' + (cur === sIdx ? 'indigo' : '')}
-                              style={{
-                                cursor: 'pointer',
-                                fontWeight: cur === sIdx ? 700 : 500,
-                                border: cur === sIdx ? '1.5px solid #1267d6' : '1px solid #cbd5e1',
-                              }}
-                            >
-                              {st}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                        <label className="sd-btn-outline" style={{ cursor: 'pointer' }}>
-                          <FileText size={14} /> Đính kèm tệp (.tex, .txt, .md)
-                          <input
-                            type="file"
-                            accept=".tex,.txt,.md"
-                            hidden
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              void f.text().then((content) => {
-                                setOraTexts((o) => ({
-                                  ...o,
-                                  [comp.id]: (o[comp.id] ? o[comp.id] + '\n\n' : '') + `% Tệp: ${f.name}\n` + content,
-                                }));
-                              });
-                            }}
-                          />
-                        </label>
-                        <small style={{ color: '#64748b' }}>Tệp tải lên sẽ được chèn thẳng vào khung bài nộp bên dưới.</small>
-                      </div>
-                      <textarea
-                        rows={4}
-                        value={oraTexts[comp.id] || ''}
-                        onChange={(e) => setOraTexts((o) => ({ ...o, [comp.id]: e.target.value }))}
-                        placeholder="Dán mã LaTeX hoặc nội dung tự luận của bạn..."
-                        style={{ padding: 12, borderRadius: 10, border: '1px solid #cbd5e1' }}
-                      />
-                      <button type="button" className="sd-btn-primary" style={{ width: 'fit-content' }} onClick={() => void submitORA(comp.id)}>
-                        <Send size={14} /> Nộp bài tự luận
-                      </button>
-                      {feedback[comp.id] && (
-                        <div style={{ padding: '9px 12px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: '0.85rem' }}>
-                          {feedback[comp.id]}
-                        </div>
-                      )}
-                    </div>
+                    <EssayExercise
+                      essay={comp.ora}
+                      text={String(answers[comp.id] ?? '')}
+                      onText={(next) => setAnswers((a) => ({ ...a, [comp.id]: next }))}
+                      onSubmit={() => void submitAnswer(comp.id, { action: 'ora', responseText: answers[comp.id] })}
+                      onFileError={(text) => setNotice(comp.id, text)}
+                      submission={subByComp.get(comp.id)}
+                      notice={notices[comp.id]}
+                      busy={busy === comp.id || busy === 'exam'}
+                      closed={examOver || pastDue}
+                    />
                   )}
 
                   {comp.type === 'quiz_navigation' && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {activeUnit.components
-                        .filter((c) => c.type === 'problem')
+                        .filter((c) => c.problem || c.coderunner || c.ora)
                         .map((c, idx) => {
                           const answered = subByComp.has(c.id);
                           return (
-                            <span
+                            <button
                               key={c.id}
+                              type="button"
                               className={'sd-chip ' + (answered ? 'emerald' : 'amber')}
-                              style={{ padding: '6px 12px' }}
+                              style={{ padding: '8px 12px', cursor: 'pointer' }}
+                              onClick={() => document.getElementById('bai-' + c.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                             >
                               Câu {idx + 1}: {answered ? 'Đã nộp' : 'Chưa nộp'}
-                            </span>
+                            </button>
                           );
                         })}
                     </div>
@@ -1188,11 +984,22 @@ export default function CoursewareClient({
 
                   {comp.type === 'exam_result' && (
                     <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 12, padding: 16 }}>
-                      <strong>Biên nhận kết quả bài thi</strong>
-                      <p style={{ marginTop: 6, fontSize: '0.88rem', color: '#475569' }}>
-                        Học viên: <b>{studentDisplayLabel}</b> · Điểm tổng hợp hiện tại: <b>{progress.overallPercent}%</b> · Trạng thái:{' '}
-                        <b>{progress.passed ? 'ĐẠT' : 'ĐANG HỌC'}</b>
-                      </p>
+                      <strong>Kết quả bài thi của {studentDisplayLabel}</strong>
+                      <ul style={{ display: 'grid', gap: 6, marginTop: 8, fontSize: '0.9rem', color: '#475569', listStyle: 'none', padding: 0 }}>
+                        {allSubsections
+                          .filter((s) => s.timedExamMinutes)
+                          .map((s) => {
+                            const score = progress.sectionDetails.flatMap((x) => x.subsections).find((x) => x.id === s.id);
+                            return (
+                              <li key={s.id}>
+                                {s.title}: <b>{score ? `${score.earned}/${score.possible} điểm` : 'chưa có điểm'}</b>
+                              </li>
+                            );
+                          })}
+                        <li>
+                          Điểm tổng hợp của khoá học: <b>{progress.overallPercent}%</b> ({progress.passed ? 'Đạt' : 'Chưa đạt'})
+                        </li>
+                      </ul>
                     </div>
                   )}
 
@@ -1202,9 +1009,16 @@ export default function CoursewareClient({
                         <p style={{ fontWeight: 650 }}>{comp.zoomLti.scheduleNote}</p>
                         <small style={{ color: '#475569' }}>Giảng viên chủ trì: {comp.zoomLti.instructorEmail}</small>
                       </div>
-                      <Link href="?tab=discussion" onClick={(e) => { e.preventDefault(); setTab('discussion'); }} className="sd-btn-outline">
-                        Đặt câu hỏi trước buổi học
-                      </Link>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {comp.zoomLti.meetingUrl && (
+                          <a href={comp.zoomLti.meetingUrl} target="_blank" rel="noopener noreferrer" className="sd-btn-primary">
+                            Vào phòng học
+                          </a>
+                        )}
+                        <button type="button" onClick={() => setTab('discussion')} className="sd-btn-outline">
+                          Đặt câu hỏi trước buổi học
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1216,7 +1030,7 @@ export default function CoursewareClient({
                     <button
                       type="button"
                       className="sd-btn-outline"
-                      onClick={() => openSubsection(prevFlat.subId, prevFlat.unitIdx)}
+                      onClick={() => openUnit(prevFlat.unit.id)}
                     >
                       <ArrowLeft size={14} /> {prevFlat.unit.title}
                     </button>
@@ -1225,8 +1039,9 @@ export default function CoursewareClient({
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     type="button"
-                    className={enrollment?.completedUnitIds.includes(activeUnit.id) ? 'sd-btn-outline' : 'sd-btn-primary'}
-                    onClick={() => void markUnitComplete(activeUnit.id)}
+                    className={completedUnitIds.includes(activeUnit.id) ? 'sd-btn-outline' : 'sd-btn-primary'}
+                    disabled={completedUnitIds.includes(activeUnit.id) || busy === 'complete_unit'}
+                    onClick={() => void updateUnit('complete_unit', activeUnit.id)}
                   >
                     <CheckCircle2 size={15} />{' '}
                     {enrollment?.completedUnitIds.includes(activeUnit.id)
@@ -1237,7 +1052,7 @@ export default function CoursewareClient({
                     <button
                       type="button"
                       className="sd-btn-primary"
-                      onClick={() => openSubsection(nextFlat.subId, nextFlat.unitIdx)}
+                      onClick={() => openUnit(nextFlat.unit.id)}
                     >
                       Bài tiếp theo <ArrowRight size={14} />
                     </button>
@@ -1247,7 +1062,7 @@ export default function CoursewareClient({
             </div>
           ) : (
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 24 }}>
-              Chưa có Unit nào được xuất bản trong mục này.
+              Mục này chưa có bài nào được xuất bản.
             </div>
           )}
         </div>
@@ -1257,7 +1072,7 @@ export default function CoursewareClient({
       {tab === 'progress' && (
         <div style={{ display: 'grid', gap: 18 }}>
           {course.gradingPolicy.disableProgressGraph && viewAs !== 'staff' ? (
-            <div className="sd-chip amber">Biểu đồ tiến độ đang tạm ẩn trong thời gian thi (Disable Progress Graph).</div>
+            <div className="sd-chip amber">Biểu đồ tiến độ đang tạm ẩn trong thời gian thi.</div>
           ) : (
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 18, padding: 22 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
@@ -1275,11 +1090,11 @@ export default function CoursewareClient({
                 </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                {progress.categoryBreakdown.map((cat) => (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 12 }}>
+                {progress.categoryBreakdown.filter((cat) => cat.itemCount > 0).map((cat) => (
                   <div key={cat.id} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                      <strong>{cat.name}</strong>
+                      <strong>{gradingName(cat.name)}</strong>
                       <span>{cat.weight}% trọng số</span>
                     </div>
                     <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0b3b66', margin: '6px 0' }}>
@@ -1301,17 +1116,11 @@ export default function CoursewareClient({
                 <strong style={{ fontSize: '0.92rem', color: '#0b3b66' }}>{sec.title}</strong>
                 <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
                   {sec.subsections.map((sub) => {
-                    const rawSub = allSubsections.find((x) => x.id === sub.id);
-                    const hasRoleFlip = rawSub?.units.some((u) => u.components.some((c) => c.type === 'roleflip'));
                     return (
                       <div key={sub.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '0.84rem', color: '#475569' }}>
                         <span>{sub.title}</span>
                         <strong>
-                          {sub.possible > 0
-                            ? `${sub.earned}/${sub.possible} điểm`
-                            : hasRoleFlip
-                              ? 'Đánh giá qua Báo cáo Fein AI'
-                              : 'Tài liệu đọc'}
+                          {sub.possible > 0 ? `${sub.earned}/${sub.possible} điểm` : 'Tài liệu đọc'}
                         </strong>
                       </div>
                     );
@@ -1331,8 +1140,10 @@ export default function CoursewareClient({
             style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 18, padding: 20, display: 'grid', gap: 10 }}
           >
             <h3 style={{ fontSize: '1.05rem', fontWeight: 750, color: '#003366' }}>Tạo chủ đề thảo luận mới</h3>
-            {discError && <div style={{ color: '#e11d48', fontSize: '0.85rem' }}>{discError}</div>}
+            {discError && <div role="alert" style={{ color: '#be123c', fontSize: '0.88rem' }}>{discError}</div>}
             <input
+              aria-label="Tiêu đề chủ đề"
+              maxLength={200}
               value={postTitle}
               onChange={(e) => setPostTitle(e.target.value)}
               placeholder="Tiêu đề câu hỏi hoặc chủ đề..."
@@ -1341,16 +1152,22 @@ export default function CoursewareClient({
             />
             <textarea
               rows={3}
+              aria-label="Nội dung chủ đề"
+              maxLength={5000}
               value={postBody}
               onChange={(e) => setPostBody(e.target.value)}
               placeholder="Nội dung chi tiết..."
               style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10 }}
               required
             />
-            <button type="submit" className="sd-btn-primary" style={{ width: 'fit-content' }}>
-              <Send size={14} /> Đăng chủ đề
+            <button type="submit" className="sd-btn-primary" style={{ width: 'fit-content' }} disabled={busy === 'post'}>
+              <Send size={14} /> {busy === 'post' ? 'Đang đăng…' : 'Đăng chủ đề'}
             </button>
           </form>
+
+          {!discussions.length && (
+            <p style={{ textAlign: 'center', color: '#52637a', padding: 16 }}>Chưa có chủ đề nào. Hãy đặt câu hỏi đầu tiên.</p>
+          )}
 
           {discussions.map((post) => (
             <article
@@ -1362,9 +1179,9 @@ export default function CoursewareClient({
                 {post.pinned && <span className="sd-chip indigo">Đã ghim</span>}
               </div>
               <small style={{ color: '#64748b' }}>
-                {post.authorName} · {new Date(post.createdAt).toLocaleString('vi-VN')}
+                {post.authorName} · {new Date(post.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' })}
               </small>
-              <p style={{ fontSize: '0.9rem', lineHeight: 1.55 }}>{post.body}</p>
+              <p style={{ fontSize: '0.9rem', lineHeight: 1.55, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{post.body}</p>
 
               {post.replies.map((rep) => (
                 <div
@@ -1379,7 +1196,8 @@ export default function CoursewareClient({
                   }}
                 >
                   <strong>{rep.authorName}</strong>
-                  <p style={{ marginTop: 4 }}>{rep.body}</p>
+                  {rep.authorRole === 'staff' && ' · Giảng viên'}
+                  <p style={{ marginTop: 4, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{rep.body}</p>
                 </div>
               ))}
 
@@ -1388,9 +1206,16 @@ export default function CoursewareClient({
                   value={replyDrafts[post.id] || ''}
                   onChange={(e) => setReplyDrafts((r) => ({ ...r, [post.id]: e.target.value }))}
                   placeholder="Viết phản hồi..."
-                  style={{ flex: 1, padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: 9 }}
+                  aria-label={`Phản hồi chủ đề ${post.title}`}
+                  maxLength={5000}
+                  style={{ flex: 1, minWidth: 0, padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: 9 }}
                 />
-                <button type="button" className="sd-btn-outline" onClick={() => void sendReply(post.id)}>
+                <button
+                  type="button"
+                  className="sd-btn-outline sd-nowrap"
+                  disabled={busy === 'reply-' + post.id || !replyDrafts[post.id]?.trim()}
+                  onClick={() => sendReply(post.id)}
+                >
                   Trả lời
                 </button>
               </div>
@@ -1423,7 +1248,7 @@ export default function CoursewareClient({
                       type="button"
                       className="sd-btn-outline"
                       style={{ justifyContent: 'space-between', width: '100%' }}
-                      onClick={() => openSubsection(it.subId, it.unitIdx)}
+                      onClick={() => openUnit(it.unit.id)}
                     >
                       <span>★ {it.unit.title}</span>
                       <span style={{ color: '#1267d6' }}>Mở bài →</span>
@@ -1449,7 +1274,7 @@ export default function CoursewareClient({
             ))}
 
             {course.handoutsHtml && course.textbooks.length === 0 && (
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 14 }} dangerouslySetInnerHTML={{ __html: course.handoutsHtml }} />
+              <div className="sd-rich-text" style={{ borderTop: '1px solid #e2e8f0', paddingTop: 14 }} dangerouslySetInnerHTML={{ __html: course.handoutsHtml }} />
             )}
 
             {roleflipItems.length > 0 && (
@@ -1517,12 +1342,16 @@ export default function CoursewareClient({
                 Đã hoàn thành khoá học <b>{course.title}</b> ({course.org})
               </p>
               <small style={{ display: 'block', marginTop: 8, color: '#64748b' }}>
-                Ngày cấp: {new Date(enrollment.certificateIssuedAt).toLocaleDateString('vi-VN')}
+                Ngày cấp: {dateVi(enrollment.certificateIssuedAt)}
               </small>
             </div>
           ) : (
             <p style={{ fontSize: '0.86rem', color: '#64748b' }}>
-              Chứng chỉ sẽ được cấp tự động khi kết thúc khoá học hoặc do Giảng viên cấp trực tiếp trong Instructor Console.
+              {enrollment?.track === 'audit'
+                ? 'Bạn đang học dự thính nên không nhận chứng chỉ. Hãy liên hệ giảng viên nếu muốn chuyển sang hệ chứng nhận.'
+                : progress.passed
+                  ? 'Bạn đã đủ điểm. Giảng viên sẽ cấp chứng chỉ khi xét duyệt lớp.'
+                  : 'Hãy đạt đủ điểm yêu cầu. Sau đó giảng viên sẽ xét và cấp chứng chỉ.'}
             </p>
           )}
         </div>

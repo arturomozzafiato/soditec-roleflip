@@ -682,6 +682,10 @@ async function runIsolatedAutonomousAndEditSuite() {
     (err: unknown) => err instanceof AppError && err.status === 403,
   );
   assert.equal(matchAdminProfileByCode('WRONG_CODE_123'), null);
+  process.env.ROLEFLIP_ADMIN_CODE = 'only-in-the-server-secrets';
+  assert.equal(matchAdminProfileByCode('only-in-the-server-secrets'), 'minh');
+  delete process.env.ROLEFLIP_ADMIN_CODE;
+  assert.equal(matchAdminProfileByCode('only-in-the-server-secrets'), null);
 
   // Verify Gmail login automatically promotes all 4 team emails to 'admin' role
   for (const [email, expectedName] of [

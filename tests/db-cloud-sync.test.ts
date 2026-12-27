@@ -25,26 +25,30 @@ test('cloud SQLite refuses an unverified restore, protects the primary object an
     await rm(folder, { recursive: true, force: true });
   });
   let missing = true;
-  let conflict = false;
+  let stored: { body: Buffer; etag: string } | null = null;
+  let version = 0;
   let reads = 0;
   const conditions: Array<string | null> = [];
   const writes: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
     const object = new URL(url);
     assert.equal(object.hostname, 'test.r2.cloudflarestorage.com');
-    if (options.method === 'HEAD') return new Response(null, { headers: { etag: '"other"' } });
+    if (options.method === 'HEAD') return new Response(null, { status: 404 });
     if (options.method !== 'PUT') {
       reads++;
+      if (stored) return new Response(new Uint8Array(stored.body), { headers: { etag: stored.etag } });
       return new Response(null, { status: missing ? 404 : 503 });
     }
     const headers = new Headers(options.headers);
     writes.push(object.pathname);
-    if (object.pathname.endsWith('.enc')) {
-      conditions.push(headers.get('if-none-match') ?? headers.get('if-match'));
-      if (conflict) return new Response(null, { status: 412 });
-    }
-    assert.equal(Buffer.from(options.body as Uint8Array).subarray(0, 5).toString('ascii'), 'RFDB1');
-    return new Response(null, { headers: { etag: '"saved"' } });
+    const body = Buffer.from(options.body as Uint8Array);
+    assert.equal(body.subarray(0, 5).toString('ascii'), 'RFDB1');
+    if (!object.pathname.endsWith('.enc')) return new Response(null, { headers: { etag: '"backup"' } });
+    const expected = headers.get('if-none-match') ?? headers.get('if-match');
+    conditions.push(expected);
+    if (stored ? expected !== stored.etag : expected !== '*') return new Response(null, { status: 412 });
+    stored = { body, etag: `"v${++version}"` };
+    return new Response(null, { headers: { etag: stored.etag } });
   });
 
   await restoreDatabaseFromR2IfNeeded();
@@ -79,8 +83,33 @@ test('cloud SQLite refuses an unverified restore, protects the primary object an
   assert.deepEqual(conditions, ['*']);
   assert.match(writes[1], /\.enc\.backup-[0-6]$/);
 
-  conflict = true;
-  await assert.rejects(flushDatabaseCloudSyncNow(true), CloudSnapshotError);
-  assert.deepEqual(conditions, ['*', '"saved"']);
-  await assert.rejects(restoreDatabaseFromR2IfNeeded(), { status: 503 });
+  // Nothing changed, so nothing is uploaded.
+  await flushDatabaseCloudSyncNow(true);
+  assert.deepEqual(conditions, ['*']);
+
+  // Another server takes over from a state that holds its own rows and an older table layout.
+  const value = (k: string) => db().prepare('SELECT v FROM config WHERE k = ?').get(k)?.v;
+  db().exec("INSERT INTO config VALUES ('theirs', 'kept'), ('both', 'remote'); CREATE TABLE notes (id TEXT PRIMARY KEY)");
+  await flushDatabaseCloudSyncNow(true);
+  const otherServer = stored!.body;
+  db().exec("DELETE FROM config WHERE k = 'theirs'; UPDATE config SET v = 'older' WHERE k = 'both'");
+  await flushDatabaseCloudSyncNow(true);
+  assert.equal(value('theirs'), undefined);
+  stored = { body: otherServer, etag: '"other"' };
+
+  // Writes made here in the meantime are replayed on top of it. Neither side is lost, and requests keep working.
+  conditions.length = 0;
+  db().exec(
+    "INSERT INTO config VALUES ('mine', 'kept'); UPDATE config SET v = 'local' WHERE k = 'both'; ALTER TABLE notes ADD COLUMN body TEXT NOT NULL DEFAULT ''; CREATE TABLE extra (id TEXT PRIMARY KEY); INSERT INTO notes VALUES ('n1', 'text'); INSERT INTO extra VALUES ('e1')",
+  );
+  await flushDatabaseCloudSyncNow(true);
+  assert.deepEqual(conditions, ['"v3"', '"other"']);
+  assert.deepEqual(
+    [value('local'), value('theirs'), value('mine'), value('both')],
+    ['keep', 'kept', 'kept', 'local'],
+  );
+  assert.equal(db().prepare("SELECT body FROM notes WHERE id = 'n1'").get()?.body, 'text');
+  assert.equal(db().prepare('SELECT COUNT(*) AS n FROM extra').get()?.n, 1);
+  const after = await route(async () => ({ mine: value('mine') }));
+  assert.equal(after.status, 200);
 });

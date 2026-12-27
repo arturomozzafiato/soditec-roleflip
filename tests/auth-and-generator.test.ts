@@ -94,7 +94,7 @@ async function runSuite() {
   assert.equal(extractHustMssv('20241234@sis.hust.edu.vn'), '20241234');
   assert.equal(extractHustMssv('giangvien@hust.edu.vn'), null);
 
-  const reg = registerUser({
+  const reg = await registerUser({
     email: 'lan.nt@gmail.com',
     password: 'Password123',
     name: 'Nguyễn Thị Lan',
@@ -102,7 +102,7 @@ async function runSuite() {
   });
   assert.equal(reg.email, 'lan.nt@gmail.com');
   assert.equal(reg.role, 'student');
-  assert.throws(
+  await assert.rejects(
     () =>
       registerUser({
         email: 'lan.nt@gmail.com',
@@ -111,9 +111,9 @@ async function runSuite() {
       }),
     (e: unknown) => e instanceof AppError && e.status === 409,
   );
-  const logged = loginWithPassword('lan.nt@gmail.com', 'Password123');
+  const logged = await loginWithPassword('lan.nt@gmail.com', 'Password123');
   assert.equal(logged.id, reg.id);
-  assert.throws(
+  await assert.rejects(
     () => loginWithPassword('lan.nt@gmail.com', 'WrongPass'),
     (e: unknown) => e instanceof AppError && e.status === 401,
   );

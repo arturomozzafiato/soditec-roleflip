@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Compass, PlayCircle, X } from 'lucide-react';
 import { stamp, type PrerequisiteBridge, type StudentLesson } from '@/lib/types';
 import { WhiteboardStage } from '@/components/WhiteboardStage';
+import { announcePlayback } from '@/lib/voice-player';
 
 export function PrerequisiteBridgeCard({
   bridge,
@@ -35,6 +36,8 @@ export function PrerequisiteBridgeCard({
       setInlineOpen(false);
       return;
     }
+    // The YouTube excerpt starts by itself and does not report it.
+    announcePlayback();
     setInlineOpen(true);
     if (!inlineLesson) {
       setLoading(true);
@@ -180,6 +183,7 @@ export function PrerequisiteBridgeCard({
               onLoadedMetadata={(e) => {
                 e.currentTarget.currentTime = bridge.startAt;
               }}
+              onPlay={announcePlayback}
               onTimeUpdate={(e) => {
                 if (e.currentTarget.currentTime >= bridge.endAt && !e.currentTarget.paused) {
                   e.currentTarget.pause();

@@ -1,10 +1,24 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Award, Calendar, CheckCircle2, Globe, Lock, Play } from 'lucide-react';
+import { ArrowLeft, Award, Calendar, Globe, Lock, Play } from 'lucide-react';
+import EnrollButton from '@/components/lms/EnrollButton';
 import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
+import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
 import { getEnrollment, getLMSCourse, isCoursePublic } from '@/lib/lms-store';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ courseId: string }> }) {
+  try {
+    await restoreDatabaseFromR2IfNeeded();
+    const course = getLMSCourse(decodeURIComponent((await params).courseId));
+    return isCoursePublic(course)
+      ? { title: course.title, description: course.shortDescription || undefined }
+      : { title: 'Khoá học' };
+  } catch {
+    return { title: 'Khoá học' };
+  }
+}
 
 export default async function CourseAboutPage({
   params,
@@ -40,20 +54,22 @@ export default async function CourseAboutPage({
           <div className="sd-hero-actions">
             {enrolled ? (
               <Link href={'/courses/' + encodeURIComponent(course.id)} className="sd-btn-cta">
-                <Play size={15} fill="currentColor" /> Vào học ({enrolled.track === 'honor' ? 'Chứng nhận' : 'Dự thính'})
+                <Play size={15} fill="currentColor" /> Vào học
+              </Link>
+            ) : teacher ? (
+              <Link href={'/courses/' + encodeURIComponent(course.id)} className="sd-btn-cta">
+                <Play size={15} fill="currentColor" /> Xem nội dung
               </Link>
             ) : course.invitationOnly ? (
               <span className="sd-btn-outline">
-                <Lock size={15} /> Khoá học dành riêng học viên được mời
+                <Lock size={15} /> Chỉ dành cho người được mời
               </span>
             ) : (
-              <Link href={'/courses/' + encodeURIComponent(course.id)} className="sd-btn-cta">
-                <CheckCircle2 size={15} /> Mở nội dung khoá học
-              </Link>
+              <EnrollButton courseId={course.id} />
             )}
             {teacher && (
-              <Link href="/teacher/studio" className="sd-btn-outline">
-                Chỉnh sửa trong Studio
+              <Link href={'/teacher/studio?courseId=' + encodeURIComponent(course.id)} className="sd-btn-outline">
+                Chỉnh sửa khoá học
               </Link>
             )}
           </div>
@@ -79,7 +95,7 @@ export default async function CourseAboutPage({
                 <Calendar size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
                 Bắt đầu
               </span>
-              <strong>{new Date(course.startDate).toLocaleDateString('vi-VN')}</strong>
+              <strong>{course.startDate ? new Date(course.startDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Đang cập nhật'}</strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: 'var(--apple-muted)' }}>
@@ -109,7 +125,7 @@ export default async function CourseAboutPage({
       course.overviewHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() !==
         course.shortDescription.replace(/\s+/g, ' ').trim() && (
         <section
-          className="panel"
+          className="panel sd-rich-text"
           style={{ marginTop: 24, lineHeight: 1.7 }}
           dangerouslySetInnerHTML={{ __html: course.overviewHtml }}
         />

@@ -133,7 +133,8 @@ export default function AiCourseStudioClient({
   const [maxLessons, setMaxLessons] = useState('');
   const [extraNotes, setExtraNotes] = useState('');
   const [autonomousMode, setAutonomousMode] = useState(true);
-  const [autoPublishDone, setAutoPublishDone] = useState(true);
+  // Off by default: a lecturer reads what the AI wrote before students do.
+  const [autoPublishDone, setAutoPublishDone] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -236,6 +237,14 @@ export default function AiCourseStudioClient({
 
   async function deleteActiveJob() {
     if (!activeJob) return;
+    const running = ['planning', 'scripting', 'voicing'].includes(activeJob.status);
+    if (
+      !window.confirm(
+        (running ? 'Khoá học này đang được tạo và sẽ dừng lại. ' : '') +
+          'Xoá tiến trình cùng đề cương và kịch bản nháp? Thao tác này không hoàn tác được.',
+      )
+    )
+      return;
     setApproving(true);
     setError('');
     setNotice('');
@@ -306,7 +315,7 @@ export default function AiCourseStudioClient({
   async function startPlanning(e: React.FormEvent) {
     e.preventDefault();
     if (!pdfFile) {
-      setError('Vui lòng chọn tệp đề cương PDF (Syllabus) trước khi bắt đầu.');
+      setError('Hãy chọn tệp đề cương PDF trước khi bắt đầu.');
       return;
     }
     const useRange = !autonomousMode && lessonCountOption !== 'auto';
@@ -699,8 +708,8 @@ export default function AiCourseStudioClient({
                   color="#16a34a"
                   checked={autoPublishDone}
                   onChange={setAutoPublishDone}
-                  label="Tự động xuất bản khoá học ngay khi dựng xong"
-                  description="Bỏ qua bước duyệt thủ công cuối cùng và mở công khai ngay khi hoàn tất toàn bộ bài giảng."
+                  label="Xuất bản ngay khi dựng xong, không cần tôi duyệt"
+                  description="Khi tắt, khoá học ở dạng bản nháp cho tới khi bạn đọc lại và bấm xuất bản."
                 />
               </div>
             )}
@@ -746,7 +755,7 @@ export default function AiCourseStudioClient({
             {submitting
               ? 'Đang khởi tạo…'
               : autonomousMode
-                ? 'Khởi chạy tạo tự động trên đám mây'
+                ? 'Tạo khoá học'
                 : 'Phân tích đề cương'}
           </GlassButton>
         </form>
@@ -1261,6 +1270,7 @@ export default function AiCourseStudioClient({
                         className="btn small danger"
                         aria-label="Xoá bài này"
                         onClick={() => {
+                          if (!window.confirm('Xoá bài này khỏi đề cương?')) return;
                           const next = structuredClone(editablePlan);
                           next.chapters[cIdx].lessons.splice(lIdx, 1);
                           setEditablePlan(next);

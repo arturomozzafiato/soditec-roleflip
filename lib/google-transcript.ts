@@ -440,6 +440,8 @@ async function geminiMediaTranscript(
     );
     if (!res.ok) throw new Error(`Gemini 3.5 Flash-Lite chưa phiên âm được video (HTTP ${res.status}).`);
     const payload = await res.json();
+    const finish = payload?.candidates?.[0]?.finishReason;
+    if (finish && finish !== 'STOP') throw new Error('Gemini dừng giữa chừng nên bản chép lời chưa đủ. Hãy thử video ngắn hơn.');
     const text = (payload?.candidates?.[0]?.content?.parts || [])
       .filter((p: { thought?: boolean }) => !p.thought)
       .map((p: { text?: string }) => p.text || '')

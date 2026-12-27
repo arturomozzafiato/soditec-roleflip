@@ -7,6 +7,7 @@ import {
   WhiteboardStage,
   type WhiteboardPlaybackHandle,
 } from '@/components/WhiteboardStage';
+import { announcePlayback } from '@/lib/voice-player';
 
 export type Playback = {
   seek: (second: number) => void;
@@ -189,6 +190,7 @@ export const LessonPlayer = forwardRef<Playback, PlayerProps>(function LessonPla
               if (event.data === 0) latest.current.onEnd();
               if (event.data === 1) {
                 if (latest.current.blocked) event.target.pauseVideo();
+                else announcePlayback();
                 latest.current.onTime(event.target.getCurrentTime());
               }
             },
@@ -254,6 +256,7 @@ export const LessonPlayer = forwardRef<Playback, PlayerProps>(function LessonPla
               onLoadedMetadata={() => props.onReady()}
               onPlay={(event) => {
                 if (latest.current.blocked) event.currentTarget.pause();
+                else announcePlayback();
               }}
               onTimeUpdate={(event) => props.onTime(event.currentTarget.currentTime)}
               onSeeked={(event) => props.onTime(event.currentTarget.currentTime)}

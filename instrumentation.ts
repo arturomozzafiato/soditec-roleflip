@@ -1,6 +1,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'edge') {
-    const { restoreDatabaseFromR2IfNeeded } = await import('./lib/db-cloud-sync');
+    const { flushDatabaseOnShutdown, restoreDatabaseFromR2IfNeeded } = await import('./lib/db-cloud-sync');
+    flushDatabaseOnShutdown();
     try {
       await restoreDatabaseFromR2IfNeeded();
     } catch (error) {

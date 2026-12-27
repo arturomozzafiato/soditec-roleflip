@@ -38,11 +38,11 @@ export function POST(req: Request) {
 
     const rawFile = form.get('syllabus');
     if (!(rawFile instanceof File) || !rawFile.size) {
-      throw new AppError('Vui lòng chọn tệp đề cương PDF (Syllabus).', 400);
+      throw new AppError('Hãy chọn tệp đề cương PDF.', 400);
     }
 
     const autonomous = String(form.get('autonomous') || '') === '1';
-    const autoPublish = autonomous && String(form.get('autoPublish') ?? '1') === '1';
+    const autoPublish = autonomous && form.get('autoPublish') === '1';
     const rawCount = String(form.get('lessonCount') || 'auto').trim();
     const rawMin = form.get('minLessons');
     const rawMax = form.get('maxLessons');

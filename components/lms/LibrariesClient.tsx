@@ -29,7 +29,11 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
   // New Question
   const [qTitle, setQTitle] = useState('');
   const [qPrompt, setQPrompt] = useState('');
-  const [qTags, setQTags] = useState('preamble, co-ban');
+  const [qTags, setQTags] = useState('');
+  const [qChoices, setQChoices] = useState(['', '', '', '']);
+  const [qCorrect, setQCorrect] = useState(0);
+  const [qExplanation, setQExplanation] = useState('');
+  const [busy, setBusy] = useState(false);
 
   // Tag Management
   const [opTag, setOpTag] = useState('');
@@ -49,131 +53,111 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
     (q) => tagFilter === 'all' || q.tags.includes(tagFilter),
   );
 
-  async function createLibrary(e: React.FormEvent) {
-    e.preventDefault();
+  /** Sends one change. Returns null and shows the reason when it did not go through. */
+  async function send(payload: Record<string, unknown>): Promise<any> {
+    if (busy) return null;
+    setBusy(true);
     setErrorMsg('');
     setMsg('');
+    try {
+      const res = await fetch('/api/lms/libraries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ libraryId: lib?.id, ...payload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể lưu thay đổi. Hãy thử lại.');
+        return null;
+      }
+      setLibraries((prev) =>
+        prev.some((l) => l.id === data.library.id)
+          ? prev.map((l) => (l.id === data.library.id ? data.library : l))
+          : [...prev, data.library],
+      );
+      return data;
+    } catch {
+      setErrorMsg('Mất kết nối tới máy chủ. Hãy kiểm tra mạng rồi thử lại.');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createLibrary(e: React.FormEvent) {
+    e.preventDefault();
     if (!newLibName.trim()) {
       setErrorMsg('Vui lòng nhập tên ngân hàng câu hỏi mới.');
       return;
     }
-    const res = await fetch('/api/lms/libraries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'create_library',
-        name: newLibName.trim(),
-        description: newLibDesc.trim(),
-        org: 'SoDiTEC',
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Không thể tạo ngân hàng câu hỏi mới.');
-      return;
-    }
-    if (data.library) {
-      setLibraries((prev) => [...prev, data.library]);
-      setSelectedId(data.library.id);
-      setNewLibName('');
-      setNewLibDesc('');
-      setShowNewLib(false);
-      setSampledQuestions([]);
-      setMsg(`Đã khởi tạo ngân hàng câu hỏi "${data.library.name}".`);
-    }
+    const data = await send({ action: 'create_library', name: newLibName.trim(), description: newLibDesc.trim() });
+    if (!data) return;
+    setSelectedId(data.library.id);
+    setTagFilter('all');
+    setNewLibName('');
+    setNewLibDesc('');
+    setShowNewLib(false);
+    setSampledQuestions([]);
+    setMsg(`Đã tạo ngân hàng câu hỏi "${data.library.name}".`);
   }
 
   async function addQuestion(e: React.FormEvent) {
     e.preventDefault();
-    setErrorMsg('');
-    setMsg('');
-    if (!lib) return;
     if (!qTitle.trim() || !qPrompt.trim()) {
       setErrorMsg('Vui lòng nhập đầy đủ tiêu đề câu hỏi và nội dung đề bài trước khi thêm.');
       return;
     }
-    const res = await fetch('/api/lms/libraries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'add_question',
-        libraryId: lib.id,
-        title: qTitle.trim(),
-        prompt: qPrompt.trim(),
-        tags: qTags,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Không thể thêm câu hỏi.');
+    if (!qChoices[qCorrect]?.trim()) {
+      setErrorMsg('Phương án được đánh dấu là đáp án đúng đang để trống.');
       return;
     }
-    if (data.library) {
-      setLibraries((prev) => prev.map((l) => (l.id === lib.id ? data.library : l)));
-      setQTitle('');
-      setQPrompt('');
-      setMsg('Đã thêm câu hỏi mới vào ngân hàng.');
-    }
+    // Empty rows are left out, so the position of the right answer can change.
+    const filled = qChoices.map((text, i) => ({ text: text.trim(), right: i === qCorrect })).filter((c) => c.text);
+    const data = await send({
+      action: 'add_question',
+      title: qTitle.trim(),
+      prompt: qPrompt.trim(),
+      choices: filled.map((c) => c.text),
+      correctIndex: filled.findIndex((c) => c.right),
+      explanation: qExplanation.trim(),
+      tags: qTags,
+    });
+    if (!data) return;
+    setQTitle('');
+    setQPrompt('');
+    setQChoices(['', '', '', '']);
+    setQCorrect(0);
+    setQExplanation('');
+    setMsg('Đã thêm câu hỏi mới vào ngân hàng.');
   }
 
   async function deleteQuestion(questionId: string, title: string) {
-    setErrorMsg('');
-    setMsg('');
-    if (!lib) return;
-    const res = await fetch('/api/lms/libraries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'delete_question',
-        libraryId: lib.id,
-        questionId,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Không thể xoá câu hỏi.');
-      return;
-    }
-    if (data.library) {
-      setLibraries((prev) => prev.map((l) => (l.id === lib.id ? data.library : l)));
-      setSampledQuestions((prev) => prev.filter((q) => q.id !== questionId));
-      setMsg(`Đã xoá câu hỏi "${title}" khỏi ngân hàng.`);
-    }
+    if (!window.confirm(`Xoá câu hỏi «${title}» khỏi ngân hàng? Thao tác này không hoàn tác được.`)) return;
+    const data = await send({ action: 'delete_question', questionId });
+    if (!data) return;
+    setSampledQuestions((prev) => prev.filter((q) => q.id !== questionId));
+    setMsg(`Đã xoá câu hỏi "${title}" khỏi ngân hàng.`);
   }
 
   async function runTagOp(op: 'clone' | 'rename' | 'delete') {
-    setErrorMsg('');
-    setMsg('');
-    if (!lib) return;
     if (!opTag) {
-      setErrorMsg('Vui lòng chọn một nhãn (Tag) trong danh sách trước khi thực hiện thao tác.');
+      setErrorMsg('Vui lòng chọn một nhãn trong danh sách trước khi thực hiện thao tác.');
       return;
     }
-    if ((op === 'clone' || op === 'rename') && !nextTag.trim()) {
-      setErrorMsg('Vui lòng nhập tên nhãn (Tag) mới để sao chép hoặc đổi tên.');
+    if (op !== 'delete' && !nextTag.trim()) {
+      setErrorMsg('Vui lòng nhập tên nhãn mới để sao chép hoặc đổi tên.');
       return;
     }
-    const res = await fetch('/api/lms/libraries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'manage_tag', libraryId: lib.id, op, tag: opTag, nextTag: nextTag.trim() }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Không thể thực hiện thao tác trên nhãn.');
-      return;
+    if (op === 'delete' && !window.confirm(`Xoá nhãn «${opTag}» khỏi mọi câu hỏi? Các câu hỏi vẫn được giữ.`)) return;
+    const data = await send({ action: 'manage_tag', op, tag: opTag, nextTag: nextTag.trim() });
+    if (!data) return;
+    if (op !== 'clone') {
+      setOpTag('');
+      if (tagFilter === opTag) setTagFilter('all');
     }
-    if (data.library) {
-      setLibraries((prev) => prev.map((l) => (l.id === lib.id ? data.library : l)));
-      if (op === 'delete' || op === 'rename') {
-        setOpTag('');
-        if (tagFilter === opTag) setTagFilter('all');
-      }
-      setNextTag('');
-      const opLabel =
-        op === 'clone' ? 'sao chép nhãn' : op === 'rename' ? 'đổi tên / gộp nhãn' : 'xoá nhãn';
-      setMsg(`Đã ${opLabel} cho "${opTag}" thành công.`);
-    }
+    setNextTag('');
+    const opLabel = op === 'clone' ? 'sao chép nhãn' : op === 'rename' ? 'đổi tên nhãn' : 'xoá nhãn';
+    setMsg(`Đã ${opLabel} "${opTag}".`);
   }
 
   function drawRandomSample() {
@@ -194,41 +178,29 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
   }
 
   async function importMoodle() {
-    setErrorMsg('');
-    setMsg('');
     if (!lib) return;
     if (!moodleXml.trim()) {
-      setErrorMsg(
-        'Vui lòng dán nội dung Moodle XML (hoặc nhấn "Chèn mẫu XML minh hoạ") trước khi chuyển đổi.',
-      );
+      setErrorMsg('Vui lòng dán nội dung Moodle XML (hoặc nhấn "Chèn mẫu XML minh hoạ") trước khi chuyển đổi.');
       return;
     }
-    const res = await fetch('/api/lms/libraries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'import_moodle_xml',
-        libraryId: lib.id,
-        xml: moodleXml,
-        mode: importMode,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Không thể nhập dữ liệu Moodle XML.');
+    if (
+      importMode === 'replace' &&
+      lib.questions.length > 0 &&
+      !window.confirm(`Thay thế toàn bộ ${lib.questions.length} câu hỏi hiện có của «${lib.name}»? Các câu cũ sẽ bị xoá.`)
+    )
       return;
-    }
-    if (data.library) {
-      setLibraries((prev) => prev.map((l) => (l.id === lib.id ? data.library : l)));
-      setMsg(
-        `Đã nhập thành công ${data.importedCount} câu hỏi từ Moodle XML (bỏ qua ${data.skippedCount} mục không tương thích).`,
-      );
-    }
+    const data = await send({ action: 'import_moodle_xml', xml: moodleXml, mode: importMode });
+    if (!data) return;
+    setSampledQuestions([]);
+    setMsg(
+      `Đã nhập ${data.importedCount} câu hỏi từ Moodle XML` +
+        (data.skippedCount ? `, bỏ qua ${data.skippedCount} câu không phải trắc nghiệm một đáp án đúng.` : '.'),
+    );
   }
 
   return (
     <div style={{ display: 'grid', gap: 18 }}>
-      <div className="panel" style={{ display: 'grid', gap: 12, minWidth: 0 }}>
+      <div className="panel" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, minWidth: 0 }}>
         <div className="split" style={{ flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: '1 1 260px' }}>
             <Database size={20} color="#1267d6" />
@@ -319,7 +291,7 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
           {errorMsg}
         </p>
       )}
-      {msg && <p className="notice">{msg}</p>}
+      {msg && <p className="notice" role="status">{msg}</p>}
 
       {!lib ? (
         <div className="panel" style={{ padding: '32px 24px', textAlign: 'center', color: '#475569' }}>
@@ -375,7 +347,7 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
               {sampledQuestions.map((sq, idx) => (
                 <div key={sq.id} style={{ fontSize: '0.84rem', color: '#0c2340' }}>
                   <b>Câu {idx + 1}:</b> {sq.title} —{' '}
-                  <span className="fine">{sq.problem?.promptHtml}</span>
+                  <span className="fine" dangerouslySetInnerHTML={{ __html: sq.problem?.promptHtml || '' }} />
                 </div>
               ))}
             </div>
@@ -415,9 +387,17 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
                   </div>
                 </div>
                 {q.problem && (
-                  <p style={{ fontSize: '0.86rem', color: '#475569', marginTop: 6, overflowWrap: 'anywhere' }}>
-                    {q.problem.promptHtml}
-                  </p>
+                  <div style={{ fontSize: '0.88rem', color: '#475569', marginTop: 6, overflowWrap: 'anywhere' }}>
+                    <div dangerouslySetInnerHTML={{ __html: q.problem.promptHtml }} />
+                    <ol type="A" style={{ paddingLeft: 22, marginTop: 6 }}>
+                      {q.problem.choices?.map((c, i) => (
+                        <li key={i} style={i === q.problem!.correctIndex ? { color: '#166534', fontWeight: 600 } : undefined}>
+                          {c}
+                          {i === q.problem!.correctIndex && ' (đáp án đúng)'}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 )}
               </div>
             ))
@@ -444,6 +424,37 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
               onChange={(e) => setQPrompt(e.target.value)}
               placeholder="Nội dung đề bài..."
             />
+            <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
+              <legend className="fine" style={{ marginBottom: 6 }}>
+                Các phương án. Chọn nút tròn cạnh đáp án đúng.
+              </legend>
+              {qChoices.map((choice, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="radio"
+                    name="dap-an-dung"
+                    aria-label={`Phương án ${i + 1} là đáp án đúng`}
+                    checked={qCorrect === i}
+                    onChange={() => setQCorrect(i)}
+                  />
+                  <input
+                    aria-label={`Phương án ${i + 1}`}
+                    className="text-input"
+                    style={{ flex: 1, minWidth: 0 }}
+                    value={choice}
+                    onChange={(e) => setQChoices((all) => all.map((c, j) => (j === i ? e.target.value : c)))}
+                    placeholder={`Phương án ${String.fromCharCode(65 + i)}`}
+                  />
+                </div>
+              ))}
+            </fieldset>
+            <input
+              aria-label="Lời giải"
+              className="text-input"
+              value={qExplanation}
+              onChange={(e) => setQExplanation(e.target.value)}
+              placeholder="Lời giải (tuỳ chọn)"
+            />
             <input
               aria-label="Nhãn phân loại câu hỏi"
               className="text-input"
@@ -451,13 +462,13 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
               onChange={(e) => setQTags(e.target.value)}
               placeholder="Nhãn phân loại (cách nhau bởi dấu phẩy, VD: de-quy, co-ban)"
             />
-            <button type="submit" className="btn primary" style={{ width: 'fit-content' }}>
+            <button type="submit" className="btn primary" style={{ width: 'fit-content' }} disabled={busy}>
               <Plus size={15} /> Thêm vào ngân hàng
             </button>
           </form>
         </div>
 
-        <aside style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+        <aside style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, minWidth: 0 }}>
           <div className="panel fields" style={{ minWidth: 0 }}>
             <h3>
               <Tag size={15} style={{ verticalAlign: '-2px', marginRight: 5 }} /> Quản lý nhãn chủ đề (Tag)
@@ -530,6 +541,7 @@ export default function LibrariesClient({ initial }: { initial: QuestionLibrary[
               type="button"
               className="btn primary"
               style={{ width: '100%', whiteSpace: 'normal', textAlign: 'center' }}
+              disabled={busy}
               onClick={() => void importMoodle()}
             >
               Chuyển đổi &amp; Nhập câu hỏi

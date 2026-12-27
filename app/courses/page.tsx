@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { Layers, Plus } from 'lucide-react';
 import { isTeacher, lmsStudentIdentity, requireAuthenticatedPage } from '@/lib/auth';
+import { courseCard } from '@/lib/lms-course';
 import { listLMSCourses, listPublishedLMSCourses, listStudentEnrollments } from '@/lib/lms-store';
 import CatalogClient from '@/components/lms/CatalogClient';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 
+export const metadata = { title: 'Khoá học' };
 export const dynamic = 'force-dynamic';
 
 export default async function CoursesCatalogPage({
@@ -18,7 +20,7 @@ export default async function CoursesCatalogPage({
     lmsStudentIdentity(),
     isTeacher(),
   ]);
-  const courses = teacher ? listLMSCourses() : listPublishedLMSCourses();
+  const courses = (teacher ? listLMSCourses() : listPublishedLMSCourses()).map(courseCard);
   const enrolledIds = studentId ? listStudentEnrollments(studentId).map((e) => e.courseId) : [];
   const onlyEnrolled = enrolled === '1';
 
@@ -59,16 +61,16 @@ export default async function CoursesCatalogPage({
               iconPosition="start"
               className="text-[#0b3b66]"
             >
-              <Link href="/teacher/studio">Studio</Link>
+              <Link href="/teacher/studio">Soạn khoá học</Link>
             </GlassButton>
           </div>
         )}
       </section>
 
       <CatalogClient
+        key={onlyEnrolled ? 'enrolled' : 'all'}
         courses={courses}
         enrolledIds={enrolledIds}
-        studentId={studentId}
         initialEnrolledOnly={onlyEnrolled}
         isTeacher={teacher}
         signedIn

@@ -698,52 +698,29 @@ export function fallbackEnglishToVi(rawWord: string): string {
  * so explicit math boundaries are preserved for contiguous-letter splitting (`du` -> `đê u`, `uv` -> `u vê`).
  */
 export function normalizeBilingualCustomSpeech(text: string): string {
-  const expandedMath = text
-    .replace(/\\alpha\b|α/g, ' alpha ')
-    .replace(/\\beta\b|β/g, ' beta ')
-    .replace(/\\gamma\b|γ/g, ' gamma ')
-    .replace(/\\delta\b|[δΔ]/g, ' delta ')
-    .replace(/\\epsilon\b|\\varepsilon\b|ε/g, ' epsilon ')
-    .replace(/\\theta\b|\\vartheta\b|θ/g, ' theta ')
-    .replace(/\\lambda\b|λ/g, ' lambda ')
-    .replace(/\\mu\b|μ/g, ' mu ')
-    .replace(/\\pi\b|π/g, ' pi ')
-    .replace(/\\sigma\b|σ/g, ' sigma ')
-    .replace(/\\Sigma\b|Σ/g, ' tổng sigma ')
-    .replace(/\\omega\b|[ωΩ]/g, ' omega ')
-    .replace(/\bO\(\s*1\s*\)/g, ' O of one ')
-    .replace(/\bO\(\s*n\s*\)/gi, ' O of n ')
-    .replace(/\bO\(\s*log\s*n\s*\)/gi, ' O of log n ')
-    .replace(/\bO\(\s*n\s*log\s*n\s*\)/gi, ' O of n log n ')
-    .replace(/\bO\(\s*n(?:\^2|²)\s*\)/gi, ' O of n squared ')
-    .replace(/\bO\(\s*n(?:\^3|³)\s*\)/gi, ' O of n cubed ')
-    .replace(/\bO\(\s*2\^n\s*\)/gi, ' O of two to the n ')
-    .replace(/<=>|⇔/g, ' tương đương ')
-    .replace(/↦/g, ' ánh xạ sang ')
-    .replace(/=?=>|--?>|→|⇒/g, ' suy ra ')
-    .replace(/<=|≤/g, ' nhỏ hơn hoặc bằng ')
-    .replace(/>=|≥/g, ' lớn hơn hoặc bằng ')
-    .replace(/!=|≠/g, ' khác ')
-    .replace(/≈/g, ' xấp xỉ ')
-    .replace(/∈/g, ' thuộc ')
-    .replace(/∉/g, ' không thuộc ')
-    .replace(/[⊂⊆]/g, ' là tập con của ')
-    .replace(/[⊃⊇]/g, ' chứa ')
-    .replace(/∪/g, ' hợp ')
-    .replace(/∩/g, ' giao ')
-    .replace(/∖/g, ' hiệu ')
-    .replace(/∅/g, ' tập rỗng ')
-    .replace(/∀/g, ' với mọi ')
-    .replace(/∃/g, ' tồn tại ')
-    .replace(/∧/g, ' và ')
-    .replace(/∨/g, ' hoặc ')
-    .replace(/¬/g, ' phủ định ')
-    .replace(/∞/g, ' vô cùng ');
+  // Big-O is read in English. Each one becomes a single private character until the rest is done,
+  // because inside `$...$` the words "O of n" would be spelled out as variables.
+  const bigO: string[] = [];
+  const hold = (spoken: string) => () => {
+    bigO.push(spoken);
+    return ` ${String.fromCharCode(0xe000 + bigO.length - 1)} `;
+  };
+  const log = '\\\\?log(?:_?2)?';
+  const held = [
+    ['1', 'O of one'],
+    ['n', 'O of n'],
+    [`${log}\\s*n`, 'O of log n'],
+    [`n\\s*${log}\\s*n`, 'O of n log n'],
+    ['n(?:\\^2|\\^\\{2\\}|²)', 'O of n squared'],
+    ['n(?:\\^3|\\^\\{3\\}|³)', 'O of n cubed'],
+    ['2(?:\\^n|\\^\\{n\\}|ⁿ)', 'O of two to the n'],
+  ].reduce((s, [inner, spoken]) => s.replace(new RegExp(`\\bO\\(\\s*${inner}\\s*\\)`, 'gi'), hold(spoken)), text);
 
   // Let verbalizeSpecialTokens process `$...$`, `\frac{...}`, `\sqrt{...}`, derivatives, etc. FIRST,
   // then clean any stray LaTeX braces/brackets that weren't inside math blocks.
-  return verbalizeSpecialTokens(expandedMath)
+  return verbalizeSpecialTokens(held)
     .replace(/\\[A-Za-z]+/g, ' ')
+    .replace(/[\ue000-\uefff]/g, (slot) => bigO[slot.charCodeAt(0) - 0xe000] ?? ' ')
     .replace(/[{}[\]]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

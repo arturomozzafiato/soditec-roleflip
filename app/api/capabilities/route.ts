@@ -1,6 +1,7 @@
 import { customVoiceConfigured, vbeeListening } from '@/lib/vbee';
 import { localSpeechAvailable } from '@/lib/local-speech';
 import { geminiLectureConfigured } from '@/lib/google-transcript';
+import { videoLimitMb } from '@/lib/ingest';
 
 export const dynamic = 'force-dynamic';
 export async function GET() {
@@ -22,5 +23,6 @@ export async function GET() {
     tts,
     gemini,
     ollama: !!process.env.OLLAMA_MODEL,
+    videoLimitMb,
   });
 }

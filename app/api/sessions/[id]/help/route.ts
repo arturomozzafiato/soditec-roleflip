@@ -1,6 +1,6 @@
 import { guardAiCall } from '@/lib/ai-guard';
-import { requireLearner } from '@/lib/auth';
-import { field, body, route, type Context } from '@/lib/http';
+import { currentUser, requireLearner } from '@/lib/auth';
+import { field, body, publicMessage, route, type Context } from '@/lib/http';
 import { formatServerTimingHeader, recordLatencyEvent } from '@/lib/latency-telemetry';
 import { AppError, getLesson, getSession } from '@/lib/store';
 import { grantHelpAudio } from '@/lib/help-audio';
@@ -10,7 +10,8 @@ import { splitFastSpokenClauses } from '@/lib/fein-global-ticket';
 
 export async function POST(req: Request, { params }: Context) {
   try {
-    const session = getSession((await params).id, await requireLearner());
+    const [owner, user] = await Promise.all([requireLearner(), currentUser()]);
+    const session = getSession((await params).id, owner, user?.id);
     const data = await body(req),
       lesson = getLesson(session.lessonId);
     if (typeof data.at !== 'number' || !Number.isFinite(data.at) || data.at < 0)
@@ -122,7 +123,7 @@ export async function POST(req: Request, { params }: Context) {
         } catch (err) {
           sendLine({
             type: 'error',
-            error: err instanceof Error ? err.message : 'Chưa nhận được phản hồi.',
+            error: publicMessage(err, 'Chưa nhận được phản hồi. Hãy hỏi lại nhé.'),
           });
         } finally {
           if (!closed) {

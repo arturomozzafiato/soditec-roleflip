@@ -23,6 +23,7 @@ import Logout from '@/components/Logout';
 import TeacherNav from '@/components/lms/TeacherNav';
 import TeacherRecentReports from '@/components/TeacherRecentReports';
 
+export const metadata = { title: 'Phòng giảng viên' };
 export const dynamic = 'force-dynamic';
 
 export default async function Teacher() {

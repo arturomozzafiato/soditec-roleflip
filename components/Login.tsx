@@ -86,7 +86,7 @@ export default function Login({
     <main className="shell studio-login">
       <section className="studio-login-cover">
         <span className="studio-kicker">
-          <GraduationCap size={17} /> RoleFlip Studio
+          <GraduationCap size={17} /> Phòng giảng viên
         </span>
         <h1>
           Phòng
@@ -94,7 +94,7 @@ export default function Login({
           giảng viên
         </h1>
         <p>
-          Tải đề cương PDF để AI tự tạo khoá học bảng trắng có minh hoạ, quản lý lớp trên Studio và xem
+          Tải đề cương PDF để AI tự tạo khoá học bảng trắng có minh hoạ, quản lý lớp và xem
           báo cáo chi tiết từng sinh viên.
         </p>
         <div className="login-lesson">

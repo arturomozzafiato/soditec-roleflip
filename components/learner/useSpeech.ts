@@ -12,6 +12,7 @@ import {
   markFeinGpuVerifiedAwake,
   useFeinGpuWakeState,
 } from '@/lib/use-fein-gpu-wake';
+import { deadline, onPlaybackStarted, playClip, voicePlayer } from '@/lib/voice-player';
 import { useEffect, useRef, useState } from 'react';
 import { startVBeeStream } from './vbee-stream';
 
@@ -81,9 +82,6 @@ export function useSpeech(
   const [speaking, setSpeaking] = useState(false);
   const [level, setLevel] = useState(0);
   const [activeAudio, setActiveAudio] = useState<HTMLAudioElement | null>(null);
-  const outputContext = useRef<AudioContext | null>(null);
-  const outputFrame = useRef(0);
-  const doneSpeaking = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState('');
   const active = useRef<Recognition | MediaRecorder | null>(null);
   const tracks = useRef<MediaStream | null>(null);
@@ -91,8 +89,6 @@ export function useSpeech(
   const liveRequest = useRef<AbortController | null>(null);
   const upload = useRef<AbortController | null>(null);
   const outputRequest = useRef<AbortController | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const audioURL = useRef('');
   const timer = useRef<number | undefined>(undefined);
   const silenceTimer = useRef<number | undefined>(undefined);
   const prosodyMonitor = useRef<MicProsodyMonitor | null>(null);
@@ -115,24 +111,14 @@ export function useSpeech(
     tracks.current = null;
   }
   function silence() {
-    const done = doneSpeaking.current;
-    doneSpeaking.current = null;
-    done?.();
-    cancelAnimationFrame(outputFrame.current);
-    const context = outputContext.current;
-    outputContext.current = null;
-    if (context && context.state !== 'closed') void context.close().catch(() => {});
     setSpeaking(false);
     setLevel(0);
     outputRequest.current?.abort();
     outputRequest.current = null;
-    audio.current?.pause();
-    audio.current = null;
     setActiveAudio(null);
-    if (audioURL.current) URL.revokeObjectURL(audioURL.current);
-    audioURL.current = '';
   }
-  function cancel() {
+  /** Drops the recording. Nothing said so far is delivered. */
+  function cancelInput() {
     generation.current += 1;
     liveRequest.current?.abort();
     liveRequest.current = null;
@@ -146,7 +132,16 @@ export function useSpeech(
     else if (input && input.state !== 'inactive') input.stop();
     closeTracks();
     busy.current = false;
+  }
+  function cancel() {
+    cancelInput();
     silence();
+  }
+  function dropMic() {
+    if (!busy.current) return;
+    cancelInput();
+    setPhase('idle');
+    setHeard('');
   }
 
   useEffect(() => {
@@ -156,68 +151,37 @@ export function useSpeech(
     return cancel;
   }, [mode]);
 
-  function animateOutput(player: HTMLAudioElement) {
-    if (typeof AudioContext === 'undefined') return;
-    try {
-      const context = new AudioContext();
-      outputContext.current = context;
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 512;
-      context.createMediaElementSource(player).connect(analyser);
-      analyser.connect(context.destination);
-      void context.resume().catch(() => {});
-      const data = new Uint8Array(analyser.fftSize);
-      let previous = 0, lastFrame = 0;
-      const tick = (now: number) => {
-        if (outputContext.current !== context) return;
-        if (now - lastFrame >= 50) {
-          analyser.getByteTimeDomainData(data);
-          let energy = 0;
-          for (const value of data) energy += ((value - 128) / 128) ** 2;
-          previous = previous * 0.35 + Math.min(12, Math.sqrt(energy / data.length) * 54) * 0.65;
-          setLevel(Math.round(previous));
-          lastFrame = now;
-        }
-        outputFrame.current = requestAnimationFrame(tick);
-      };
-      outputFrame.current = requestAnimationFrame(tick);
-    } catch { /* Native media playback remains available. */ }
-  }
-  async function speak(text: string, helpTicket?: string, skipFirstClause = false) {
-    if (mode !== 'voice') return;
+  // Replaying the lecture while the microphone is open would hand in the lecturer's words as the answer.
+  useEffect(
+    () =>
+      onPlaybackStarted(() => {
+        cancel();
+        setPhase('idle');
+        setHeard('');
+      }),
+    [],
+  );
+
+  /** Resolves true only when the learner heard everything. `lead` is the opening that was already spoken. */
+  async function speak(text: string, helpTicket?: string, lead = ''): Promise<boolean> {
+    if (mode !== 'voice') return false;
     cancel();
     setPhase('idle');
-    if (services.ttsEngine !== 'custom') return;
+    if (services.ttsEngine !== 'custom') return false;
+    const whole = text.replace(/\s+/g, ' ').trim();
+    const opening = lead.replace(/\s+/g, ' ').trim();
+    const clauses = splitIntoStreamingClauses(
+      opening && whole.startsWith(opening) ? whole.slice(opening.length) : whole,
+    );
+    if (!clauses.length) return true;
     const controller = new AbortController();
     outputRequest.current = controller;
     setSpeaking(true);
     try {
-      const playPreloaded = async ({ player, blobUrl }: { player: HTMLAudioElement; blobUrl: string }) => {
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(blobUrl);
-          return;
-        }
-        if (audioURL.current) URL.revokeObjectURL(audioURL.current);
-        audioURL.current = blobUrl;
-        audio.current = player;
-        setActiveAudio(player);
-        setLevel(8);
-        await new Promise<void>((resolve, reject) => {
-          doneSpeaking.current = resolve;
-          player.onended = () => resolve();
-          player.onerror = () => reject(new Error());
-          void player.play().catch(reject);
-        });
-      };
-
       await ensureFeinGpuAwake();
-      if (controller.signal.aborted) return;
-      // Pipelined Full-Sentence Streaming: synthesize Sentence 1 and pre-decode Sentence 2+ in parallel!
-      const allClauses = splitIntoStreamingClauses(text);
-      const clauses = skipFirstClause && allClauses.length > 1 ? allClauses.slice(1) : allClauses;
-      const fetchClausePlayer = async (
-        clause: string,
-      ): Promise<{ player: HTMLAudioElement; blobUrl: string } | null> => {
+      if (controller.signal.aborted) return false;
+      // The next sentence is fetched while the current one is being spoken.
+      const fetchClause = async (clause: string): Promise<Blob | null> => {
         const cKey = `linh|${clause}`;
         let blob = ttsBlobCache.current.get(cKey) || null;
         if (!blob) {
@@ -227,11 +191,11 @@ export function useSpeech(
             body: JSON.stringify({
               sessionId,
               text,
-              ...(allClauses.length > 1 ? { clause } : {}),
+              ...(clause !== whole ? { clause } : {}),
               helpTicket,
               stream: false,
             }),
-            signal: controller.signal,
+            signal: deadline(60_000, controller.signal),
           });
           if (!response.ok) return null;
           markFeinGpuVerifiedAwake();
@@ -243,34 +207,27 @@ export function useSpeech(
           }
           ttsBlobCache.current.set(cKey, blob);
         }
-        const blobUrl = URL.createObjectURL(blob);
-        const player = new Audio(blobUrl);
-        player.preload = 'auto';
-        try {
-          player.load();
-        } catch {
-          // ignore
-        }
-        return { player, blobUrl };
+        return blob;
       };
 
-      let nextPromise: Promise<{ player: HTMLAudioElement; blobUrl: string } | null> | null = clauses[0]
-        ? fetchClausePlayer(clauses[0])
-        : null;
-
+      let next: Promise<Blob | null> = fetchClause(clauses[0]).catch(() => null);
       for (let idx = 0; idx < clauses.length; idx++) {
-        const currentItem = await nextPromise;
-        if (controller.signal.aborted) {
-          if (currentItem) URL.revokeObjectURL(currentItem.blobUrl);
-          return;
-        }
-        nextPromise = idx + 1 < clauses.length ? fetchClausePlayer(clauses[idx + 1]) : null;
-
-        if (!currentItem) throw new Error();
-        await playPreloaded(currentItem);
+        const blob = await next;
+        if (controller.signal.aborted) return false;
+        if (idx + 1 < clauses.length) next = fetchClause(clauses[idx + 1]).catch(() => null);
+        if (!blob) throw new Error();
+        setActiveAudio(voicePlayer());
+        setLevel(8);
+        const url = URL.createObjectURL(blob);
+        const played = await playClip(url, controller.signal);
+        URL.revokeObjectURL(url);
+        if (controller.signal.aborted) return false;
+        if (!played) throw new Error();
       }
+      return true;
     } catch {
       if (!controller.signal.aborted) setNotice('Chưa phát được giọng đọc. Bạn có thể đọc lời Fein hoặc nhấn Nghe lại.');
+      return false;
     } finally {
       if (outputRequest.current === controller) silence();
     }
@@ -328,7 +285,9 @@ export function useSpeech(
   }
 
   async function start() {
-    if (mode === 'chat' || busy.current || outputRequest.current) return;
+    if (mode === 'chat' || busy.current) return;
+    // The learner wants to speak, so Fein stops talking.
+    silence();
     busy.current = true;
     const token = ++generation.current;
     const current = () => generation.current === token;
@@ -336,10 +295,7 @@ export function useSpeech(
     if (services.ttsEngine === 'custom' && getFeinGpuWakeSnapshot().powerState !== 'awake') {
       setNotice('🌅 Sâu Fein đang thức dậy, vui lòng chờ giây lát trước khi nói…');
       await ensureFeinGpuAwake();
-      if (!current()) {
-        busy.current = false;
-        return;
-      }
+      if (!current()) return;
       setNotice('');
     } else if (services.ttsEngine === 'custom') {
       void ensureFeinGpuAwake();
@@ -349,6 +305,7 @@ export function useSpeech(
       clearTimeout(timer.current);
       active.current = null;
       busy.current = false;
+      closeTracks();
       setPhase('idle');
       setHeard('');
     };
@@ -409,13 +366,16 @@ export function useSpeech(
         let committed = false;
         let failed = false;
         // Start passive pitch & energy contour monitor so monotone hesitation hums ("ờờờ...") extend wait automatically
-        void startMicProsodyMonitor().then((mon) => {
-          if (!current() || committed || failed) {
-            mon.stop();
-            return;
-          }
-          prosodyMonitor.current = mon;
-        });
+        // On phones a second microphone stream cuts off the browser's own recognition.
+        if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+          void startMicProsodyMonitor().then((mon) => {
+            if (!current() || committed || failed) {
+              mon.stop();
+              return;
+            }
+            prosodyMonitor.current = mon;
+          });
+        }
         active.current = recognition;
         recognition.lang = 'vi-VN';
         recognition.continuous = true;
@@ -470,7 +430,7 @@ export function useSpeech(
             );
           } else if (event.error === 'not-allowed') {
             setNotice(
-              'Mic chưa được cấp quyền. Bạn có thể cho phép trình duyệt dùng mic hoặc chuyển sang Chat.',
+              'Mic chưa được cấp quyền. Bạn có thể cho phép trình duyệt dùng mic hoặc chuyển sang «Nhập chữ».',
             );
           } else {
             setNotice('Fein chưa nhận được lời nói. Hãy thử lại hoặc nhập câu trả lời.');
@@ -493,7 +453,7 @@ export function useSpeech(
           'Thiết bị chưa có dịch vụ nhận dạng tiếng Việt khả dụng. Bạn có thể nhập câu trả lời.',
         );
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        throw new Error('Trình duyệt này chưa hỗ trợ thu âm. Bạn có thể chuyển sang Chat.');
+        throw new Error('Trình duyệt này chưa hỗ trợ thu âm. Bạn có thể chuyển sang «Nhập chữ».');
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!current()) {
@@ -563,7 +523,7 @@ export function useSpeech(
         if (!current()) return;
         cancel();
         setPhase('idle');
-        setNotice('Thu âm bị gián đoạn. Hãy thử lại hoặc chuyển sang Chat.');
+        setNotice('Thu âm bị gián đoạn. Hãy thử lại hoặc chuyển sang «Nhập chữ».');
       };
       recorder.start();
       stopAfterSilence(stream);
@@ -578,7 +538,7 @@ export function useSpeech(
       done();
       setNotice(
         error instanceof Error && error.name === 'NotAllowedError'
-          ? 'Mic chưa được cấp quyền. Hãy bật quyền mic hoặc chuyển sang Chat.'
+          ? 'Mic chưa được cấp quyền. Hãy bật quyền mic hoặc chuyển sang «Nhập chữ».'
           : error instanceof Error
             ? error.message
             : 'Không mở được mic.',
@@ -631,5 +591,6 @@ export function useSpeech(
     prefetch,
     start,
     stop,
+    dropMic,
   };
 }

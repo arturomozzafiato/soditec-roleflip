@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Captions, CornerDownLeft } from 'lucide-react';
+import { Captions, ChevronDown, CornerDownLeft } from 'lucide-react';
 import { stamp, type Checkpoint } from '@/lib/types';
 
 type Cue = { start: number; end: number; text: string };
@@ -35,14 +35,14 @@ export function LessonTranscript({ url, at, checkpoints, seek }: {
   }, [url]);
   return (
     <details className="rf-caption-panel">
-      <summary><Captions size={19} /> Transcript bài giảng <span aria-hidden="true">⌄</span></summary>
+      <summary><Captions size={19} /> Lời giảng <span aria-hidden="true"><ChevronDown size={18} /></span></summary>
       {segments.length ? <ol>{segments.map((seg,i) => {
         const cp = checkpoints.find(p => p.at > seg.start && p.at <= seg.end);
         return <li key={i} className={at >= seg.start && at < seg.end ? 'current' : ''}>
           <button type="button" onClick={() => seek(seg.start)} aria-label={'Phát từ ' + stamp(seg.start)}>{stamp(seg.start)}</button>
           <div>{seg.text}{cp && <small><CornerDownLeft size={12}/> {cp.title}</small>}</div>
         </li>;
-      })}</ol> : <p>{available ? 'Chưa có đoạn transcript.' : 'Không tải được transcript bài giảng.'}</p>}
+      })}</ol> : <p>{available ? 'Bài này chưa có lời giảng dạng chữ.' : 'Không tải được lời giảng.'}</p>}
     </details>
   );
 }

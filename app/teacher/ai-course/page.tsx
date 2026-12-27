@@ -6,6 +6,7 @@ import Login from '@/components/Login';
 import TeacherNav from '@/components/lms/TeacherNav';
 import AiCourseStudioClient from '@/components/lms/AiCourseStudioClient';
 
+export const metadata = { title: 'Tạo khoá học từ PDF' };
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherAiCoursePage() {

@@ -8,8 +8,9 @@ import {
 import Login from '@/components/Login';
 import TeacherNav from '@/components/lms/TeacherNav';
 import TeacherPersonalVoiceStudio from '@/components/lms/TeacherPersonalVoiceStudio';
-import VoiceStudioClient from '@/components/lms/VoiceStudioClient';
+import AdminVoiceStudioPanel from '@/components/lms/AdminVoiceStudioPanel';
 
+export const metadata = { title: 'Phòng thu giọng AI' };
 export const dynamic = 'force-dynamic';
 
 export default async function TeacherVoiceStudioPage() {
@@ -46,16 +47,7 @@ export default async function TeacherVoiceStudioPage() {
         prompts={TEACHER_QUICK_VOICE_PROMPTS}
       />
 
-      {admin && (
-        <details className="panel" style={{ marginTop: 24, padding: '14px 18px' }}>
-          <summary style={{ cursor: 'pointer', fontWeight: 700, color: '#0b3b66' }}>
-            Phòng thu 4 giọng hệ thống Fein (Quản trị viên)
-          </summary>
-          <div style={{ marginTop: 14 }}>
-            <VoiceStudioClient initialVoiceId={adminProfileId || DEFAULT_VOICE_STUDIO_ID} />
-          </div>
-        </details>
-      )}
+      {admin && <AdminVoiceStudioPanel initialVoiceId={adminProfileId || DEFAULT_VOICE_STUDIO_ID} />}
     </main>
   );
 }

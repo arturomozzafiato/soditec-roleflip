@@ -1,19 +1,30 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { renameSync, rmSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { constants, type DatabaseSync, type Session } from 'node:sqlite';
 import { getR2Config, r2PresignedGetUrl, r2PutObject, r2UploadObject, R2PreconditionError } from './cloud-storage';
 import { AppError, closeDbForRestore, db, getDataDirectory, setSnapshotRestorePending } from './store';
 
 const DEFAULT_SNAPSHOT_KEY = 'state/roleflip.sqlite.enc';
 const MAGIC = Buffer.from('RFDB1', 'ascii');
 
+const QUIET_MS = 2_000;
+const MAX_WAIT_MS = 6_000;
+const RETRY_MS = 15_000;
+
+/** Records the writes made since the last upload, so they can be replayed onto another server's snapshot. */
+type WriteTracker = { connection: DatabaseSync; session: Session; syncedChanges: number };
+
 type DbCloudSyncGlobalState = {
   syncTimer: ReturnType<typeof setTimeout> | null;
+  waitingSince: number | null;
   activeSyncPromise: Promise<boolean> | null;
-  queuedAnotherSync: boolean;
+  nextSyncPromise: Promise<boolean> | null;
   restorePromise: Promise<void> | null;
   snapshotEtag?: string | null;
-  snapshotConflict?: boolean;
+  tracker?: WriteTracker;
+  pendingChangesets: Uint8Array[];
   backupDate?: string;
   purgeDone: boolean;
   purgePromise: Promise<void> | null;
@@ -21,9 +32,11 @@ type DbCloudSyncGlobalState = {
 const gSync = globalThis as typeof globalThis & { __rfDbCloudSync?: DbCloudSyncGlobalState };
 const syncState: DbCloudSyncGlobalState = (gSync.__rfDbCloudSync ??= {
   syncTimer: null,
+  waitingSince: null,
   activeSyncPromise: null,
-  queuedAnotherSync: false,
+  nextSyncPromise: null,
   restorePromise: null,
+  pendingChangesets: [],
   purgeDone: false,
   purgePromise: null,
 });
@@ -73,19 +86,38 @@ function decryptSqlite(blob: Buffer, key: Buffer): Buffer | null {
 /** Restores the authoritative snapshot before serving requests or starting course workers. */
 export async function restoreDatabaseFromR2IfNeeded(): Promise<void> {
   if (!databaseCloudSyncEnabled()) return;
-  if (syncState.snapshotConflict) {
-    throw new AppError('Dữ liệu khóa học vừa thay đổi trên máy chủ khác. Vui lòng thử lại sau.', 503);
-  }
   if (syncState.snapshotEtag === undefined && !syncState.restorePromise) {
     setSnapshotRestorePending(true);
     syncState.restorePromise = restoreSnapshot()
-      .then(() => setSnapshotRestorePending(false))
+      .then(() => {
+        setSnapshotRestorePending(false);
+        writeTracker();
+      })
       .finally(() => {
         syncState.restorePromise = null;
       });
   }
   if (syncState.restorePromise) await syncState.restorePromise;
   await ensureAdminAccountExists();
+}
+
+type RemoteSnapshot = { plain: Buffer; etag: string };
+
+/** Returns null only when storage answered that the snapshot does not exist. */
+async function downloadSnapshot(key: Buffer, url: string): Promise<RemoteSnapshot | null> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000), cache: 'no-store' });
+  if (!res.ok) {
+    await res.body?.cancel();
+    if (res.status === 404) return null;
+    throw new Error(`Snapshot GET returned ${res.status}`);
+  }
+  const etag = res.headers.get('etag');
+  if (!etag) throw new Error('Snapshot has no ETag');
+  const plain = decryptSqlite(Buffer.from(await res.arrayBuffer()), key);
+  if (!plain?.subarray(0, 16).equals(Buffer.from('SQLite format 3\0', 'ascii'))) {
+    throw new Error('Snapshot is not a SQLite database');
+  }
+  return { plain, etag };
 }
 
 async function restoreSnapshot(): Promise<void> {
@@ -101,30 +133,20 @@ async function restoreSnapshot(): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 500));
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(8_000), cache: 'no-store' });
-      if (res.status === 404 && process.env.ROLEFLIP_R2_DB_ALLOW_EMPTY === '1') {
-        await res.body?.cancel();
+      const remote = await downloadSnapshot(key, url);
+      if (!remote) {
+        if (process.env.ROLEFLIP_R2_DB_ALLOW_EMPTY !== '1') throw new Error('Snapshot GET returned 404');
         syncState.snapshotEtag = null;
         return;
       }
-      if (!res.ok) {
-        await res.body?.cancel();
-        throw new Error(`Snapshot GET returned ${res.status}`);
-      }
-      const etag = res.headers.get('etag');
-      if (!etag) throw new Error('Snapshot has no ETag');
-      const plain = decryptSqlite(Buffer.from(await res.arrayBuffer()), key);
-      if (!plain?.subarray(0, 16).equals(Buffer.from('SQLite format 3\0', 'ascii'))) {
-        throw new Error('Snapshot is not a SQLite database');
-      }
       await mkdir(dir, { recursive: true });
-      await writeFile(temporary, plain, { mode: 0o600 });
+      await writeFile(temporary, remote.plain, { mode: 0o600 });
       closeDbForRestore();
       await rm(target + '-wal', { force: true });
       await rm(target + '-shm', { force: true });
       await rename(temporary, target);
-      syncState.snapshotEtag = etag;
-      console.log(`[db-cloud-sync] Restored encrypted SQLite snapshot (${plain.byteLength} bytes) from R2.`);
+      syncState.snapshotEtag = remote.etag;
+      console.log(`[db-cloud-sync] Restored encrypted SQLite snapshot (${remote.plain.byteLength} bytes) from R2.`);
       return;
     } catch (err) {
       console.warn(`[db-cloud-sync] Cold-start restore attempt ${attempt + 1}/3 failed:`, err);
@@ -133,6 +155,123 @@ async function restoreSnapshot(): Promise<void> {
     }
   }
   throw new AppError('Kho dữ liệu khóa học tạm thời chưa sẵn sàng. Vui lòng thử lại sau.', 503);
+}
+
+function totalChanges(connection: DatabaseSync): number {
+  return Number(connection.prepare('SELECT total_changes() AS n').get()?.n ?? 0);
+}
+
+function writeTracker(): WriteTracker {
+  const connection = db();
+  if (syncState.tracker?.connection !== connection) {
+    syncState.tracker = { connection, session: connection.createSession(), syncedChanges: 0 };
+  }
+  return syncState.tracker;
+}
+
+/** Moves what was recorded so far into the pending list and starts a new recording. */
+function rotateTracker(tracker: WriteTracker): void {
+  const changeset = tracker.session.changeset();
+  tracker.session.close();
+  if (changeset.byteLength) syncState.pendingChangesets.push(changeset);
+  tracker.session = tracker.connection.createSession();
+}
+
+function hasUnsyncedWrites(): boolean {
+  if (syncState.snapshotEtag === null || syncState.pendingChangesets.length > 0) return true;
+  const tracker = writeTracker();
+  return totalChanges(tracker.connection) !== tracker.syncedChanges;
+}
+
+/** Call after any request: whatever it wrote reaches the cloud, even when the writer forgot to ask. */
+export function noteDatabaseWrites(): void {
+  if (!databaseCloudSyncEnabled() || syncState.snapshotEtag === undefined || syncState.restorePromise) return;
+  if (!syncState.syncTimer && hasUnsyncedWrites()) scheduleDatabaseCloudSync();
+}
+
+/** Brings tables and columns that only exist locally into a snapshot written by an older version. */
+function alignSchema(target: DatabaseSync, objects: SchemaObject[]): void {
+  const present = new Set(target.prepare('SELECT name FROM sqlite_master').all().map((row) => String(row.name)));
+  for (const object of objects) {
+    if (!present.has(object.name)) {
+      target.exec(object.sql);
+      continue;
+    }
+    if (object.type !== 'table') continue;
+    const table = object.name.replace(/"/g, '""');
+    const existing = new Set(target.prepare(`PRAGMA table_info("${table}")`).all().map((row) => String(row.name)));
+    for (const column of object.columns) {
+      if (existing.has(column.name)) continue;
+      const fallback = column.dflt_value === null ? '' : ` DEFAULT ${column.dflt_value}`;
+      const required = column.notnull && fallback ? ' NOT NULL' : '';
+      target.exec(`ALTER TABLE "${table}" ADD COLUMN "${column.name.replace(/"/g, '""')}" ${column.type}${required}${fallback}`);
+    }
+  }
+}
+
+type SchemaObject = {
+  type: string;
+  name: string;
+  sql: string;
+  columns: Array<{ name: string; type: string; notnull: number; dflt_value: string | null }>;
+};
+
+function readSchema(source: DatabaseSync): SchemaObject[] {
+  const rows = source
+    .prepare(
+      "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type = 'table' DESC",
+    )
+    .all() as Array<{ type: string; name: string; sql: string }>;
+  return rows.map((row) => ({
+    ...row,
+    columns:
+      row.type === 'table'
+        ? (source.prepare(`PRAGMA table_info("${row.name.replace(/"/g, '""')}")`).all() as SchemaObject['columns'])
+        : [],
+  }));
+}
+
+/**
+ * Another server saved first, which happens on every rollout. Take its snapshot and replay the writes
+ * made here on top. Rows changed on both sides keep the local version.
+ */
+async function mergeRemoteSnapshot(key: Buffer): Promise<void> {
+  const url = r2PresignedGetUrl(snapshotKey(), 300, { direct: true });
+  if (!url) throw new Error('Snapshot credentials are missing');
+  const remote = await downloadSnapshot(key, url);
+  if (!remote) {
+    // The object is gone, so the copy on this server is the most complete one left.
+    syncState.snapshotEtag = null;
+    return;
+  }
+  const target = path.join(getDataDirectory(), 'roleflip.sqlite');
+  const temporary = path.join(getDataDirectory(), `roleflip-merge-${process.pid}.sqlite`);
+  try {
+    await writeFile(temporary, remote.plain, { mode: 0o600 });
+    // Synchronous from here on: no request may write between reading the changes and replaying them.
+    const local = writeTracker();
+    rotateTracker(local);
+    const schema = readSchema(local.connection);
+    closeDbForRestore();
+    syncState.tracker = undefined;
+    rmSync(target + '-wal', { force: true });
+    rmSync(target + '-shm', { force: true });
+    renameSync(temporary, target);
+    const merged = db();
+    alignSchema(merged, schema);
+    for (const changeset of syncState.pendingChangesets) {
+      merged.applyChangeset(changeset, {
+        onConflict: (kind) =>
+          kind === constants.SQLITE_CHANGESET_DATA || kind === constants.SQLITE_CHANGESET_CONFLICT
+            ? constants.SQLITE_CHANGESET_REPLACE
+            : constants.SQLITE_CHANGESET_OMIT,
+      });
+    }
+    writeTracker();
+    syncState.snapshotEtag = remote.etag;
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
 }
 
 async function ensureAdminAccountExists(): Promise<void> {
@@ -195,16 +334,24 @@ async function ensureAdminAccountExists(): Promise<void> {
 }
 
 /**
- * Debounced non-blocking background AES-256-GCM snapshot of `roleflip.sqlite` to Cloudflare R2
- * so accounts, enrollments, AI courses, and personal reports survive serverless scale-to-zero.
+ * Debounced background AES-256-GCM snapshot of `roleflip.sqlite` to Cloudflare R2, so accounts, enrollments,
+ * AI courses and personal reports survive serverless scale-to-zero. Steady traffic cannot postpone it forever.
  */
 export function scheduleDatabaseCloudSync(): void {
   if (!databaseCloudSyncEnabled()) return;
+  const now = Date.now();
+  syncState.waitingSince ??= now;
+  startSyncTimer(Math.max(0, Math.min(QUIET_MS, syncState.waitingSince + MAX_WAIT_MS - now)));
+}
+
+function startSyncTimer(delay: number): void {
   if (syncState.syncTimer) clearTimeout(syncState.syncTimer);
   syncState.syncTimer = setTimeout(() => {
     syncState.syncTimer = null;
     void flushDatabaseCloudSyncNow();
-  }, 2000);
+  }, delay);
+  // A pending save must not keep a script or test process alive.
+  syncState.syncTimer.unref?.();
 }
 
 /**
@@ -227,47 +374,81 @@ export async function flushDatabaseCloudSyncNow(required = false): Promise<void>
     clearTimeout(syncState.syncTimer);
     syncState.syncTimer = null;
   }
-  if (syncState.activeSyncPromise) {
-    syncState.queuedAnotherSync = true;
-    if (!(await syncState.activeSyncPromise) && required) throw new CloudSnapshotError('Cloud snapshot upload failed');
-    return;
-  }
-  syncState.activeSyncPromise = (async () => {
-    let saved: boolean;
-    do {
-      syncState.queuedAnotherSync = false;
-      saved = await pushSnapshotOnce();
-    } while (syncState.queuedAnotherSync);
-    return saved;
-  })().finally(() => {
-    syncState.activeSyncPromise = null;
+  syncState.waitingSince = null;
+  if (!(await requestSync()) && required) throw new CloudSnapshotError('Cloud snapshot upload failed');
+}
+
+function requestSync(): Promise<boolean> {
+  if (syncState.nextSyncPromise) return syncState.nextSyncPromise;
+  if (!syncState.activeSyncPromise) return startSync();
+  // Everyone who writes during an upload shares the single upload that follows it.
+  syncState.nextSyncPromise = syncState.activeSyncPromise.then(() => {
+    syncState.nextSyncPromise = null;
+    return startSync();
   });
-  if (!(await syncState.activeSyncPromise) && required) throw new CloudSnapshotError('Cloud snapshot upload failed');
+  return syncState.nextSyncPromise;
+}
+
+function startSync(): Promise<boolean> {
+  const run = pushSnapshotOnce().then((saved) => {
+    syncState.activeSyncPromise = null;
+    if (!saved && !syncState.syncTimer) startSyncTimer(RETRY_MS);
+    return saved;
+  });
+  syncState.activeSyncPromise = run;
+  return run;
+}
+
+/** Saves the last writes when Cloud Run stops this instance. Needs NEXT_MANUAL_SIG_HANDLE=1. */
+export function flushDatabaseOnShutdown(): void {
+  if (!databaseCloudSyncEnabled() || process.env.NEXT_MANUAL_SIG_HANDLE !== '1') return;
+  process.once('SIGTERM', () => {
+    const exit = () => process.exit(0);
+    // Cloud Run kills the process ten seconds after SIGTERM.
+    setTimeout(exit, 9_000);
+    flushDatabaseCloudSyncNow().then(exit, exit);
+  });
 }
 
 async function pushSnapshotOnce(): Promise<boolean> {
   const key = encryptionKey();
-  if (!getR2Config() || !key || syncState.snapshotConflict) return false;
-  const objectKey = snapshotKey();
-  const dir = getDataDirectory();
-  const snapshotPath = path.resolve(dir, `roleflip-snapshot-${process.pid}.sqlite`);
+  if (!getR2Config() || !key) return false;
   try {
     await restoreDatabaseFromR2IfNeeded();
-    const expectedEtag = syncState.snapshotEtag;
-    if (expectedEtag === undefined) return false;
-    await rm(snapshotPath, { force: true });
-    const escaped = snapshotPath.replace(/'/g, "''");
-    db().exec(`VACUUM INTO '${escaped}'`);
-    const encrypted = encryptSqlite(await readFile(snapshotPath), key);
-    const writeId = randomUUID();
-    const etag = await writeSnapshot(objectKey, encrypted, expectedEtag, writeId);
-    syncState.snapshotEtag = etag;
-    await backupSnapshot(objectKey, encrypted);
-    return true;
+    for (let attempt = 1; ; attempt++) {
+      if (!hasUnsyncedWrites()) return true;
+      try {
+        await uploadSnapshot(key);
+        return true;
+      } catch (err) {
+        if (!(err instanceof R2PreconditionError) || attempt === 4) throw err;
+        console.warn('[db-cloud-sync] Another server saved first. Merging its snapshot.');
+        await mergeRemoteSnapshot(key);
+      }
+    }
   } catch (err) {
-    if (err instanceof R2PreconditionError) syncState.snapshotConflict = true;
     console.warn('[db-cloud-sync] Snapshot upload failed:', err);
     return false;
+  }
+}
+
+async function uploadSnapshot(key: Buffer): Promise<void> {
+  const objectKey = snapshotKey();
+  const snapshotPath = path.resolve(getDataDirectory(), `roleflip-snapshot-${process.pid}.sqlite`);
+  try {
+    await rm(snapshotPath, { force: true });
+    // Synchronous until the recording restarts: the file and the list of covered writes must match.
+    const tracker = writeTracker();
+    tracker.connection.exec(`VACUUM INTO '${snapshotPath.replace(/'/g, "''")}'`);
+    const changes = totalChanges(tracker.connection);
+    rotateTracker(tracker);
+    const covered = syncState.pendingChangesets.length;
+
+    const encrypted = encryptSqlite(await readFile(snapshotPath), key);
+    syncState.snapshotEtag = await writeSnapshot(objectKey, encrypted, syncState.snapshotEtag ?? null, randomUUID());
+    syncState.pendingChangesets.splice(0, covered);
+    tracker.syncedChanges = changes;
+    await backupSnapshot(objectKey, encrypted);
   } finally {
     await rm(snapshotPath, { force: true }).catch(() => {});
   }
@@ -304,8 +485,17 @@ async function backupSnapshot(objectKey: string, encrypted: Buffer): Promise<voi
   const now = new Date();
   const date = now.toISOString().slice(0, 10);
   if (syncState.backupDate === date) return;
+  const backupKey = `${objectKey}.backup-${now.getUTCDay()}`;
   try {
-    await r2PutObject(`${objectKey}.backup-${now.getUTCDay()}`, encrypted, 'application/octet-stream', 'no-store');
+    // A restarted server must not replace this morning's backup with whatever went wrong since.
+    const url = r2PresignedGetUrl(backupKey, 60, { direct: true, method: 'HEAD' });
+    const head = url
+      ? await fetch(url, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5_000) }).catch(() => null)
+      : null;
+    const savedAt = Date.parse(head?.headers.get('last-modified') || '');
+    if (!head?.ok || !savedAt || new Date(savedAt).toISOString().slice(0, 10) !== date) {
+      await r2PutObject(backupKey, encrypted, 'application/octet-stream', 'no-store');
+    }
     syncState.backupDate = date;
   } catch (err) {
     console.warn('[db-cloud-sync] Daily backup upload failed:', err);

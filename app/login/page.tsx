@@ -7,6 +7,7 @@ import { restoreDatabaseFromR2IfNeeded } from '@/lib/db-cloud-sync';
 import { mailConfigured } from '@/lib/mailer';
 import { publicOAuthProviderStatus } from '@/lib/oauth';
 
+export const metadata = { title: 'Đăng nhập' };
 export const dynamic = 'force-dynamic';
 
 export default async function LoginPage() {

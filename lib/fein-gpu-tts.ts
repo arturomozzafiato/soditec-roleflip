@@ -17,6 +17,7 @@ export class FeinGpuTtsError extends Error {
 const globalState = globalThis as typeof globalThis & {
   __roleFlipFeinGpu?: {
     active: number;
+    live: Array<() => void>;
     waiters: Array<() => void>;
     pending: Map<string, Promise<Buffer>>;
     holdStartedAt: number;
@@ -24,6 +25,7 @@ const globalState = globalThis as typeof globalThis & {
 };
 const queue = globalState.__roleFlipFeinGpu ??= {
   active: 0,
+  live: [] as Array<() => void>,
   waiters: [] as Array<() => void>,
   pending: new Map(),
   holdStartedAt: 0,
@@ -47,18 +49,17 @@ function customVoiceEndpoints(): string[] {
   return Array.from(new Set(all));
 }
 
-async function withGpuSlot<T>(fn: () => Promise<T>): Promise<T> {
-  const limit = feinGpuConcurrency();
-  if (queue.active >= limit) {
-    await new Promise<void>((resolve) => queue.waiters.push(resolve));
-  }
-  queue.active += 1;
+/** Someone talking to Fein goes ahead of every lecture that is rendered in the background. */
+async function withGpuSlot<T>(live: boolean, fn: () => Promise<T>): Promise<T> {
+  if (queue.active < feinGpuConcurrency()) queue.active += 1;
+  else await new Promise<void>((resolve) => (live ? queue.live : queue.waiters).push(resolve));
   try {
     return await fn();
   } finally {
-    queue.active -= 1;
-    const next = queue.waiters.shift();
+    // The slot is handed over as it is, so a newcomer cannot take it from the one who waited.
+    const next = queue.live.shift() ?? queue.waiters.shift();
     if (next) next();
+    else queue.active -= 1;
   }
 }
 
@@ -74,7 +75,7 @@ export function feinGpuSpeech(text: string, opts: { nfeStep?: number; format?: '
   const existing = queue.pending.get(key);
   if (existing) return existing;
 
-  const job = withGpuSlot(async () => {
+  const job = withGpuSlot(opts.format === 'wav', async () => {
     const apiKey = process.env.CUSTOM_TTS_API_KEY?.trim();
     const tStart = Date.now();
     const startEp = gpuEndpointCursor++ % endpoints.length;

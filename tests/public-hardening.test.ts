@@ -10,7 +10,8 @@ import { after, before, test } from 'node:test';
 // Drives the real Next.js server, because every bug here was reachable from outside without an account.
 const dataDir = mkdtempSync(join(tmpdir(), 'roleflip-public-'));
 // A copy keeps this server's build away from the `.next` of a running app.
-const appDir = mkdtempSync(join(tmpdir(), 'roleflip-app-'));
+// It sits next to the project: webpack cannot resolve a linked node_modules that is on another drive.
+const appDir = mkdtempSync(resolve('..', '.roleflip-app-'));
 const mails: Array<{ to: string[]; text: string }> = [];
 let mailServer: Server;
 let app: ChildProcess;

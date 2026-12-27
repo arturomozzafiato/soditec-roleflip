@@ -10,6 +10,7 @@ import {
   compilePointOps,
   createInitialVisualSceneState,
   inferContainerKind,
+  isVisualFull,
   type BBox,
   type DrawOp,
 } from '@/lib/whiteboard-drawings';
@@ -92,7 +93,10 @@ export function compileWhiteboardTimeline(
       expectedNodes,
       nodes: [] as { x: number; y: number; w: number; h: number; row: number }[],
       targets: [] as BBox[],
-      visual: createInitialVisualSceneState(expectedContainers),
+      visual: createInitialVisualSceneState(
+        expectedContainers,
+        board.steps.map((s) => s.action).filter((action) => Boolean(action)),
+      ),
       titled: false,
     };
   };
@@ -252,6 +256,7 @@ export function compileWhiteboardTimeline(
           return { ops: built.ops, target: built.bbox };
         }
         if (type === 'draw_item') {
+          if (isVisualFull(act, rawText, st.visual)) return { overflow: true, ops: [] };
           const built = compileObjectItemOps(act, rawText, st.page.title, st.visual, opHelper);
           return { ops: built.ops, target: built.bbox };
         }
@@ -754,11 +759,36 @@ export function compileWhiteboardTimeline(
       let res = tryLayout(curState);
       if (res.overflow) {
         wipeFrom = pages.length - 1;
+        const full = curState.visual;
         curState = createBlankPage(board, bIdx, true, start);
         pages.push(curState.page);
         stepOps.length = 0;
         stepOps.push(...makeTitleOps(curState.page.title, curState.page.kind, curState.page.layout, start));
         curState.titled = true;
+        if (step.action?.type === 'draw_item' && full.hasContainer) {
+          // The drawing goes on in the same kind of container, not in one guessed from the title.
+          const page = curState;
+          const containers = board.steps.filter((s) => s.action?.type === 'draw_container');
+          let seed = 1;
+          for (const { action } of containers) {
+            stepOps.push(
+              ...compileContainerOps(
+                full.containerKind,
+                formatMathForWhiteboard(String(action.text || '')) || page.page.title,
+                {
+                  nextId: () => `op-${++opCounter}`,
+                  stepStart: start,
+                  measure: (t: string, sz: number, f: 'hand' | 'mono' | 'ui' = 'hand') => measureText(t, sz, f),
+                  jitter: (pts: [number, number][], amp = 1.1) =>
+                    jitterPolyline(pts, hashSeed(`${page.page.title}-${idx}-again-${seed++}`), amp),
+                },
+                page.visual,
+              ).ops,
+            );
+          }
+          page.visual.containerKind = full.containerKind;
+          page.visual.hasContainer = containers.length > 0;
+        }
         res = tryLayout(curState);
       }
       stepOps.push(...res.ops);

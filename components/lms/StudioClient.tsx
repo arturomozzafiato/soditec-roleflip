@@ -1,10 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import { useUnsavedWarning } from '@/components/useUnsavedWarning';
+import { ComponentFields, type LessonOption } from '@/components/lms/StudioUnitEditor';
 import {
   Check,
   CopyPlus,
   Download,
+  Eye,
   EyeOff,
   FilePlus2,
   FolderPlus,
@@ -12,11 +15,21 @@ import {
   Plus,
   Save,
   Settings,
-  Shield,
+  SlidersHorizontal,
   Trash2,
   Users,
 } from 'lucide-react';
-import type { CourseRole, LMSCourse, UnitComponentType } from '@/lib/lms-types';
+import { gradingName } from '@/lib/grading-names';
+import type { CourseRole, CourseSubsection, LMSCourse, ProblemData, UnitComponent } from '@/lib/lms-types';
+
+type BankQuestion = { id: string; title: string; library: string; problem: ProblemData };
+
+/** The calendar day in Vietnam, for a date input. */
+function dayOf(date: string | undefined): string {
+  if (!date || !Number.isFinite(Date.parse(date))) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+}
+const shortId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 const ROLE_LABELS: Record<CourseRole, string> = {
   admin: 'Quản trị học phần',
@@ -28,30 +41,25 @@ const COMP_TYPE_LABELS: Record<string, string> = {
   html: 'BÀI ĐỌC HTML',
   video: 'VIDEO BÀI GIẢNG',
   roleflip: 'PHÒNG HỌC FEIN',
-  problem: 'CÂU HỎI TRẮC NGHIỆM',
+  problem: 'CÂU HỎI',
   coderunner: 'BÀI LẬP TRÌNH',
-  ora: 'TỰ LUẬN ORA',
+  ora: 'TỰ LUẬN',
   pdf: 'SLIDE PDF',
   discussion: 'THẢO LUẬN',
 };
-
-function localizeGradingName(name: string) {
-  const map: Record<string, string> = {
-    Homework: 'Bài tập về nhà',
-    'Final Exam': 'Thi cuối kỳ',
-    'Weekly Check In Exam': 'Kiểm tra định kỳ',
-  };
-  return map[name] || name;
-}
 
 export default function StudioClient({
   initialCourses,
   initialCourseId,
   canDeleteCourses,
+  lessons,
+  bankQuestions,
 }: {
   initialCourses: LMSCourse[];
   initialCourseId?: string;
   canDeleteCourses: boolean;
+  lessons: LessonOption[];
+  bankQuestions: BankQuestion[];
 }) {
   const startCourse =
     initialCourses.find((c) => c.id === initialCourseId) || initialCourses[0];
@@ -71,17 +79,33 @@ export default function StudioClient({
   const [teamEmail, setTeamEmail] = useState('');
   const [teamName, setTeamName] = useState('');
   const [teamRole, setTeamRole] = useState<CourseRole>('staff');
-  const [xmlEditId, setXmlEditId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // `courses` holds the last saved version of each course.
+  const saved = courses.find((c) => c.id === course?.id);
+  const unsaved = Boolean(course && saved && JSON.stringify(course) !== JSON.stringify(saved));
+  useUnsavedWarning(unsaved);
+  const mayDiscard = () =>
+    !unsaved || window.confirm(`«${course?.title}» có thay đổi chưa lưu. Bỏ các thay đổi này?`);
 
   function syncActiveCourseBroadcast(id: string) {
-    if (typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent('rf-studio-course-change', { detail: { courseId: id } }));
-    window.history.replaceState(null, '', '/teacher/studio?courseId=' + encodeURIComponent(id));
+    window.history.replaceState(null, '', '/teacher/studio' + (id ? '?courseId=' + encodeURIComponent(id) : ''));
+  }
+
+  function edit(change: (draft: LMSCourse) => void) {
+    setStatusMsg('');
+    setCourse((c) => {
+      if (!c) return c;
+      const next = structuredClone(c);
+      change(next);
+      return next;
+    });
   }
 
   function selectCourse(id: string) {
     const found = courses.find((c) => c.id === id);
-    if (found) {
+    if (found && mayDiscard()) {
       setSelectedId(id);
       setCourse(structuredClone(found));
       setStatusMsg('');
@@ -101,14 +125,16 @@ export default function StudioClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErrorMsg(data.error || 'Lỗi lưu cấu hình học phần.');
+        setErrorMsg(data.error || 'Chưa lưu được học phần. Hãy thử lại.');
         return;
       }
       setCourse(data.course);
       setCourses((prev) => prev.map((c) => (c.id === data.course.id ? data.course : c)));
-      setStatusMsg('Đã lưu cấu hình và nội dung học phần thành công.');
+      setStatusMsg('Đã lưu học phần.');
+    } catch {
+      setErrorMsg('Mất kết nối tới máy chủ nên chưa lưu được. Thay đổi của bạn vẫn còn trên trang này.');
     } finally {
       setBusy(false);
     }
@@ -138,6 +164,7 @@ export default function StudioClient({
 
   async function createCourse(e: React.FormEvent) {
     e.preventDefault();
+    if (!mayDiscard()) return;
     setStatusMsg('');
     setErrorMsg('');
     if (!newTitle.trim() || !newNumber.trim() || !newRun.trim()) {
@@ -170,7 +197,9 @@ export default function StudioClient({
       setNewTitle('');
       setNewNumber('');
       syncActiveCourseBroadcast(data.course.id);
-      setStatusMsg(`Đã khởi tạo học phần ${data.course.title} (${data.course.number}).`);
+      setStatusMsg(`Đã tạo bản nháp ${data.course.title} (${data.course.number}). Học viên chưa thấy học phần này.`);
+    } catch {
+      setErrorMsg('Mất kết nối tới máy chủ. Hãy thử lại.');
     } finally {
       setBusy(false);
     }
@@ -210,60 +239,56 @@ export default function StudioClient({
     });
   }
 
-  function addUnit(secIdx: number, subIdx: number, compType: UnitComponentType) {
-    const unitLabelMap: Record<string, string> = {
-      html: 'Bài đọc lý thuyết',
-      video: 'Bài giảng tương tác Fein',
-      problem: 'Bài tập trắc nghiệm',
-      coderunner: 'Bài tập lập trình',
-    };
-    setCourse((c) => {
-      if (!c) return c;
-      const next = structuredClone(c);
-      const id = 'comp-' + crypto.randomUUID().slice(0, 8);
-      next.sections[secIdx].subsections[subIdx].units.push({
-        id: 'unit-' + crypto.randomUUID().slice(0, 8),
-        title: `Bài mới: ${unitLabelMap[compType] || compType}`,
+  function addUnit(secIdx: number, subIdx: number, title: string, component: Omit<UnitComponent, 'id'>) {
+    const id = shortId('comp');
+    edit((draft) => {
+      if (component.problem) component.problem.locationId = `block-v1:${draft.org}+${draft.number}+${id}`;
+      draft.sections[secIdx].subsections[subIdx].units.push({
+        id: shortId('unit'),
+        title,
         published: false,
         hideFromLearners: false,
         restrictedGroupIds: [],
-        components: [
-          compType === 'problem'
-            ? {
-                id,
-                type: 'problem',
-                title: 'Câu hỏi trắc nghiệm mới',
-                problem: {
-                  kind: 'multiple_choice',
-                  locationId: 'block-v1:' + next.org + '+' + next.number + '+' + id,
-                  weight: 1,
-                  maxAttempts: 3,
-                  showAnswer: 'always',
-                  promptHtml: 'Nội dung câu hỏi mới?',
-                  choices: ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
-                  correctIndex: 0,
-                  explanation: 'Giải thích đáp án.',
-                  xmlSource: `<problem>\n  <multiplechoiceresponse>\n    <p>Nội dung câu hỏi mới?</p>\n    <choicegroup type="MultipleChoice">\n      <choice correct="true">Phương án A</choice>\n      <choice correct="false">Phương án B</choice>\n    </choicegroup>\n  </multiplechoiceresponse>\n</problem>`,
-                },
-              }
-            : compType === 'video'
-              ? {
-                  id,
-                  type: 'roleflip',
-                  title: 'Bài giảng tương tác cùng Fein',
-                  roleflipLessonId: 'latex-1-gioi-thieu',
-                }
-              : {
-                  id,
-                  type: compType,
-                  title: unitLabelMap[compType] || 'Thành phần nội dung',
-                  html: '<p>Nội dung bài giảng HTML.</p>',
-                },
-        ],
+        components: [{ ...component, id }],
       });
-      return next;
     });
+    setEditingId(id);
   }
+
+  function addNew(secIdx: number, subIdx: number, kind: string) {
+    if (kind === 'html') {
+      addUnit(secIdx, subIdx, 'Bài đọc mới', { type: 'html', title: 'Bài đọc', html: '<p>Nội dung bài đọc.</p>' });
+    } else if (kind === 'roleflip') {
+      addUnit(secIdx, subIdx, 'Bài giảng cùng Fein', { type: 'roleflip', title: 'Bài giảng tương tác cùng Fein' });
+    } else if (kind === 'problem') {
+      addUnit(secIdx, subIdx, 'Câu hỏi mới', {
+        type: 'problem',
+        title: 'Câu hỏi',
+        problem: {
+          kind: 'multiple_choice',
+          locationId: '',
+          weight: 1,
+          maxAttempts: 3,
+          showAnswer: 'never',
+          promptHtml: 'Nội dung câu hỏi?',
+          choices: ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
+          correctIndex: 0,
+          explanation: '',
+        },
+      });
+    } else {
+      const question = bankQuestions.find((q) => q.id === kind);
+      if (question) {
+        addUnit(secIdx, subIdx, question.title, {
+          type: 'problem',
+          title: question.title,
+          problem: structuredClone(question.problem),
+        });
+      }
+    }
+  }
+
+  const contentCount = (sub: CourseSubsection) => sub.units.length;
 
   function exportBackup() {
     if (!course) return;
@@ -279,7 +304,7 @@ export default function StudioClient({
   return (
     <div style={{ display: 'grid', gap: 18 }}>
       {/* Course Switcher & New/Re-run Creator */}
-      <div className="panel" style={{ display: 'grid', gap: 14, minWidth: 0 }}>
+      <div className="panel" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 14, minWidth: 0 }}>
         {course && (
         <div className="split" style={{ flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: '1 1 280px' }}>
@@ -287,7 +312,7 @@ export default function StudioClient({
             <select
               value={selectedId}
               onChange={(e) => selectCourse(e.target.value)}
-              aria-label="Chọn học phần trong Studio"
+              aria-label="Chọn học phần để soạn"
               style={{
                 minWidth: 0,
                 maxWidth: '100%',
@@ -309,8 +334,21 @@ export default function StudioClient({
             <button type="button" className="btn small" onClick={exportBackup}>
               <Download size={14} /> Sao lưu học phần (JSON)
             </button>
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void saveCourse()}>
-              <Save size={15} /> {busy ? 'Đang xử lý…' : 'Lưu toàn bộ học phần'}
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={() => {
+                const opening = course.published === false;
+                if (!opening && !window.confirm(`Ẩn «${course.title}» khỏi học viên? Học viên đang học sẽ không mở được khoá này.`)) return;
+                void saveCourse({ ...course, published: opening });
+              }}
+            >
+              {course.published === false ? <Eye size={14} /> : <EyeOff size={14} />}
+              {course.published === false ? 'Xuất bản học phần' : 'Chuyển về bản nháp'}
+            </button>
+            <button type="button" className="btn primary" disabled={busy || !unsaved} onClick={() => void saveCourse()}>
+              <Save size={15} /> {busy ? 'Đang xử lý…' : unsaved ? 'Lưu thay đổi' : 'Đã lưu'}
             </button>
             {canDeleteCourses && (
               <button type="button" className="btn danger" disabled={busy} onClick={() => void deleteCourse()}>
@@ -381,7 +419,10 @@ export default function StudioClient({
             {errorMsg}
           </p>
         )}
-        {statusMsg && <p className="notice">{statusMsg}</p>}
+        {statusMsg && <p className="notice" role="status">{statusMsg}</p>}
+        {course?.published === false && (
+          <p className="fine">Học phần này là bản nháp. Chỉ giảng viên nhìn thấy cho tới khi bạn xuất bản.</p>
+        )}
       </div>
 
       {!course ? (
@@ -406,7 +447,7 @@ export default function StudioClient({
           [
             ['outline', 'Nội dung chương mục', Layers],
             ['schedule', 'Lịch trình & Mô tả', Settings],
-            ['advanced', 'Cài đặt Thi & SEB', Shield],
+            ['advanced', 'Ghi danh & Tính điểm', SlidersHorizontal],
             ['files', 'Tài liệu & Đường dẫn', FilePlus2],
             ['team', 'Đội ngũ giảng dạy', Users],
           ] as const
@@ -448,6 +489,7 @@ export default function StudioClient({
                 borderRadius: 12,
                 padding: 14,
                 display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr)',
                 gap: 10,
                 minWidth: 0,
               }}
@@ -487,6 +529,20 @@ export default function StudioClient({
                 <button type="button" className="btn small" onClick={() => addSubsection(sIdx)}>
                   <Plus size={13} /> Thêm mục nhỏ
                 </button>
+                <button
+                  type="button"
+                  className="btn small danger"
+                  aria-label={`Xoá chương ${sec.title}`}
+                  onClick={() => {
+                    if (
+                      sec.subsections.length === 0 ||
+                      window.confirm(`Xoá chương «${sec.title}» cùng ${sec.subsections.length} mục bên trong?`)
+                    )
+                      edit((d) => void d.sections.splice(sIdx, 1));
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
               </div>
 
               {sec.subsections.map((sub, subIdx) => (
@@ -497,6 +553,7 @@ export default function StudioClient({
                     borderLeft: '3px solid #1267d6',
                     paddingLeft: 12,
                     display: 'grid',
+                    gridTemplateColumns: 'minmax(0, 1fr)',
                     gap: 8,
                     minWidth: 0,
                   }}
@@ -528,40 +585,100 @@ export default function StudioClient({
                       <option value="">Không tính điểm</option>
                       {course.gradingPolicy.categories.map((cat) => (
                         <option key={cat.id} value={cat.id}>
-                          Tính điểm: {localizeGradingName(cat.name)}
+                          Tính điểm: {gradingName(cat.name)}
                         </option>
                       ))}
                     </select>
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => addUnit(sIdx, subIdx, 'html')}
-                      >
-                        + Bài đọc HTML
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => addUnit(sIdx, subIdx, 'video')}
-                      >
-                        + Bài giảng Fein
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => addUnit(sIdx, subIdx, 'problem')}
-                      >
-                        + Câu hỏi
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => addUnit(sIdx, subIdx, 'coderunner')}
-                      >
-                        + Bài lập trình
-                      </button>
-                    </div>
+                    <select
+                      aria-label={`Thêm nội dung vào ${sub.title}`}
+                      className="text-input"
+                      style={{ flex: '0 1 190px', width: 'auto' }}
+                      value=""
+                      onChange={(e) => addNew(sIdx, subIdx, e.target.value)}
+                    >
+                      <option value="">+ Thêm nội dung</option>
+                      <option value="html">Bài đọc</option>
+                      <option value="roleflip">Bài giảng cùng Fein</option>
+                      <option value="problem">Câu hỏi mới</option>
+                      {bankQuestions.length > 0 && (
+                        <optgroup label="Lấy từ ngân hàng câu hỏi">
+                          {bankQuestions.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.title} ({q.library})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn small danger"
+                      aria-label={`Xoá mục ${sub.title}`}
+                      onClick={() => {
+                        if (!contentCount(sub) || window.confirm(`Xoá mục «${sub.title}» cùng ${contentCount(sub)} nội dung bên trong?`))
+                          edit((d) => void d.sections[sIdx].subsections.splice(subIdx, 1));
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    <label className="field" style={{ flex: '0 1 170px' }}>
+                      Thi tính giờ (phút)
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        placeholder="Không giới hạn"
+                        value={sub.timedExamMinutes || ''}
+                        onChange={(e) => {
+                          const minutes = Math.round(Number(e.target.value));
+                          edit((d) => {
+                            const target = d.sections[sIdx].subsections[subIdx];
+                            if (minutes > 0) target.timedExamMinutes = Math.min(1440, minutes);
+                            else delete target.timedExamMinutes;
+                          });
+                        }}
+                      />
+                    </label>
+                    {course.pacing === 'instructor' && (
+                      <label className="field" style={{ flex: '0 1 170px' }}>
+                        Hạn nộp
+                        <input
+                          type="date"
+                          value={dayOf(sub.dueDate)}
+                          onChange={(e) =>
+                            edit((d) => {
+                              d.sections[sIdx].subsections[subIdx].dueDate = e.target.value || undefined;
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    {course.advancedSettings.enablePrerequisites && (
+                      <label className="field" style={{ flex: '1 1 220px' }}>
+                        Chỉ mở sau khi hoàn thành
+                        <select
+                          value={sub.prerequisiteSubsectionId || ''}
+                          onChange={(e) =>
+                            edit((d) => {
+                              d.sections[sIdx].subsections[subIdx].prerequisiteSubsectionId = e.target.value || undefined;
+                            })
+                          }
+                        >
+                          <option value="">Luôn mở</option>
+                          {course.sections
+                            .flatMap((s) => s.subsections)
+                            .slice(0, course.sections.slice(0, sIdx).reduce((n, s) => n + s.subsections.length, 0) + subIdx)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
 
                   {sub.units.map((u, uIdx) => (
@@ -573,12 +690,23 @@ export default function StudioClient({
                         borderRadius: 10,
                         padding: 10,
                         display: 'grid',
+                        gridTemplateColumns: 'minmax(0, 1fr)',
                         gap: 8,
                         minWidth: 0,
                       }}
                     >
                       <div className="split" style={{ flexWrap: 'wrap' }}>
-                        <strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{u.title}</strong>
+                        <input
+                          aria-label={`Tên nội dung ${uIdx + 1}`}
+                          className="text-input"
+                          style={{ flex: '1 1 200px', width: 'auto', fontWeight: 600 }}
+                          value={u.title}
+                          onChange={(e) =>
+                            edit((d) => {
+                              d.sections[sIdx].subsections[subIdx].units[uIdx].title = e.target.value;
+                            })
+                          }
+                        />
                         <div className="actions">
                           <button
                             type="button"
@@ -590,51 +718,47 @@ export default function StudioClient({
                               setCourse(next);
                             }}
                           >
-                            <Check size={13} /> {u.published ? 'Đã xuất bản' : 'Xuất bản bài'}
+                            <Check size={13} /> {u.published ? 'Đang hiện' : 'Đang ẩn'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            aria-label={`Xoá ${u.title}`}
+                            onClick={() => {
+                              if (window.confirm(`Xoá «${u.title}»? Điểm học viên đã đạt ở nội dung này sẽ không còn được tính.`))
+                                edit((d) => void d.sections[sIdx].subsections[subIdx].units.splice(uIdx, 1));
+                            }}
+                          >
+                            <Trash2 size={13} />
                           </button>
                         </div>
                       </div>
                       {u.components.map((comp, compIdx) => (
                         <div key={comp.id} style={{ fontSize: '0.82rem', color: '#475569', minWidth: 0 }}>
-                          <span style={{ overflowWrap: 'anywhere' }}>
-                            • [{COMP_TYPE_LABELS[comp.type] || comp.type.toUpperCase()}] {comp.title}
-                          </span>
-                          {comp.type === 'problem' && comp.problem && (
-                            <div style={{ marginTop: 6 }}>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() => setXmlEditId(xmlEditId === comp.id ? null : comp.id)}
-                              >
-                                {xmlEditId === comp.id ? 'Đóng trình sửa XML' : 'Sửa mã nguồn XML'}
-                              </button>
-                              {xmlEditId === comp.id && (
-                                <textarea
-                                  rows={5}
-                                  aria-label="Mã nguồn XML câu hỏi"
-                                  value={
-                                    comp.problem.xmlSource ||
-                                    `<problem>\n  <p>${comp.problem.promptHtml}</p>\n</problem>`
-                                  }
-                                  onChange={(e) => {
-                                    const next = structuredClone(course);
-                                    const targetComp =
-                                      next.sections[sIdx].subsections[subIdx].units[uIdx].components[
-                                        compIdx
-                                      ];
-                                    if (targetComp.problem) {
-                                      targetComp.problem.xmlSource = e.target.value;
-                                    }
-                                    setCourse(next);
-                                  }}
-                                  className="text-input"
-                                  style={{
-                                    marginTop: 6,
-                                    fontFamily: 'JetBrains Mono, monospace',
-                                    fontSize: '0.78rem',
-                                  }}
-                                />
-                              )}
+                          <div className="split" style={{ flexWrap: 'wrap' }}>
+                            <span style={{ overflowWrap: 'anywhere' }}>
+                              • [{COMP_TYPE_LABELS[comp.type] || comp.type.toUpperCase()}] {comp.title}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn small"
+                              aria-expanded={editingId === comp.id}
+                              onClick={() => setEditingId(editingId === comp.id ? null : comp.id)}
+                            >
+                              {editingId === comp.id ? 'Đóng' : 'Sửa nội dung'}
+                            </button>
+                          </div>
+                          {editingId === comp.id && (
+                            <div style={{ marginTop: 10 }}>
+                              <ComponentFields
+                                component={comp}
+                                lessons={lessons}
+                                onChange={(next) =>
+                                  edit((d) => {
+                                    d.sections[sIdx].subsections[subIdx].units[uIdx].components[compIdx] = next;
+                                  })
+                                }
+                              />
                             </div>
                           )}
                         </div>
@@ -675,17 +799,19 @@ export default function StudioClient({
           </div>
           <div className="field-pair">
             <label className="field">
-              Ngày mở khoá học (ISO UTC)
+              Ngày bắt đầu
               <input
-                value={course.startDate}
+                type="date"
+                value={dayOf(course.startDate)}
                 onChange={(e) => setCourse({ ...course, startDate: e.target.value })}
               />
             </label>
             <label className="field">
-              Nhãn thời gian khai giảng hiển thị
+              Ngày kết thúc (có thể để trống)
               <input
-                value={course.advertisedStart}
-                onChange={(e) => setCourse({ ...course, advertisedStart: e.target.value })}
+                type="date"
+                value={dayOf(course.endDate)}
+                onChange={(e) => setCourse({ ...course, endDate: e.target.value })}
               />
             </label>
           </div>
@@ -712,7 +838,7 @@ export default function StudioClient({
       {/* TAB: ADVANCED SETTINGS */}
       {tab === 'advanced' && (
         <div className="panel fields" style={{ minWidth: 0 }}>
-          <h2>Cài đặt nâng cao, Coi thi &amp; Trình duyệt thi an toàn (SEB)</h2>
+          <h2>Ghi danh và tính điểm</h2>
           <div className="field-pair">
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
               <input
@@ -721,22 +847,6 @@ export default function StudioClient({
                 onChange={(e) => setCourse({ ...course, invitationOnly: e.target.checked })}
               />
               Chỉ cho phép ghi danh theo danh sách mời
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
-              <input
-                type="checkbox"
-                checked={course.advancedSettings.enableTimedExams}
-                onChange={(e) =>
-                  setCourse({
-                    ...course,
-                    advancedSettings: {
-                      ...course.advancedSettings,
-                      enableTimedExams: e.target.checked,
-                    },
-                  })
-                }
-              />
-              Bật chế độ kỳ thi giới hạn thời gian
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
               <input
@@ -772,90 +882,52 @@ export default function StudioClient({
             </label>
           </div>
 
-          <label className="field">
-            Danh sách mô-đun mở rộng (JSON)
-            <textarea
-              rows={3}
-              value={JSON.stringify(course.advancedSettings.advancedModules)}
-              onChange={(e) => {
-                try {
-                  const arr = JSON.parse(e.target.value);
-                  if (Array.isArray(arr))
-                    setCourse({
-                      ...course,
-                      advancedSettings: { ...course.advancedSettings, advancedModules: arr },
-                    });
-                } catch {}
-              }}
-              style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}
-            />
-          </label>
-
           <div className="field-pair">
             <label className="field">
-              Danh sách IP phòng máy được phép thi (cách nhau bởi dấu phẩy)
+              Hạn cuối ghi danh (có thể để trống)
               <input
-                placeholder="VD: 202.191.56.10, 202.191.56.11"
-                value={course.advancedSettings.whitelistIps.join(', ')}
+                type="date"
+                value={dayOf(course.enrollmentEnd)}
                 onChange={(e) =>
-                  setCourse({
-                    ...course,
-                    advancedSettings: {
-                      ...course.advancedSettings,
-                      whitelistIps: e.target.value
-                        .split(',')
-                        .map((x) => x.trim())
-                        .filter(Boolean),
-                    },
-                  })
+                  setCourse({ ...course, enrollmentEnd: e.target.value ? `${e.target.value}T23:59:59+07:00` : '' })
                 }
               />
             </label>
             <label className="field">
-              Chế độ trộn ngẫu nhiên câu hỏi
-              <select
-                value={course.advancedSettings.randomization}
+              Điểm đạt chứng chỉ (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={Math.round(course.gradingPolicy.passCutoff * 100)}
                 onChange={(e) =>
-                  setCourse({
-                    ...course,
-                    advancedSettings: {
-                      ...course.advancedSettings,
-                      randomization: e.target.value as
-                        | 'always'
-                        | 'onreset'
-                        | 'per_student'
-                        | 'never',
-                    },
+                  edit((d) => {
+                    d.gradingPolicy.passCutoff = Math.min(100, Math.max(0, Number(e.target.value) || 0)) / 100;
                   })
                 }
-              >
-                <option value="per_student">Mỗi sinh viên một mã đề cố định</option>
-                <option value="always">Luôn trộn đề mới ở mỗi lượt làm</option>
-                <option value="onreset">Chỉ trộn đề khi đặt lại lượt làm</option>
-                <option value="never">Giữ nguyên thứ tự câu hỏi gốc</option>
-              </select>
+              />
             </label>
           </div>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
-            <input
-              type="checkbox"
-              checked={course.advancedSettings.sebConfig.enabled}
-              onChange={(e) =>
-                setCourse({
-                  ...course,
-                  advancedSettings: {
-                    ...course.advancedSettings,
-                    sebConfig: {
-                      ...course.advancedSettings.sebConfig,
-                      enabled: e.target.checked,
-                    },
-                  },
-                })
-              }
-            />
-            Bật bắt buộc Trình duyệt thi an toàn (Safe Exam Browser — SEB) cho các chương thi cuối kỳ
-          </label>
+          <h3>Trọng số các nhóm điểm</h3>
+          <p className="fine">Nhóm chưa có bài nào sẽ không được tính, nên tổng không bắt buộc phải bằng 100.</p>
+          <div className="field-pair">
+            {course.gradingPolicy.categories.map((cat, i) => (
+              <label className="field" key={cat.id}>
+                {gradingName(cat.name)}
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={cat.weight}
+                  onChange={(e) =>
+                    edit((d) => {
+                      d.gradingPolicy.categories[i].weight = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                    })
+                  }
+                />
+              </label>
+            ))}
+          </div>
         </div>
       )}
 
@@ -947,7 +1019,7 @@ export default function StudioClient({
                           team: course.team.filter((x) => x.email !== m.email),
                         });
                         setStatusMsg(
-                          `Đã gỡ ${m.name} khỏi danh sách (nhấn "Lưu toàn bộ học phần" để xác nhận).`,
+                          `Đã gỡ ${m.name} khỏi danh sách. Bấm «Lưu thay đổi» để xác nhận.`,
                         );
                       }}
                     >
@@ -1010,7 +1082,7 @@ export default function StudioClient({
                 setTeamEmail('');
                 setTeamName('');
                 setStatusMsg(
-                  'Đã thêm thành viên vào đội ngũ (nhấn "Lưu toàn bộ học phần" để lưu lại).',
+                  'Đã thêm thành viên vào đội ngũ. Bấm «Lưu thay đổi» để lưu lại.',
                 );
               }}
             >

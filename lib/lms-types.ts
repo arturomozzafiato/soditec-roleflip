@@ -209,6 +209,8 @@ export interface LMSCourse {
   invitationOnly: boolean;
   /** false = draft (e.g. AI-generated course awaiting review). Missing = published. */
   published?: boolean;
+  /** Goes up with every save, so two open Studio tabs cannot silently overwrite each other. */
+  revision?: number;
   enrollmentTracks: EnrollmentTrack[];
   gradingPolicy: {
     passCutoff: number;
@@ -292,6 +294,9 @@ export interface ProblemSubmissionRecord {
   maxScore: number;
   attempts: number;
   submittedAt: string;
+  /** Code and open questions have no automatic grading: they wait here for the lecturer. */
+  needsGrading?: boolean;
+  staffComment?: string;
   oraState?: {
     step: 'submit' | 'practice' | 'peer' | 'self' | 'staff' | 'done';
     responseText: string;

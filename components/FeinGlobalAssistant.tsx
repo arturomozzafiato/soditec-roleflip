@@ -21,7 +21,8 @@ import {
   GlassButtonGroupSeparator,
 } from '@/components/liquid-glass/glass-button-group';
 import { RoleFlipLockup } from './RoleFlipLogo';
-import { MathText } from './MathText';
+import { LazyMathText } from './LazyMathText';
+import { deadline, playClip, unlockVoicePlayer, voicePlayer } from '@/lib/voice-player';
 import { feinGreeting } from '@/lib/fein-greeting';
 import { DEFAULT_FEIN_VOICE_ID } from '@/lib/fein-voice-profiles';
 import { computeSpeechEndWaitMs } from '@/lib/speech-turn-detector';
@@ -60,9 +61,28 @@ type SpeechRecInstance = {
   abort(): void;
 };
 
-// Tiny 40ms silent WAV data URI to unlock browser HTMLAudioElement autoplay right inside the click gesture!
-const SILENT_UNLOCK_WAV =
-  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+type SpokenClip = { url: string; text: string } | null;
+
+async function fetchClip(fullText: string, clause: string, ticket: string, signal: AbortSignal): Promise<SpokenClip> {
+  try {
+    await ensureFeinGpuAwake();
+    const res = await fetch('/api/fein/global/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: fullText, clause, ttsTicket: ticket, voice: DEFAULT_FEIN_VOICE_ID, fast: true }),
+      signal: deadline(60_000, signal),
+    });
+    if (!res.ok) return null;
+    markFeinGpuVerifiedAwake();
+    const blob = await res.blob();
+    return blob.size && !signal.aborted ? { url: URL.createObjectURL(blob), text: clause } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** On phones a second microphone stream cuts off the browser's own speech recognition. */
+const canMonitorProsody = () => !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 const QUICK_PROMPTS = [
   'Giới thiệu nhanh về RoleFlip!',
@@ -139,7 +159,11 @@ export default function FeinGlobalAssistant() {
   const autoSpeakRef = useRef(true);
   autoSpeakRef.current = autoSpeak;
   const abortSpeakRef = useRef<AbortController | null>(null);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const thinkingRef = useRef(false);
+  thinkingRef.current = thinking;
+  const listenIdRef = useRef(0);
+  const finishListeningRef = useRef<(() => void) | null>(null);
   const [activeAudioEl, setActiveAudioEl] = useState<HTMLAudioElement | null>(null);
   const recRef = useRef<SpeechRecInstance | null>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
@@ -210,17 +234,10 @@ export default function FeinGlobalAssistant() {
     [pathname, router],
   );
 
-  const unlockBrowserAudio = useCallback(() => {
-    try {
-      const a = new Audio(SILENT_UNLOCK_WAV);
-      a.volume = 0.01;
-      void a.play().then(() => a.pause()).catch(() => {});
-    } catch {
-      // ignore
-    }
-  }, []);
-
+  /** Drops the recording. Nothing said so far is sent. */
   const stopListening = useCallback(() => {
+    listenIdRef.current += 1;
+    finishListeningRef.current = null;
     if (silenceTimeoutRef.current) {
       window.clearTimeout(silenceTimeoutRef.current);
       silenceTimeoutRef.current = null;
@@ -239,6 +256,7 @@ export default function FeinGlobalAssistant() {
     }
     if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
       try {
+        mediaRecRef.current.onstop = null;
         mediaRecRef.current.stop();
       } catch {
         // ignore
@@ -254,107 +272,69 @@ export default function FeinGlobalAssistant() {
   const stopSpeaking = useCallback(() => {
     abortSpeakRef.current?.abort();
     abortSpeakRef.current = null;
-    if (audioElRef.current) {
-      audioElRef.current.pause();
-      audioElRef.current = null;
-    }
     setActiveAudioEl(null);
     setActiveSpokenText('');
     setSpeaking(false);
   }, []);
+
+  const playClips = useCallback(
+    async (ctrl: AbortController, clips: AsyncGenerator<SpokenClip>, resumeMicAfter: boolean) => {
+      abortSpeakRef.current = ctrl;
+      setSpeaking(true);
+      setActiveAudioEl(voicePlayer());
+      let heard = false;
+      let complete = true;
+      for await (const clip of clips) {
+        if (ctrl.signal.aborted) break;
+        if (clip) setActiveSpokenText(clip.text);
+        const played = clip ? await playClip(clip.url, ctrl.signal) : false;
+        if (clip) URL.revokeObjectURL(clip.url);
+        if (!played) {
+          complete = false;
+          break;
+        }
+        heard = true;
+      }
+      if (abortSpeakRef.current !== ctrl || ctrl.signal.aborted) return;
+      stopSpeaking();
+      if (!openRef.current) return;
+      // Without sound the answer is only in the conversation, so bring that up.
+      if (!heard) {
+        setShowChat(true);
+        setHasUnreadReply(false);
+      } else if (complete && resumeMicAfter && handsFreeRef.current) {
+        window.setTimeout(() => {
+          if (openRef.current && handsFreeRef.current) startListeningRef.current();
+        }, 180);
+      }
+    },
+    [stopSpeaking],
+  );
 
   const speakMessage = useCallback(
     async (fullText: string, ttsTicket?: string, preSplitClauses?: string[], autoResumeMicAfter = false) => {
       if (!ttsTicket || !fullText.trim()) return;
       stopSpeaking();
       const ctrl = new AbortController();
-      abortSpeakRef.current = ctrl;
-      setSpeaking(true);
-
-      const createdUrls: string[] = [];
-      let completedCleanly = false;
-      try {
-        const clauses =
-          preSplitClauses && preSplitClauses.length > 0
-            ? preSplitClauses
-            : [fullText.replace(/\s+/g, ' ').trim()];
-
-        const fetchClausePlayer = async (clause: string): Promise<HTMLAudioElement | null> => {
-          await ensureFeinGpuAwake();
-          const res = await fetch('/api/fein/global/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: fullText,
-              clause,
-              ttsTicket,
-              voice: DEFAULT_FEIN_VOICE_ID,
-              fast: true,
-            }),
-            signal: ctrl.signal,
-          });
-          if (!res.ok) return null;
-          markFeinGpuVerifiedAwake();
-          const blob = await res.blob();
-          if (!blob.size || ctrl.signal.aborted) return null;
-          const u = URL.createObjectURL(blob);
-          createdUrls.push(u);
-          // Pre-decode MP3 headers & PCM frames in advance so Sentence 2 starts gaplessly (< 8ms)!
-          const player = new Audio(u);
-          player.preload = 'auto';
-          try {
-            player.load();
-          } catch {
-            // ignore
-          }
-          return player;
-        };
-
-        let nextP: Promise<HTMLAudioElement | null> | null = clauses[0]
-          ? fetchClausePlayer(clauses[0])
-          : null;
+      const clauses = preSplitClauses?.length ? preSplitClauses : [fullText.replace(/\s+/g, ' ').trim()];
+      async function* clips() {
+        let next = fetchClip(fullText, clauses[0], ttsTicket!, ctrl.signal);
         for (let i = 0; i < clauses.length; i++) {
-          const player = await nextP;
-          if (ctrl.signal.aborted || !player) break;
-          nextP = i + 1 < clauses.length ? fetchClausePlayer(clauses[i + 1]) : null;
-          await new Promise<void>((resolve) => {
-            audioElRef.current = player;
-            setActiveSpokenText(clauses[i]);
-            setActiveAudioEl(player);
-            player.onended = () => resolve();
-            player.onerror = () => resolve();
-            void player.play().catch(() => resolve());
-          });
-          if (i === clauses.length - 1 && !ctrl.signal.aborted) {
-            completedCleanly = true;
-          }
-        }
-      } catch {
-        // aborted
-      } finally {
-        for (const u of createdUrls) URL.revokeObjectURL(u);
-        if (abortSpeakRef.current === ctrl) {
-          setSpeaking(false);
-          setActiveAudioEl(null);
-          setActiveSpokenText('');
-          abortSpeakRef.current = null;
-          if (completedCleanly && autoResumeMicAfter && openRef.current && handsFreeRef.current) {
-            window.setTimeout(() => {
-              if (openRef.current && handsFreeRef.current) {
-                startListeningRef.current();
-              }
-            }, 140);
-          }
+          const clip = await next;
+          if (i + 1 < clauses.length) next = fetchClip(fullText, clauses[i + 1], ttsTicket!, ctrl.signal);
+          yield clip;
         }
       }
+      await playClips(ctrl, clips(), autoResumeMicAfter);
     },
-    [stopSpeaking],
+    [playClips, stopSpeaking],
   );
 
   const sendQuestion = useCallback(
     async (rawQuestion: string, fromVoice = false) => {
       const q = rawQuestion.replace(/\s+/g, ' ').trim();
-      if (!q || thinking) return;
+      if (!q || thinkingRef.current) return;
+      thinkingRef.current = true;
       stopListening();
       stopSpeaking();
       setInput('');
@@ -385,119 +365,23 @@ export default function FeinGlobalAssistant() {
       const botMsgId = `a-${Date.now()}`;
       let botInserted = false;
       const speakCtrl = new AbortController();
-      const createdAudioUrls: string[] = [];
+      const request = new AbortController();
+      requestRef.current = request;
 
-      // Promise resolved once Line 2 (`done`) delivers any follow-up sentence players
-      let resolveFollowUpPlayers: (
-        players: Array<Promise<{ player: HTMLAudioElement; text: string } | null>>,
-      ) => void = () => {};
-      const followUpPlayersReady = new Promise<
-        Array<Promise<{ player: HTMLAudioElement; text: string } | null>>
-      >((r) => {
-        resolveFollowUpPlayers = r;
+      // The sentences after the first one are known once the whole answer has arrived.
+      let resolveFollowUps: (clips: Array<Promise<SpokenClip>>) => void = () => {};
+      const followUps = new Promise<Array<Promise<SpokenClip>>>((resolve) => {
+        resolveFollowUps = resolve;
       });
-
-      const wakeP =
-        autoSpeakRef.current && getFeinGpuWakeSnapshot().powerState !== 'awake'
-          ? ensureFeinGpuAwake()
-          : Promise.resolve(true);
-
-      const fetchPreloadedPlayer = async (
-        fullTextForTicket: string,
-        clauseText: string,
-        ticket: string,
-      ): Promise<{ player: HTMLAudioElement; text: string } | null> => {
-        try {
-          await wakeP;
-          const r = await fetch('/api/fein/global/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: fullTextForTicket,
-              clause: clauseText,
-              ttsTicket: ticket,
-              voice: DEFAULT_FEIN_VOICE_ID,
-              fast: true,
-            }),
-            signal: speakCtrl.signal,
-          });
-          if (!r.ok) return null;
-          markFeinGpuVerifiedAwake();
-          const blob = await r.blob();
-          if (!blob.size || speakCtrl.signal.aborted) return null;
-          const u = URL.createObjectURL(blob);
-          createdAudioUrls.push(u);
-          const player = new Audio(u);
-          player.preload = 'auto';
-          try {
-            player.load();
-          } catch {
-            // ignore
-          }
-          return { player, text: clauseText };
-        } catch {
-          return null;
+      let speechStarted = false;
+      const startSpeech = (lead: Promise<SpokenClip>) => {
+        if (speechStarted || !autoSpeakRef.current) return;
+        speechStarted = true;
+        async function* clips() {
+          yield await lead;
+          for (const clip of await followUps) yield await clip;
         }
-      };
-
-      const playSingleElement = (item: { player: HTMLAudioElement; text: string }) =>
-        new Promise<void>((resolve) => {
-          if (speakCtrl.signal.aborted) {
-            resolve();
-            return;
-          }
-          audioElRef.current = item.player;
-          setActiveSpokenText(item.text);
-          setActiveAudioEl(item.player);
-          item.player.onended = () => resolve();
-          item.player.onerror = () => resolve();
-          void item.player.play().catch(() => resolve());
-        });
-
-      let audioRunnerStarted = false;
-      const startStreamingAudioRunner = (
-        leadPlayerPromise: Promise<{ player: HTMLAudioElement; text: string } | null>,
-      ) => {
-        if (audioRunnerStarted || !autoSpeakRef.current) return;
-        audioRunnerStarted = true;
-        abortSpeakRef.current = speakCtrl;
-        setSpeaking(true);
-
-        void (async () => {
-          let completedCleanly = false;
-          try {
-            const leadItem = await leadPlayerPromise;
-            if (!speakCtrl.signal.aborted && leadItem) {
-              await playSingleElement(leadItem);
-            }
-            const restPromises = await followUpPlayersReady;
-            for (const p of restPromises) {
-              if (speakCtrl.signal.aborted) break;
-              const nextItem = await p;
-              if (!speakCtrl.signal.aborted && nextItem) {
-                await playSingleElement(nextItem);
-              }
-            }
-            if (!speakCtrl.signal.aborted) {
-              completedCleanly = true;
-            }
-          } finally {
-            for (const u of createdAudioUrls) URL.revokeObjectURL(u);
-            if (abortSpeakRef.current === speakCtrl) {
-              setSpeaking(false);
-              setActiveAudioEl(null);
-              setActiveSpokenText('');
-              abortSpeakRef.current = null;
-              if (completedCleanly && fromVoice && openRef.current && handsFreeRef.current) {
-                window.setTimeout(() => {
-                  if (openRef.current && handsFreeRef.current) {
-                    startListeningRef.current();
-                  }
-                }, 180);
-              }
-            }
-          }
-        })();
+        void playClips(speakCtrl, clips(), fromVoice);
       };
 
       try {
@@ -511,12 +395,12 @@ export default function FeinGlobalAssistant() {
             history: historyPayload,
             stream: true,
           }),
+          signal: deadline(45_000, request.signal),
         });
 
         const ct = res.headers.get('content-type') || '';
         if (!res.ok) {
           const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          resolveFollowUpPlayers([]);
           throw new Error(errData.error || 'Fein đang bận một chút, bạn nói lại giúp mình nhé.');
         }
 
@@ -525,7 +409,6 @@ export default function FeinGlobalAssistant() {
           const decoder = new TextDecoder();
           let buf = '';
           let gotDone = false;
-          let streamedLeadText = '';
 
           const handleNdjsonLine = (line: string) => {
             const trimmed = line.trim();
@@ -548,7 +431,6 @@ export default function FeinGlobalAssistant() {
 
             if (evt.type === 'lead' && evt.lead && !botInserted) {
               botInserted = true;
-              streamedLeadText = evt.lead;
               setThinking(false);
               setMessages((prev) => [
                 ...prev,
@@ -560,10 +442,9 @@ export default function FeinGlobalAssistant() {
                   ttsTicket: evt.leadTicket,
                 },
               ]);
+              // The first sentence is spoken while the rest is still being written.
               if (autoSpeakRef.current && evt.leadTicket) {
-                // Immediately fetch & play Sentence 1 (`lead`) while Sentence 2 is still generating!
-                const leadP = fetchPreloadedPlayer(evt.lead, evt.lead, evt.leadTicket);
-                startStreamingAudioRunner(leadP);
+                startSpeech(fetchClip(evt.lead, evt.lead, evt.leadTicket, speakCtrl.signal));
               }
             } else if (evt.type === 'done' && evt.reply) {
               gotDone = true;
@@ -599,26 +480,13 @@ export default function FeinGlobalAssistant() {
                 setHasUnreadReply(true);
               }
 
-              if (autoSpeakRef.current && evt.ttsTicket) {
-                if (!audioRunnerStarted) {
-                  const firstP = fetchPreloadedPlayer(evt.reply, allClauses[0], evt.ttsTicket);
-                  const restPs = allClauses
-                    .slice(1)
-                    .map((c) => fetchPreloadedPlayer(evt.reply!, c, evt.ttsTicket!));
-                  resolveFollowUpPlayers(restPs);
-                  startStreamingAudioRunner(firstP);
-                } else {
-                  const tailClauses =
-                    streamedLeadText && allClauses[0] === streamedLeadText
-                      ? allClauses.slice(1)
-                      : allClauses.slice(1);
-                  const restPs = tailClauses.map((c) =>
-                    fetchPreloadedPlayer(evt.reply!, c, evt.ttsTicket!),
-                  );
-                  resolveFollowUpPlayers(restPs);
-                }
+              const ticket = evt.ttsTicket;
+              if (autoSpeakRef.current && ticket) {
+                const clip = (clause: string) => fetchClip(evt.reply!, clause, ticket, speakCtrl.signal);
+                if (!speechStarted) startSpeech(clip(allClauses[0]));
+                resolveFollowUps(allClauses.slice(1).map(clip));
               } else {
-                resolveFollowUpPlayers([]);
+                resolveFollowUps([]);
               }
             }
           };
@@ -636,12 +504,11 @@ export default function FeinGlobalAssistant() {
             }
           }
           if (buf.trim()) handleNdjsonLine(buf);
-          if (!gotDone) resolveFollowUpPlayers([]);
+          if (!gotDone) throw new Error('Fein bị ngắt giữa chừng, bạn hỏi lại giúp mình nhé.');
           return;
         }
 
         // Fallback for non-streaming JSON response
-        resolveFollowUpPlayers([]);
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
           clauses?: string[];
@@ -670,21 +537,46 @@ export default function FeinGlobalAssistant() {
           void speakMessage(botMsg.text, botMsg.ttsTicket, botMsg.clauses, fromVoice);
         }
       } catch (err) {
-        resolveFollowUpPlayers([]);
+        resolveFollowUps([]);
         speakCtrl.abort();
         setThinking(false);
+        // Fein was closed: there is nobody left to tell.
+        if (request.signal.aborted) return;
+        stopSpeaking();
+        const ownMessage = err instanceof Error && !['TypeError', 'SyntaxError', 'TimeoutError'].includes(err.name);
         setMessages((prev) => [
           ...prev,
           {
             id: `err-${Date.now()}`,
             role: 'assistant',
-            text: err instanceof Error ? err.message : 'Kết nối tạm gián đoạn, bạn thử lại giúp Fein nhé!',
+            text: ownMessage ? err.message : 'Kết nối tạm gián đoạn, bạn thử lại giúp Fein nhé!',
           },
         ]);
+        setShowChat(true);
+        setHasUnreadReply(false);
+      } finally {
+        if (requestRef.current === request) {
+          requestRef.current = null;
+          thinkingRef.current = false;
+        }
       }
     },
-    [messages, pathname, speakMessage, stopListening, stopSpeaking, thinking],
+    [executeFeinActions, messages, pathname, playClips, speakMessage, stopListening, stopSpeaking],
   );
+
+  /** Stops the microphone, the voice and the answer still on its way. */
+  const closeFein = useCallback(() => {
+    pendingListenAfterWakeRef.current = false;
+    requestRef.current?.abort();
+    requestRef.current = null;
+    thinkingRef.current = false;
+    setThinking(false);
+    stopListening();
+    stopSpeaking();
+    setShowChat(false);
+    setOpen(false);
+    openRef.current = false;
+  }, [stopListening, stopSpeaking]);
 
   // Instant Auto-Start Microphone (850ms smart pause end-of-turn for ultra-fast conversational turnaround!)
   const startListeningImmediate = useCallback(() => {
@@ -706,13 +598,23 @@ export default function FeinGlobalAssistant() {
         rec.interimResults = true;
         let latestTranscript = '';
         let submitted = false;
-        void startMicProsodyMonitor().then((mon) => {
-          if (submitted || recRef.current !== rec) {
-            mon.stop();
-            return;
-          }
-          prosodyMonitorRef.current = mon;
-        });
+        if (canMonitorProsody()) {
+          void startMicProsodyMonitor().then((mon) => {
+            if (submitted || recRef.current !== rec) {
+              mon.stop();
+              return;
+            }
+            prosodyMonitorRef.current = mon;
+          });
+        }
+        const release = () => {
+          prosodyMonitorRef.current?.stop();
+          prosodyMonitorRef.current = null;
+          finishListeningRef.current = null;
+          recRef.current = null;
+          setListening(false);
+          setLiveTranscript('');
+        };
 
         const finishAndSend = () => {
           if (submitted) return;
@@ -728,9 +630,7 @@ export default function FeinGlobalAssistant() {
           } catch {
             // ignore
           }
-          recRef.current = null;
-          setListening(false);
-          setLiveTranscript('');
+          release();
           void sendQuestion(clean, true);
         };
 
@@ -760,23 +660,19 @@ export default function FeinGlobalAssistant() {
           if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(ev?.error || '')) {
             setMicBlocked(true);
             setMicHint('Hãy cấp quyền Micro cho trình duyệt để Sâu Fein nghe bạn nói tự động nhé.');
+            setShowChat(true);
           }
-          setListening(false);
-          setLiveTranscript('');
-          recRef.current = null;
+          release();
         };
 
         rec.onend = () => {
-          if (!submitted && latestTranscript.trim()) {
-            finishAndSend();
-          } else {
-            setListening(false);
-            setLiveTranscript('');
-            recRef.current = null;
-          }
+          if (submitted) return;
+          if (latestTranscript.trim()) finishAndSend();
+          else release();
         };
 
         recRef.current = rec;
+        finishListeningRef.current = () => (latestTranscript.trim() ? finishAndSend() : stopListening());
         rec.start();
         return;
       } catch {
@@ -785,9 +681,14 @@ export default function FeinGlobalAssistant() {
     }
 
     if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      const listenId = listenIdRef.current;
       void (async () => {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (listenId !== listenIdRef.current) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
           mediaStreamRef.current = stream;
           const mime = ['audio/webm;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
           let recorder: MediaRecorder;
@@ -858,26 +759,44 @@ export default function FeinGlobalAssistant() {
           mr.onstop = async () => {
             stream.getTracks().forEach((t) => t.stop());
             mediaStreamRef.current = null;
+            finishListeningRef.current = null;
             setListening(false);
             if (!chunks.length) return;
             setThinking(true);
+            const upload = new AbortController();
+            requestRef.current = upload;
             try {
               const form = new FormData();
               const ext = mr.mimeType.includes('mp4') ? 'm4a' : 'webm';
               form.append('audio', new Blob(chunks, { type: mr.mimeType }), `fein-ask.${ext}`);
               form.append('terms', 'SoDiTEC, Fein, RoleFlip, Dynamic Programming, Eigenvalue');
-              const r = await fetch('/api/speech', { method: 'POST', body: form });
-              const j = (await r.json().catch(() => ({}))) as { text?: string };
+              const r = await fetch('/api/speech', {
+                method: 'POST',
+                body: form,
+                signal: deadline(60_000, upload.signal),
+              });
+              const j = (await r.json().catch(() => ({}))) as { text?: string; error?: string };
+              thinkingRef.current = false;
               setThinking(false);
               if (r.ok && j.text?.trim()) {
                 void sendQuestion(j.text.trim(), true);
+              } else {
+                setMicHint(j.error || 'Fein chưa nghe rõ. Bạn nói lại hoặc nhập câu hỏi nhé.');
+                setShowChat(true);
               }
             } catch {
+              if (upload.signal.aborted) return;
+              thinkingRef.current = false;
               setThinking(false);
+              setMicHint('Chưa gửi được lời nói. Bạn thử lại hoặc nhập câu hỏi nhé.');
+              setShowChat(true);
             }
           };
 
           mediaRecRef.current = mr;
+          finishListeningRef.current = () => {
+            if (mr.state !== 'inactive') mr.stop();
+          };
           setMicBlocked(false);
           setListening(true);
           mr.start();
@@ -885,8 +804,13 @@ export default function FeinGlobalAssistant() {
           setMicBlocked(true);
           setMicHint('Hãy cấp quyền Micro để trò chuyện trực tiếp bằng giọng nói cùng Sâu Fein.');
           setListening(false);
+          setShowChat(true);
         }
       })();
+    } else {
+      setMicBlocked(true);
+      setMicHint('Trình duyệt này chưa hỗ trợ micro. Bạn nhập câu hỏi giúp Fein nhé.');
+      setShowChat(true);
     }
   }, [sendQuestion, stopListening, stopSpeaking]);
 
@@ -916,16 +840,16 @@ export default function FeinGlobalAssistant() {
 
   // Expand Fein companion AND wake/listen immediately (chat bubble stays hidden until user taps it!)
   const activateWormAndListen = useCallback(() => {
-    unlockBrowserAudio();
+    unlockVoicePlayer();
     setOpen(true);
     openRef.current = true;
     wakeIfNeededAndListen();
-  }, [unlockBrowserAudio, wakeIfNeededAndListen]);
+  }, [wakeIfNeededAndListen]);
 
   useEffect(() => {
     const onOpenFein = (ev: Event) => {
       const detail = (ev as CustomEvent<{ prompt?: string; showChat?: boolean }>).detail;
-      unlockBrowserAudio();
+      unlockVoicePlayer();
       setOpen(true);
       openRef.current = true;
       if (detail?.showChat) {
@@ -940,7 +864,7 @@ export default function FeinGlobalAssistant() {
     };
     window.addEventListener('rf-open-fein', onOpenFein);
     return () => window.removeEventListener('rf-open-fein', onOpenFein);
-  }, [sendQuestion, unlockBrowserAudio, wakeIfNeededAndListen]);
+  }, [sendQuestion, wakeIfNeededAndListen]);
 
   // Close with Escape; press B (when not typing in input) to reset voice recording to 0s & speak again!
   useEffect(() => {
@@ -951,24 +875,21 @@ export default function FeinGlobalAssistant() {
           setShowChat(false);
           return;
         }
-        pendingListenAfterWakeRef.current = false;
-        stopListening();
-        stopSpeaking();
-        setOpen(false);
+        closeFein();
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        unlockBrowserAudio();
+        unlockVoicePlayer();
         wakeIfNeededAndListen();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, stopListening, stopSpeaking, unlockBrowserAudio, wakeIfNeededAndListen]);
+  }, [closeFein, open, wakeIfNeededAndListen]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -976,17 +897,12 @@ export default function FeinGlobalAssistant() {
     }
   }, [messages, liveTranscript, thinking]);
 
-  // Collapse Fein silently in a lesson room (only the corner badge stays) and on sign-in pages (nothing stays).
+  // A lesson has its own Fein, and the sign-in form needs the space.
   useEffect(() => {
-    if (!isLessonRoom && !isAuthPage) return;
-    pendingListenAfterWakeRef.current = false;
-    stopListening();
-    stopSpeaking();
-    setShowChat(false);
-    setOpen(false);
-  }, [isAuthPage, isLessonRoom, stopListening, stopSpeaking]);
+    if (isLessonRoom || isAuthPage) closeFein();
+  }, [closeFein, isAuthPage, isLessonRoom]);
 
-  if (isAuthPage) return null;
+  if (isAuthPage || isLessonRoom) return null;
 
   const greeting = feinGreeting({ listening, micBlocked });
   const shownMessages = messages.map((m) => (m.id === 'fein-ready' ? { ...m, text: greeting } : m));
@@ -999,11 +915,11 @@ export default function FeinGlobalAssistant() {
           <span>{agentToast}</span>
         </div>
       )}
-      {/* Compact Floating Fein Caterpillar Launcher Button (ultra-mini on lesson pages) */}
+      {/* Compact Floating Fein Caterpillar Launcher Button */}
       {!open && (
         <button
           type="button"
-          className={isLessonRoom ? 'sd-fein-worm-fab is-mini' : 'sd-fein-worm-fab'}
+          className="sd-fein-worm-fab"
           onClick={activateWormAndListen}
           aria-label={
             fabMood === 'sleeping'
@@ -1011,20 +927,14 @@ export default function FeinGlobalAssistant() {
               : 'Ấn vào Sâu Fein để bật mic trò chuyện ngay'
           }
         >
-          <FeinCaterpillar
-            size={isLessonRoom ? 28 : 58}
-            mood={fabMood}
-            wakeProgress={wakeProgress}
-          />
-          {!isLessonRoom && (
-            <span className="sd-fein-worm-fab-tip">
-              {fabMood === 'waking'
-                ? 'Fein đang chuẩn bị giọng…'
-                : fabMood === 'sleeping'
-                  ? 'Chạm để trò chuyện với Fein'
-                  : 'Chạm vào Fein để nói ngay'}
-            </span>
-          )}
+          <FeinCaterpillar size={58} mood={fabMood} wakeProgress={wakeProgress} />
+          <span className="sd-fein-worm-fab-tip">
+            {fabMood === 'waking'
+              ? 'Fein đang chuẩn bị giọng…'
+              : fabMood === 'sleeping'
+                ? 'Chạm để trò chuyện với Fein'
+                : 'Chạm vào Fein để nói ngay'}
+          </span>
         </button>
       )}
 
@@ -1047,6 +957,8 @@ export default function FeinGlobalAssistant() {
                   <button
                     type="button"
                     className="sd-fein-glass-icon-btn"
+                    aria-label="Tự động nghe tiếp sau khi Fein nói xong"
+                    aria-pressed={handsFreeLoop}
                     title={handsFreeLoop ? 'Đang bật tự động nghe tiếp sau khi Fein nói xong' : 'Chế độ bấm Mic thủ công'}
                     onClick={() => setHandsFreeLoop((v) => !v)}
                     style={
@@ -1083,7 +995,7 @@ export default function FeinGlobalAssistant() {
                     key={m.id}
                     className={m.role === 'user' ? 'sd-fein-bubble-user' : 'sd-fein-bubble-bot'}
                   >
-                    <div><MathText text={m.text} /></div>
+                    <div><LazyMathText text={m.text} /></div>
 
                     {m.role === 'assistant' && (m.ttsTicket || (m.links && m.links.length > 0)) && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -1155,7 +1067,8 @@ export default function FeinGlobalAssistant() {
                 {micHint && (
                   <div
                     className="sd-fein-bubble-bot"
-                    style={{ fontSize: '0.8rem', color: '#b45309', borderColor: 'rgba(245, 158, 11, 0.4)' }}
+                    role="alert"
+                    style={{ fontSize: '0.8rem', color: '#854d0e', borderColor: 'rgba(245, 158, 11, 0.4)' }}
                   >
                     {micHint}
                   </div>
@@ -1209,15 +1122,17 @@ export default function FeinGlobalAssistant() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder={listening ? 'Đang nghe giọng nói của bạn…' : 'Nhập câu hỏi cho Fein…'}
+                  aria-label="Câu hỏi cho Fein"
+                  maxLength={1200}
+                  enterKeyHint="send"
                   style={{
                     border: '1px solid rgba(255, 255, 255, 0.88)',
                     background: 'rgba(255, 255, 255, 0.68)',
                     boxShadow: 'inset 0 1px 3px rgba(15, 23, 42, 0.06)',
                     borderRadius: 999,
                     padding: '9px 15px',
-                    fontSize: '0.86rem',
+                    fontSize: '1rem',
                     color: '#0f172a',
-                    outline: 'none',
                     width: '100%',
                   }}
                 />
@@ -1253,14 +1168,14 @@ export default function FeinGlobalAssistant() {
               type="button"
               className="sd-fein-companion-actor"
               onClick={() => {
-                unlockBrowserAudio();
+                unlockVoicePlayer();
                 if (powerState === 'waking') return;
-                if (listening) stopListening();
+                if (listening) finishListeningRef.current?.();
                 else wakeIfNeededAndListen();
               }}
               aria-label={
                 listening
-                  ? 'Fein đang nghe — chạm để dừng micro'
+                  ? 'Fein đang nghe — chạm khi bạn nói xong'
                   : 'Chạm vào Fein để bật micro nói chuyện'
               }
             >
@@ -1300,11 +1215,11 @@ export default function FeinGlobalAssistant() {
               <GlassButtonGroupItem
                 disabled={powerState === 'waking'}
                 onClick={() => {
-                  unlockBrowserAudio();
+                  unlockVoicePlayer();
                   if (powerState === 'waking') return;
                   if (listening) {
                     pendingListenAfterWakeRef.current = false;
-                    stopListening();
+                    finishListeningRef.current?.();
                   } else {
                     wakeIfNeededAndListen();
                   }
@@ -1313,7 +1228,7 @@ export default function FeinGlobalAssistant() {
                   powerState === 'waking'
                     ? 'Fein đang thức dậy, vui lòng chờ'
                     : listening
-                      ? 'Dừng nghe'
+                      ? 'Nói xong, gửi cho Fein'
                       : 'Bật micro nói chuyện với Fein'
                 }
                 className={listening ? 'text-rose-600' : 'text-[#0b3b66]'}
@@ -1354,13 +1269,7 @@ export default function FeinGlobalAssistant() {
 
               <GlassButtonGroupItem
                 aria-label="Thu gọn Fein"
-                onClick={() => {
-                  pendingListenAfterWakeRef.current = false;
-                  stopListening();
-                  stopSpeaking();
-                  setShowChat(false);
-                  setOpen(false);
-                }}
+                onClick={closeFein}
                 className="text-[#0b3b66]"
               >
                 <X />

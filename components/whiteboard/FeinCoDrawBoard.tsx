@@ -131,7 +131,8 @@ export function FeinCoDrawBoard({
               background: 'rgba(255,255,255,0.16)',
               color: '#ffffff',
               borderRadius: 999,
-              padding: '4px 10px',
+              padding: '4px 12px',
+              minHeight: 36,
               fontSize: '0.74rem',
               fontWeight: 600,
               display: 'inline-flex',
@@ -153,8 +154,8 @@ export function FeinCoDrawBoard({
                 background: 'rgba(255,255,255,0.18)',
                 color: '#ffffff',
                 borderRadius: '50%',
-                width: 26,
-                height: 26,
+                width: 36,
+                height: 36,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -167,12 +168,14 @@ export function FeinCoDrawBoard({
         </div>
       </div>
 
+      {/* On a phone the drawing keeps a readable size and is swiped sideways. */}
+      <div style={{ overflowX: 'auto' }}>
       <svg
         viewBox={`0 0 ${VB_W} ${VB_H}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label={cleanTitle}
-        style={{ width: '100%', height: 'auto', display: 'block' }}
+        style={{ width: '100%', minWidth: 720, height: 'auto', display: 'block' }}
       >
         <defs>
           <pattern id="wbFeinDots" width="26" height="26" patternUnits="userSpaceOnUse">
@@ -334,6 +337,7 @@ export function FeinCoDrawBoard({
           </g>
         )}
       </svg>
+      </div>
     </div>
   );
 }

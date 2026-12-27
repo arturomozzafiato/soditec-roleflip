@@ -1,4 +1,4 @@
-import { guardAiCall } from '@/lib/ai-guard';
+import { clientAddress, guardAiCall } from '@/lib/ai-guard';
 import { currentUser, learnerIdentity } from '@/lib/auth';
 import { AppError, hasActiveSession } from '@/lib/store';
 import {
@@ -29,14 +29,13 @@ function reserveTurn(owner: string) {
   for (const [key, times] of calls) if (times[times.length - 1] <= now - windowMs) calls.delete(key);
   const recent = (calls.get(owner) || []).filter((at) => at > now - windowMs);
   if (recent.length >= 12)
-    throw new IngestError('Bạn vừa gửi nhiều lượt nói. Hãy chờ một phút hoặc chuyển sang Chat.', 429);
+    throw new IngestError('Bạn vừa gửi nhiều lượt nói. Hãy chờ một phút hoặc chuyển sang «Nhập chữ».', 429);
   calls.set(owner, [...recent, now]);
 }
 
 export async function POST(request: Request) {
   try {
     const [owner, user] = await Promise.all([learnerIdentity(), currentUser()]);
-    const forwardedIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'guest';
     const rateKey =
       owner && hasActiveSession(owner)
         ? owner
@@ -44,7 +43,7 @@ export async function POST(request: Request) {
           ? `user:${user.id}`
           : owner
             ? `anon:${owner}`
-            : `ip:${forwardedIp}`;
+            : `ip:${clientAddress(request)}`;
     const hasGroq = Boolean(process.env.GROQ_API_KEY);
     const hasLocal = !hasGroq && (await localSpeechAvailable());
     const hasGemini = !hasGroq && !hasLocal && geminiLectureConfigured();

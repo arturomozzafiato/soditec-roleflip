@@ -3,7 +3,18 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, Check, ClipboardCheck, GraduationCap, LogOut, Sparkles, User } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  ClipboardCheck,
+  GraduationCap,
+  LogOut,
+  MessageSquareText,
+  Presentation,
+  Sparkles,
+  User,
+  UsersRound,
+} from 'lucide-react';
 import { RoleFlipLockup } from './RoleFlipLogo';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import type { PublicUser, UserNotification } from '@/lib/users';
@@ -21,6 +32,23 @@ function formatUserPill(fullName: string): { initial: string; shortLabel: string
   return { initial, shortLabel };
 }
 
+const notificationIcons: Record<string, typeof Bell> = {
+  course_ready: GraduationCap,
+  student_report: UsersRound,
+  personal_report_ready: ClipboardCheck,
+  teacher_review: MessageSquareText,
+};
+
+function timeAgo(iso: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(minutes)) return '';
+  if (minutes < 1) return 'Vừa xong';
+  if (minutes < 60) return `${minutes} phút trước`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} giờ trước`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))} ngày trước`;
+  return new Date(iso).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+}
+
 export default function Header({
   demo = false,
   initialUser = null,
@@ -35,7 +63,10 @@ export default function Header({
   const isCourses = path.startsWith('/courses') || path.startsWith('/learn') || path === '/demo';
   const isMyReports = path.startsWith('/my-reports');
   const isTeacherArea = path.startsWith('/teacher');
-  const isHome = !isCourses && !isMyReports && !isTeacherArea && !path.startsWith('/login');
+  const isHome = path === '/';
+  const isLogin = path.startsWith('/login');
+  // Signing in leads back to the page it was started from.
+  const loginHref = isHome || isLogin || path.startsWith('/reset-password') ? '/login' : '/login?next=' + encodeURIComponent(path);
 
   const [user, setUser] = useState<PublicUser | null>(initialUser);
   const [teacherAccess, setTeacherAccess] = useState(initialTeacher);
@@ -160,9 +191,9 @@ export default function Header({
 
   const providerLabel =
     user?.provider === 'hust_sso'
-      ? 'SSO @hust.edu.vn'
+      ? 'Tài khoản @hust.edu.vn'
       : user?.provider === 'sis_sso'
-        ? 'SSO @sis.hust.edu.vn'
+        ? 'Tài khoản @sis.hust.edu.vn'
         : user?.provider === 'gmail'
           ? 'Gmail'
           : 'Tài khoản';
@@ -233,23 +264,25 @@ export default function Header({
                 </div>
                 {!(user || teacherAccess) ? (
                   <div className="sd-popover-empty" style={{ display: 'grid', gap: 10 }}>
-                    <span>Đăng nhập để xem thông báo học tập.</span>
+                    <span>Đăng nhập để xem thông báo của bạn.</span>
                     <Link
-                      href="/login"
+                      href={loginHref}
                       className="sd-btn-primary"
                       style={{ width: 'fit-content' }}
                       onClick={() => setOpenMenu('none')}
                     >
-                      Đăng nhập nhận thông báo
+                      Đăng nhập
                     </Link>
                   </div>
                 ) : notifications.length === 0 ? (
                   <p className="sd-popover-empty">
-                    Chưa có thông báo mới. Khi khoá học AI tạo xong video hoặc có báo cáo mới, bạn sẽ nhận thông báo tại đây.
+                    Chưa có thông báo nào.
                   </p>
                 ) : (
                   <div className="sd-notif-list">
-                    {notifications.map((n) => (
+                    {notifications.map((n) => {
+                      const NotificationIcon = notificationIcons[n.kind] ?? Bell;
+                      return (
                       <button
                         type="button"
                         key={n.id}
@@ -257,14 +290,16 @@ export default function Header({
                         onClick={() => void openNotification(n)}
                       >
                         <span className="sd-notif-icon">
-                          <Sparkles size={14} />
+                          <NotificationIcon size={14} />
                         </span>
                         <span>
                           <strong>{n.title}</strong>
                           <small>{n.body}</small>
+                          <time dateTime={n.createdAt}>{timeAgo(n.createdAt)}</time>
                         </span>
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -307,15 +342,20 @@ export default function Header({
                     </div>
                   </div>
                   <div className="sd-popover-links">
+                    {(user.role === 'teacher' || teacherAccess) && (
+                      <Link href="/teacher" onClick={() => setOpenMenu('none')}>
+                        <Presentation size={15} /> Phòng giảng viên
+                      </Link>
+                    )}
                     <Link href="/courses?enrolled=1" onClick={() => setOpenMenu('none')}>
                       <GraduationCap size={15} /> Khoá học của tôi
                     </Link>
                     <Link href="/my-reports" onClick={() => setOpenMenu('none')}>
-                      <ClipboardCheck size={15} /> Báo cáo cá nhân của tôi
+                      <ClipboardCheck size={15} /> Báo cáo của tôi
                     </Link>
                     {(user.role === 'teacher' || teacherAccess) && (
                       <Link href="/teacher/ai-course" onClick={() => setOpenMenu('none')}>
-                        <Sparkles size={15} /> Tạo khoá học từ Syllabus PDF
+                        <Sparkles size={15} /> Tạo khoá học từ đề cương PDF
                       </Link>
                     )}
                     <button type="button" onClick={() => void handleLogout()}>
@@ -338,7 +378,7 @@ export default function Header({
             >
               {adminAccess ? 'Admin · Thoát' : 'Giảng viên · Thoát'}
             </GlassButton>
-          ) : (
+          ) : isLogin ? null : (
             <GlassButton
               asChild
               size="md"
@@ -348,7 +388,7 @@ export default function Header({
               className="bg-[#0b3b66] text-white"
               aria-label="Đăng nhập"
             >
-              <Link href="/login">Đăng nhập</Link>
+              <Link href={loginHref}>Đăng nhập</Link>
             </GlassButton>
           )}
         </div>

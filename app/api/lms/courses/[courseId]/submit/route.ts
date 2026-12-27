@@ -1,7 +1,22 @@
-import { requireLmsStudentIdentity, isTeacher } from '@/lib/auth';
+import { currentUser, isTeacher, requireLmsStudentIdentity } from '@/lib/auth';
 import { body, route } from '@/lib/http';
+import { learnerSubsection } from '@/lib/lms-course';
+import {
+  examDeadline,
+  findComponent,
+  findSubsection,
+  gradeProblem,
+  hasAnswer,
+  isAutoGraded,
+  isPastDue,
+  missingPrerequisite,
+  oraMaxScore,
+} from '@/lib/lms-grading';
 import {
   computeStudentProgress,
+  defaultTrack,
+  enrollStudent,
+  getEnrollment,
   getLMSCourse,
   listExamAttempts,
   listSubmissions,
@@ -9,105 +24,17 @@ import {
   saveSubmission,
 } from '@/lib/lms-store';
 import { AppError } from '@/lib/store';
-import type { ProblemData, UnitComponent } from '@/lib/lms-types';
+import type { CourseSubsection, ProblemSubmissionRecord } from '@/lib/lms-types';
 
 type Ctx = { params: Promise<{ courseId: string }> };
 
-function gradeProblem(p: ProblemData, answer: unknown): { score: number; maxScore: number; correct: boolean; message: string } {
-  const maxScore = p.weight;
-  if (p.kind === 'multiple_choice') {
-    const chosen = Number(answer);
-    const correct = chosen === p.correctIndex;
-    const optionLetter = (i: number) => String.fromCharCode(65 + i);
-    const exps = p.choiceExplanations;
-    let message: string;
-    if (correct) {
-      const rightExp =
-        exps?.[chosen]?.trim() || p.explanation?.trim() || 'Bạn đã chọn đúng đáp án.';
-      const others = (p.choices || [])
-        .map((_, i) => i)
-        .filter((i) => i !== p.correctIndex)
-        .map((i) => {
-          const r = exps?.[i]?.trim();
-          return r ? `• ${optionLetter(i)}: ${r}` : '';
-        })
-        .filter(Boolean)
-        .join('\n');
-      message =
-        `Chính xác! Đáp án ${optionLetter(chosen)} đúng vì ${rightExp}` +
-        (others ? `\n\nVì sao các phương án khác sai:\n${others}` : '');
-    } else {
-      const wrongExp =
-        Number.isInteger(chosen) && chosen >= 0 ? exps?.[chosen]?.trim() : '';
-      message = wrongExp
-        ? `Phương án ${optionLetter(chosen)} chưa chính xác vì ${wrongExp} Hãy thử chọn lại nhé!`
-        : 'Chưa chính xác. Hãy xem lại gợi ý hoặc đối chiếu bài giảng rồi chọn lại nhé.';
-    }
-    return {
-      score: correct ? maxScore : 0,
-      maxScore,
-      correct,
-      message,
-    };
-  }
-  if (p.kind === 'checkbox_halves') {
-    const selected = Array.isArray(answer) ? (answer as number[]) : [];
-    const expected = new Set(p.correctIndices || []);
-    const selSet = new Set(selected);
-    let mistakes = 0;
-    const totalChoices = p.choices?.length || 1;
-    for (let i = 0; i < totalChoices; i++) {
-      if (expected.has(i) !== selSet.has(i)) mistakes++;
-    }
-    const factor = mistakes === 0 ? 1 : mistakes === 1 ? 0.5 : 0;
-    return {
-      score: Number((maxScore * factor).toFixed(2)),
-      maxScore,
-      correct: mistakes === 0,
-      message:
-        mistakes === 0
-          ? 'Chính xác 100%!'
-          : factor > 0
-            ? `Đúng một phần (Halves: ${factor * 100}% điểm, sai lệch 1 lựa chọn).`
-            : 'Chưa đạt điểm (sai từ 2 lựa chọn trở lên).',
-    };
-  }
-  if (p.kind === 'numerical') {
-    const val = Number(answer);
-    const exp = p.expectedNumber ?? 0;
-    const tol = ((p.tolerancePercent ?? 1) / 100) * Math.abs(exp || 1);
-    const correct = Number.isFinite(val) && Math.abs(val - exp) <= tol;
-    return {
-      score: correct ? maxScore : 0,
-      maxScore,
-      correct,
-      message: correct ? 'Đáp án số nằm trong sai số cho phép!' : `Giá trị kỳ vọng khoảng ${exp} (±${p.tolerancePercent ?? 1}%).`,
-    };
-  }
-  if (p.kind === 'text_input') {
-    const raw = String(answer || '').trim();
-    const exp = (p.expectedText || '').trim();
-    const correct = p.caseSensitive ? raw === exp : raw.toLowerCase() === exp.toLowerCase();
-    return {
-      score: correct ? maxScore : 0,
-      maxScore,
-      correct,
-      message: correct ? 'Chính xác!' : 'Chưa khớp với đáp án mẫu.',
-    };
-  }
-  if (p.kind === 'dropdown') {
-    const picked = Array.isArray(answer) ? (answer as string[]) : [];
-    const opts = p.dropdownOptions || [];
-    const rightCount = opts.filter((o, idx) => picked[idx] === o.correct).length;
-    const ratio = opts.length ? rightCount / opts.length : 0;
-    return {
-      score: Number((maxScore * ratio).toFixed(2)),
-      maxScore,
-      correct: rightCount === opts.length,
-      message: `Đúng ${rightCount}/${opts.length} ô chọn.`,
-    };
-  }
-  return { score: 0, maxScore, correct: false, message: 'Đã ghi nhận bài làm.' };
+const MAX_TEXT = 50_000;
+
+function writtenAnswer(value: unknown, emptyMessage: string): string {
+  const text = typeof value === 'string' ? value : '';
+  if (!text.trim()) throw new AppError(emptyMessage);
+  if (text.length > MAX_TEXT) throw new AppError('Bài làm quá dài. Hãy rút gọn xuống dưới 50.000 ký tự.');
+  return text;
 }
 
 export async function POST(req: Request, { params }: Ctx) {
@@ -116,148 +43,145 @@ export async function POST(req: Request, { params }: Ctx) {
     const id = decodeURIComponent(courseId);
     const course = getLMSCourse(id);
     const data = (await body(req)) as Record<string, unknown>;
-    const staff = await isTeacher();
-    const sessionStudentId = await requireLmsStudentIdentity();
-    const studentId = staff && data.studentId ? String(data.studentId) : sessionStudentId;
+    const [staff, user, studentId] = await Promise.all([isTeacher(), currentUser(), requireLmsStudentIdentity()]);
     const action = String(data.action || 'problem');
 
-    if (action === 'timed_exam_start') {
-      const subsectionId = String(data.subsectionId || '');
-      const existing = listExamAttempts(id, studentId).find((a) => a.subsectionId === subsectionId);
-      if (existing && existing.status === 'submitted')
-        throw new AppError('Bạn đã nộp bài thi này.', 409);
-      const attempt =
-        existing && existing.status === 'in_progress'
-          ? existing
-          : saveExamAttempt({
-              courseId: id,
-              studentId,
-              subsectionId,
-              startedAt: new Date().toISOString(),
-              finishedAt: null,
-              allowanceMinutes: existing?.allowanceMinutes ?? 0,
-              lockedSession: false,
-              status: 'in_progress',
-            });
-      return { attempt };
-    }
+    // Refuses drafts and invitation-only courses. An open course enrolls the student on the first answer.
+    const enrollment =
+      getEnrollment(id, studentId) ??
+      (staff ? null : enrollStudent(id, studentId, user?.name || 'Học viên', user?.email || '', defaultTrack(course)));
+    const attempts = listExamAttempts(id, studentId);
+    const attemptOf = (subsectionId: string) => attempts.find((a) => a.subsectionId === subsectionId);
+    const progress = () => computeStudentProgress(course, studentId);
 
-    if (action === 'timed_exam_finish') {
-      const subsectionId = String(data.subsectionId || '');
-      const existing = listExamAttempts(id, studentId).find((a) => a.subsectionId === subsectionId);
-      const attempt = saveExamAttempt({
-        courseId: id,
-        studentId,
-        subsectionId,
-        startedAt: existing?.startedAt || new Date().toISOString(),
-        finishedAt: new Date().toISOString(),
-        allowanceMinutes: existing?.allowanceMinutes ?? 0,
-        lockedSession: existing?.lockedSession ?? false,
-        status: data.timedOut ? 'timed_out' : 'submitted',
+    /** Lecturers may try everything. Students get the lesson only when it is open to them. */
+    const assertOpen = (subsection: CourseSubsection, visible: boolean) => {
+      if (staff) return;
+      if (!visible) throw new AppError('Không tìm thấy bài này trong khoá học.', 404);
+      if (isPastDue(course, subsection, enrollment)) throw new AppError('Bài này đã hết hạn nộp.', 409);
+      const ratios = new Map(
+        progress().sectionDetails.flatMap((s) => s.subsections.map((x) => [x.id, x.possible > 0 ? x.ratio : null])),
+      );
+      const required = missingPrerequisite(course, subsection, {
+        attempts,
+        completedUnitIds: enrollment?.completedUnitIds || [],
+        ratioOf: (subsectionId) => ratios.get(subsectionId) ?? null,
       });
-      return { attempt, progress: computeStudentProgress(course, studentId) };
+      if (required) throw new AppError(`Hãy hoàn thành «${required.title}» trước khi làm bài này.`, 409);
+    };
+
+    if (action === 'timed_exam_start' || action === 'timed_exam_finish') {
+      const subsection = findSubsection(course, String(data.subsectionId || ''));
+      if (!subsection) throw new AppError('Không tìm thấy bài thi này trong khoá học.', 404);
+      if (!subsection.timedExamMinutes) throw new AppError('Mục này không phải bài thi tính giờ.');
+      const section = course.sections.find((s) => s.subsections.includes(subsection));
+      const existing = attemptOf(subsection.id);
+
+      if (action === 'timed_exam_start') {
+        assertOpen(subsection, !subsection.hideFromLearners && !section?.hideFromLearners);
+        if (existing?.status === 'submitted' || existing?.status === 'timed_out')
+          throw new AppError('Lượt thi của bạn đã kết thúc.', 409);
+        const attempt =
+          existing?.status === 'in_progress'
+            ? existing
+            : saveExamAttempt({
+                courseId: id,
+                studentId,
+                subsectionId: subsection.id,
+                startedAt: new Date().toISOString(),
+                finishedAt: null,
+                allowanceMinutes: existing?.allowanceMinutes ?? 0,
+                lockedSession: false,
+                status: 'in_progress',
+              });
+        // The questions were withheld until now.
+        return { attempt, subsection: staff ? subsection : learnerSubsection(subsection, attempt) };
+      }
+
+      if (!existing || existing.status === 'reset') throw new AppError('Bạn chưa bắt đầu bài thi này.', 409);
+      if (existing.status !== 'in_progress') return { attempt: existing, progress: progress() };
+      const deadline = examDeadline(subsection, existing);
+      const attempt = saveExamAttempt({
+        ...existing,
+        finishedAt: new Date().toISOString(),
+        status: deadline !== null && Date.now() >= deadline ? 'timed_out' : 'submitted',
+      });
+      return { attempt, progress: progress() };
     }
 
     const componentId = String(data.componentId || '');
-    let foundComp: UnitComponent | undefined;
-    let foundSubId = '';
-    for (const sec of course.sections) {
-      for (const sub of sec.subsections) {
-        for (const u of sub.units) {
-          const c = u.components.find((x) => x.id === componentId);
-          if (c) {
-            foundComp = c;
-            foundSubId = sub.id;
-          }
-        }
-      }
-    }
-    if (!foundComp) throw new AppError('Không tìm thấy thành phần bài tập.', 404);
-
-    const prev = listSubmissions(id, studentId).find((s) => s.componentId === componentId);
-
-    if (action === 'problem' && foundComp.problem) {
-      if (foundComp.problem.maxAttempts && (prev?.attempts || 0) >= foundComp.problem.maxAttempts) {
-        throw new AppError('Đã hết số lần thử tối đa cho câu hỏi này.', 409);
-      }
-      const res = gradeProblem(foundComp.problem, data.answer);
-      const saved = saveSubmission({
-        courseId: id,
-        studentId,
-        componentId,
-        locationId: foundComp.problem.locationId,
-        subsectionId: foundSubId,
-        answer: data.answer,
-        score: res.score,
-        maxScore: res.maxScore,
-        attempts: (prev?.attempts || 0) + 1,
-        submittedAt: new Date().toISOString(),
-      });
-      return {
-        submission: saved,
-        result: res,
-        progress: computeStudentProgress(course, studentId),
-      };
-    }
-
-    if (action === 'coderunner' && foundComp.coderunner) {
-      const code = String(data.code || '');
-      const cr = foundComp.coderunner;
-      // Evaluate test cases safely in demo mode (checks required logic & syntax patterns)
-      const looksValid =
-        code.trim().length > 10 &&
-        (code.includes('section') || code.includes('print') || code.includes('console.log') || code.includes('printf'));
-      const passedCount = looksValid ? cr.testCases.length : 0;
-      const score = cr.testCases.length ? Math.round((passedCount / cr.testCases.length) * cr.weight) : 0;
-      const testResults = cr.testCases.map((tc) => ({
-        name: tc.name,
-        input: tc.input,
-        expected: tc.output,
-        actual: looksValid ? tc.output : 'Syntax/Output mismatch',
-        passed: looksValid,
-      }));
-      const saved = saveSubmission({
-        courseId: id,
-        studentId,
-        componentId,
-        locationId: foundComp.id,
-        subsectionId: foundSubId,
-        answer: code,
-        score,
-        maxScore: cr.weight,
-        attempts: (prev?.attempts || 0) + 1,
-        submittedAt: new Date().toISOString(),
-      });
-      return { submission: saved, testResults, progress: computeStudentProgress(course, studentId) };
-    }
-
-    if (action === 'ora' && foundComp.ora) {
-      const maxOra = foundComp.ora.rubric.reduce(
-        (s, r) => s + Math.max(...r.options.map((o) => o.points), 0),
-        0,
+    const found = findComponent(course, (c) => c.id === componentId);
+    if (!found) throw new AppError('Không tìm thấy bài tập này.', 404);
+    const { component, subsection } = found;
+    assertOpen(subsection, found.visible);
+    if (subsection.timedExamMinutes && !staff && attemptOf(subsection.id)?.status !== 'in_progress') {
+      throw new AppError(
+        attemptOf(subsection.id) && attemptOf(subsection.id)?.status !== 'reset'
+          ? 'Lượt thi đã kết thúc nên không nhận thêm câu trả lời.'
+          : 'Hãy bấm «Bắt đầu tính giờ làm bài» trước khi trả lời.',
+        409,
       );
-      const nextStep = (data.step as 'practice' | 'peer' | 'self' | 'staff' | 'done') || 'peer';
-      const saved = saveSubmission({
+    }
+
+    const previous = listSubmissions(id, studentId).find((s) => s.componentId === componentId);
+    const save = (result: Pick<ProblemSubmissionRecord, 'locationId' | 'answer' | 'score' | 'maxScore' | 'needsGrading' | 'oraState'>) =>
+      saveSubmission({
         courseId: id,
         studentId,
         componentId,
-        locationId: foundComp.id,
-        subsectionId: foundSubId,
-        answer: String(data.responseText || ''),
-        score: prev?.score || 0,
-        maxScore: maxOra,
-        attempts: (prev?.attempts || 0) + 1,
+        subsectionId: subsection.id,
+        attempts: (previous?.attempts || 0) + 1,
         submittedAt: new Date().toISOString(),
-        oraState: {
-          step: nextStep,
-          responseText: String(data.responseText || prev?.oraState?.responseText || ''),
-          attachmentName: data.attachmentName ? String(data.attachmentName) : prev?.oraState?.attachmentName,
-          peerReviewsDone: Number(data.peerReviewsDone ?? prev?.oraState?.peerReviewsDone ?? 0),
-          staffScores: prev?.oraState?.staffScores,
-          staffComment: prev?.oraState?.staffComment,
-        },
+        ...result,
       });
-      return { submission: saved, progress: computeStudentProgress(course, studentId) };
+
+    if (action === 'problem' && component.problem) {
+      const problem = component.problem;
+      if (problem.maxAttempts && (previous?.attempts || 0) >= problem.maxAttempts)
+        throw new AppError('Bạn đã dùng hết số lần nộp cho câu hỏi này.', 409);
+      if (!hasAnswer(problem, data.answer)) {
+        throw new AppError(
+          problem.kind === 'numerical'
+            ? 'Hãy nhập một số, ví dụ 3,14.'
+            : 'Hãy chọn hoặc nhập câu trả lời trước khi nộp.',
+        );
+      }
+      if (JSON.stringify(data.answer).length > MAX_TEXT) throw new AppError('Câu trả lời quá dài.');
+      const result = gradeProblem(problem, data.answer);
+      const submission = save({
+        locationId: problem.locationId,
+        answer: data.answer,
+        score: result.score,
+        maxScore: result.maxScore,
+        ...(isAutoGraded(problem) ? {} : { needsGrading: true }),
+      });
+      return { submission, result, progress: progress() };
+    }
+
+    if (action === 'coderunner' && component.coderunner) {
+      // This site has no sandbox for student code, so it never claims that the tests ran.
+      const submission = save({
+        locationId: component.id,
+        answer: writtenAnswer(data.code, 'Hãy viết mã nguồn trước khi nộp.'),
+        score: 0,
+        maxScore: component.coderunner.weight,
+        needsGrading: true,
+      });
+      return { submission, progress: progress() };
+    }
+
+    if (action === 'ora' && component.ora) {
+      const responseText = writtenAnswer(data.responseText, 'Hãy viết bài làm trước khi nộp.');
+      // A new version needs a new grade: the old score belonged to another text.
+      const submission = save({
+        locationId: component.id,
+        answer: responseText,
+        score: 0,
+        maxScore: oraMaxScore(component.ora),
+        needsGrading: true,
+        oraState: { step: 'staff', responseText, peerReviewsDone: 0 },
+      });
+      return { submission, progress: progress() };
     }
 
     throw new AppError('Loại bài nộp chưa được hỗ trợ.');

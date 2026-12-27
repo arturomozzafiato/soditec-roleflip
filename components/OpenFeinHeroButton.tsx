@@ -2,7 +2,6 @@
 
 import { Mic } from 'lucide-react';
 import FeinCaterpillar from './FeinCaterpillar';
-import { GlassBadge } from '@/components/liquid-glass/glass-badge';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { useFeinGpuWakeState } from '@/lib/use-fein-gpu-wake';
@@ -22,9 +21,6 @@ export default function OpenFeinHeroButton({ variant = 'button' }: { variant?: '
         }}
       >
         <GlassCard tint={0.62} blur={4} className="relative w-full p-6">
-          <GlassBadge className="absolute top-4 right-4 !bg-[#1267d6] text-white">
-            Live
-          </GlassBadge>
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('rf-open-fein'))}
@@ -50,7 +46,7 @@ export default function OpenFeinHeroButton({ variant = 'button' }: { variant?: '
                 ? `🌅 Sâu Fein đang thức dậy… ${wakeProgress > 0 ? `${Math.min(99, Math.round(wakeProgress))}%` : ''}`
                 : heroMood === 'sleeping'
                   ? '💤 Sâu Fein đang ngủ · Chạm để đánh thức Fein'
-                  : '🎙️ Chạm vào Fein để nói chuyện ngay'}
+                  : '🎙️ Nói chuyện với Fein'}
             </span>
           </button>
         </GlassCard>

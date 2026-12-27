@@ -351,6 +351,16 @@ export default function VoiceStudioClient({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string>('');
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  /** Set while the browser is asking for the microphone, so a second key press cannot open it twice. */
+  const openingRef = useRef(false);
+  const mountedRef = useRef(true);
+  /** The sentence on screen when recording started. The take belongs to it, whatever the filter does later. */
+  const [recordingPrompt, setRecordingPrompt] = useState<VoicePromptItem | null>(null);
+  // An upload can end after the person moved to another studio or recorded the sentence again.
+  const voiceIdRef = useRef(voiceId);
+  voiceIdRef.current = voiceId;
+  const takesRef = useRef(takesByPrompt);
+  takesRef.current = takesByPrompt;
 
   // Refresh available audio inputs and auto-prefer Maono PD200X whenever connected
   const refreshAudioDevices = useCallback(async (requestPermissionIfUnlabeled = false) => {
@@ -545,8 +555,14 @@ export default function VoiceStudioClient({
         cloudSynced: true,
         cloudAudioUrl: json.take?.audioUrl || take.cloudAudioUrl,
       };
+      const sameStudio = voiceIdRef.current === targetVoiceId;
+      const isLatest = (current?: StoredTake) => current?.createdAt === take.createdAt;
+      if (sameStudio && !isLatest(takesRef.current[take.promptId])) return true;
       await idbSaveTake(updated, targetVoiceId).catch(() => {});
-      setTakesByPrompt((prev) => (prev[take.promptId] ? { ...prev, [take.promptId]: updated } : prev));
+      if (sameStudio)
+        setTakesByPrompt((prev) =>
+          isLatest(prev[take.promptId]) ? { ...prev, [take.promptId]: updated } : prev,
+        );
       return true;
     } catch {
       return false;
@@ -642,7 +658,7 @@ export default function VoiceStudioClient({
     return counts;
   }, [prompts]);
 
-  const activePrompt = filteredPrompts[currentIdx] || filteredPrompts[0] || prompts[0];
+  const activePrompt = recordingPrompt || filteredPrompts[currentIdx] || filteredPrompts[0] || prompts[0];
   const activeTake = activePrompt ? takesByPrompt[activePrompt.id] : undefined;
 
   const stats = useMemo(() => {
@@ -683,7 +699,16 @@ export default function VoiceStudioClient({
     audioCtxRef.current = null;
   }, []);
 
-  useEffect(() => cleanupRecordingNodes, [cleanupRecordingNodes]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanupRecordingNodes();
+      previewAudioRef.current?.pause();
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = '';
+    };
+  }, [cleanupRecordingNodes]);
 
   // Shared Raw 48kHz Studio Stream initializer (locks onto selected Maono PD200X & disables AGC/NS/EC)
   const openStudioAudioCapture = useCallback(
@@ -701,7 +726,9 @@ export default function VoiceStudioClient({
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
-      } catch {
+      } catch (err) {
+        // The person said no. Asking again would only show the same question twice.
+        if (err instanceof DOMException && err.name === 'NotAllowedError') throw err;
         // Fallback if exact deviceId became stale after USB replug
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -713,6 +740,15 @@ export default function VoiceStudioClient({
           },
         });
       }
+
+      // Kept from here on, so that every way out of this function can close the microphone.
+      streamRef.current = stream;
+      const stopIfClosed = () => {
+        if (mountedRef.current) return;
+        cleanupRecordingNodes();
+        throw new Error('Phòng thu đã đóng.');
+      };
+      stopIfClosed();
 
       const track = stream.getAudioTracks()[0];
       const settings = track?.getSettings?.() || {};
@@ -728,9 +764,11 @@ export default function VoiceStudioClient({
       void refreshAudioDevices(false);
 
       const ctx = createBrowserAudioContext(TARGET_SAMPLE_RATE);
+      audioCtxRef.current = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
+      stopIfClosed();
       const source = ctx.createMediaStreamSource(stream);
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0; // Never monitor in browser with latency — use Maono PD200X 3.5mm jack!
@@ -773,16 +811,16 @@ export default function VoiceStudioClient({
         processorRef.current = proc;
       }
 
-      streamRef.current = stream;
-      audioCtxRef.current = ctx;
+      stopIfClosed();
       return { ctx, actualLabel };
     },
-    [refreshAudioDevices, selectedDeviceId, selectedDeviceObj],
+    [cleanupRecordingNodes, refreshAudioDevices, selectedDeviceId, selectedDeviceObj],
   );
 
   // 6-second Room Noise & Maono PD200X Gain Knob Calibration Wizard
   const runMaonoCalibration = useCallback(async () => {
-    if (recording || calibrating) return;
+    if (recording || calibrating || openingRef.current) return;
+    openingRef.current = true;
     setErrorMsg('');
     setStatusMsg('');
     setCalibReport(null);
@@ -896,11 +934,15 @@ export default function VoiceStudioClient({
           ? `Không thể kiểm tra Micro: ${err.message}`
           : 'Vui lòng cấp quyền truy cập Micro trên trình duyệt.',
       );
+    } finally {
+      openingRef.current = false;
     }
   }, [calibrating, cleanupRecordingNodes, enableHighPass75Hz, openStudioAudioCapture, recording]);
 
   const startRecording = useCallback(async () => {
-    if (!activePrompt || recording || calibrating) return;
+    if (!activePrompt || recording || calibrating || openingRef.current) return;
+    openingRef.current = true;
+    setRecordingPrompt(activePrompt);
     setErrorMsg('');
     setStatusMsg('');
     previewAudioRef.current?.pause();
@@ -933,13 +975,17 @@ export default function VoiceStudioClient({
         setRecSeconds(Number(((Date.now() - recStartedAtRef.current) / 1000).toFixed(1)));
       }, 100);
     } catch (err) {
+      cleanupRecordingNodes();
+      setRecordingPrompt(null);
       setErrorMsg(
         err instanceof Error
           ? `Không mở được Micro: ${err.message}`
           : 'Vui lòng cấp quyền Micro trên trình duyệt để thu âm.',
       );
+    } finally {
+      openingRef.current = false;
     }
-  }, [activePrompt, calibrating, openStudioAudioCapture, recording]);
+  }, [activePrompt, calibrating, cleanupRecordingNodes, openStudioAudioCapture, recording]);
 
   const stopRecordingAndSave = useCallback(
     async (advanceNext = true) => {
@@ -947,7 +993,10 @@ export default function VoiceStudioClient({
       const sr = audioCtxRef.current?.sampleRate || TARGET_SAMPLE_RATE;
       const usedLabel = selectedDeviceObj?.label || activeStreamSpec.split('·')[0]?.trim() || 'Maono PD200X';
       const chunks = pcmChunksRef.current;
+      // A second press before the next render finds nothing left to save.
+      pcmChunksRef.current = [];
       setRecording(false);
+      setRecordingPrompt(null);
       setVuPct(0);
       cleanupRecordingNodes();
 
@@ -985,7 +1034,9 @@ export default function VoiceStudioClient({
         );
       } else {
         setStatusMsg(`Đã lưu bản thu (${encoded.durationSec}s · ${encoded.peakDb} dBFS).`);
-        if (advanceNext && currentIdx < filteredPrompts.length - 1) {
+        // The list may have changed while recording; then the next sentence is already the one on screen.
+        const stillHere = filteredPrompts[currentIdx]?.id === activePrompt.id;
+        if (advanceNext && stillHere && currentIdx < filteredPrompts.length - 1) {
           setCurrentIdx((i) => i + 1);
         }
       }
@@ -996,7 +1047,7 @@ export default function VoiceStudioClient({
       cleanupRecordingNodes,
       currentIdx,
       enableHighPass75Hz,
-      filteredPrompts.length,
+      filteredPrompts,
       recording,
       selectedDeviceObj,
       uploadTakeToCloud,
@@ -1024,7 +1075,7 @@ export default function VoiceStudioClient({
     void player.play().catch(() => {});
   }, [activeTake]);
 
-  // Instant B-key Reset to 0.0s & Re-record current sentence without losing Maono stream!
+  // B starts the sentence again. An earlier take stays until the new one is saved over it.
   const resetAndRerecordCurrent = useCallback(() => {
     if (!activePrompt || calibrating) return;
     previewAudioRef.current?.pause();
@@ -1041,38 +1092,23 @@ export default function VoiceStudioClient({
       return;
     }
 
-    if (activeTake) {
-      const pid = activePrompt.id;
-      void idbDeleteTake(pid, voiceId);
-      void fetch(
-        `/api/teacher/voice-studio/takes?voiceId=${encodeURIComponent(voiceId)}&promptId=${encodeURIComponent(pid)}`,
-        {
-          method: 'DELETE',
-        },
-      ).catch(() => {});
-      setTakesByPrompt((prev) => {
-        const next = { ...prev };
-        delete next[pid];
-        return next;
-      });
-    }
-    setRecSeconds(0);
-    setLivePeakClipped(false);
-    setLivePeakDb(-60);
-    setStatusMsg('↺ Đã reset về 0.0s — bắt đầu thu lại câu này ngay!');
     void startRecording();
-  }, [activePrompt, activeTake, calibrating, recording, startRecording, voiceId]);
+  }, [activePrompt, calibrating, recording, startRecording]);
 
   // Keyboard shortcuts for rapid 3-6h studio sessions: Space = Start/Stop+Next, B = Reset 0s & Re-record, P = Play, R = Re-record
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|SUMMARY)$/.test(target?.tagName || '')) return;
       if (e.code === 'Space') {
         e.preventDefault();
+        // A held key repeats, which would stop the take it has just started.
+        if (e.repeat) return;
         if (recording) void stopRecordingAndSave(true);
         else void startRecording();
+      } else if (e.repeat) {
+        return;
       } else if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
         resetAndRerecordCurrent();
@@ -1582,6 +1618,7 @@ export default function VoiceStudioClient({
                   cursor: 'pointer',
                 }}
                 onClick={() => {
+                  if (recording) return;
                   setFilterCat(filterCat === cat ? 'all' : cat);
                   setCurrentIdx(0);
                 }}

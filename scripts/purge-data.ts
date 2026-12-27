@@ -20,6 +20,13 @@ if (existsSync(envPath)) {
 }
 
 async function main() {
+  if (!process.argv.includes('--yes')) {
+    console.error(
+      'Lệnh này xoá mọi khóa học, bài giảng, thông báo và tài khoản (trừ quản trị viên chính) trên kho dữ liệu đang cấu hình.\n' +
+        'Chạy lại với --yes nếu bạn chắc chắn.',
+    );
+    process.exit(1);
+  }
   const { restoreDatabaseFromR2IfNeeded, flushDatabaseCloudSyncNow } = await import('../lib/db-cloud-sync');
   const { db } = await import('../lib/store');
   const { purgeAllCoursesAndLessons } = await import('../lib/lms-store');
@@ -84,7 +91,8 @@ async function main() {
   const remainingCourses = d.prepare('SELECT COUNT(*) AS c FROM lms_courses').get() as { c: number };
   const remainingLessons = d.prepare('SELECT COUNT(*) AS c FROM lessons').get() as { c: number };
 
-  await flushDatabaseCloudSyncNow();
+  // Throws when the cloud copy was not updated, so the script never reports a purge that did not happen.
+  await flushDatabaseCloudSyncNow(true);
 
   console.log(
     JSON.stringify(

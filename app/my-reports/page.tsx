@@ -5,6 +5,7 @@ import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { currentUser, learnerIdentity, requireAuthenticatedPage } from '@/lib/auth';
 import { getLesson, listLearnerFinishedSessions } from '@/lib/store';
 
+export const metadata = { title: 'Báo cáo học tập' };
 export const dynamic = 'force-dynamic';
 
 export default async function MyReportsPage() {
@@ -43,7 +44,7 @@ export default async function MyReportsPage() {
             Báo cáo học tập
           </h1>
           <p className="fine" style={{ marginTop: 4 }}>
-            Tổng hợp tiến độ Active Recall và nhận xét từ Giảng viên theo từng bài học.
+            Xem lại kết quả và nhận xét của giảng viên theo từng bài.
           </p>
         </div>
         <GlassButton asChild size="md" material="clear" icon={<ArrowRight />} className="text-[#0b3b66]">

@@ -1,6 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { AppError, db, secret } from './store';
 
+/** Nothing is left until tomorrow. Asking too fast is a plain AppError: waiting a minute solves that. */
+export class AiQuotaUsedUp extends AppError {
+  constructor(text: string) {
+    super(text, 429);
+  }
+}
+
 export type AiKind = 'chat' | 'speech' | 'tts' | 'wake';
 export type AiCaller = { tier: 'guest' | 'user'; id: string };
 
@@ -18,7 +25,7 @@ export function aiLimits(tier: AiCaller['tier']) {
     ? {
         perMinute: limit('ROLEFLIP_AI_GUEST_PER_MINUTE', 8),
         perDay: limit('ROLEFLIP_AI_GUEST_PER_DAY', 60),
-        totalPerDay: limit('ROLEFLIP_AI_GUEST_TOTAL_PER_DAY', 500),
+        totalPerDay: limit('ROLEFLIP_AI_GUEST_TOTAL_PER_DAY', 2000),
       }
     : {
         perMinute: limit('ROLEFLIP_AI_USER_PER_MINUTE', 20),
@@ -59,10 +66,10 @@ export function reserveAiCall(caller: AiCaller, kind: AiKind, now = Date.now()):
   const used = (subject: string) =>
     Number(d.prepare('SELECT calls FROM ai_usage WHERE day = ? AND subject = ?').get(day, subject)?.calls ?? 0);
   if (used(callerKey) >= limits.perDay * weight) {
-    throw new AppError('Bạn đã dùng hết lượt hỏi Fein hôm nay.' + signInHint, 429);
+    throw new AiQuotaUsedUp('Bạn đã dùng hết lượt hỏi Fein hôm nay.' + signInHint);
   }
   if (used(totalKey) >= limits.totalPerDay * weight) {
-    throw new AppError('Fein đã hết lượt trả lời trong hôm nay.' + signInHint, 429);
+    throw new AiQuotaUsedUp('Fein đã hết lượt trả lời trong hôm nay.' + signInHint);
   }
 
   const count = d.prepare(

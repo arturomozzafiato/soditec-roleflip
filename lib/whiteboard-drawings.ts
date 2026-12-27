@@ -1,3 +1,11 @@
+import {
+  barValueOf,
+  choosePlotScale,
+  compileExpression,
+  pointOf,
+  tickLabel,
+  type PlotScale,
+} from './plot-expression';
 import type {
   WhiteboardAction,
   WhiteboardContainerKind,
@@ -75,11 +83,19 @@ export interface VisualSceneState {
   curveCount: number;
   pointCount: number;
   barCount: number;
+  /** What a grid step and a full bar are worth on this board. */
+  scale: PlotScale;
+  expectedVertices: number;
   vertices: Array<{ x: number; y: number; rx: number; ry: number; label: string }>;
 }
 
-export function createInitialVisualSceneState(expectedContainers = 1): VisualSceneState {
+export function createInitialVisualSceneState(
+  expectedContainers = 1,
+  actions: WhiteboardAction[] = [],
+): VisualSceneState {
   return {
+    scale: choosePlotScale(actions),
+    expectedVertices: actions.filter((act) => act.type === 'graph_vertex').length,
     hasContainer: false,
     containerKind: 'basket',
     containerCount: 0,
@@ -96,6 +112,25 @@ export function createInitialVisualSceneState(expectedContainers = 1): VisualSce
     vertices: [],
   };
 }
+
+/**
+ * True when the drawing has no free place left for this item, so it belongs on a new page.
+ * The places are fixed, and a seventh apple would be drawn on top of the first.
+ */
+export function isVisualFull(act: WhiteboardAction, label: string, scene: VisualSceneState): boolean {
+  if (act.type !== 'draw_item' || !scene.hasContainer) return false;
+  if (act.zone === 'outside' || OUTSIDE_LABEL.test(label)) return scene.outsideCount >= 4;
+  const paired = scene.expectedContainers >= 2 && ['set_oval', 'box'].includes(scene.containerKind);
+  if (scene.containerKind === 'venn' || paired) {
+    if (act.zone === 'intersection') return scene.midCount >= 2;
+    if (act.zone === 'right') return scene.rightCount >= 2;
+    if (act.zone === 'left') return scene.leftCount >= 2;
+    return scene.leftCount + scene.midCount + scene.rightCount >= (paired ? 4 : 6);
+  }
+  return scene.insideCount >= 6;
+}
+
+const OUTSIDE_LABEL = /∉|không thuộc|bên ngoài|ngoài giỏ|ngoài tập/i;
 
 function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
@@ -127,7 +162,8 @@ export function inferContainerKind(act: WhiteboardAction, boardTitle: string): W
   const probe = `${act.text || ''} ${boardTitle || ''}`.toLowerCase();
   if (/cart|xe đẩy|giỏ hàng|siêu thị/.test(probe)) return 'cart';
   if (/giỏ|rổ|túi|basket|hoa quả|trái cây/.test(probe)) return 'basket';
-  if (/venn|giao|hợp|\||∪|∩/.test(probe)) return 'venn';
+  // "Tập hợp A" is one set. Only "A hợp B" and "A giao B" show two.
+  if (/venn|\||∪|∩|(?<!tập\s)(?<!tổng\s)(?<!phù\s)(?<!trường\s)(?<!kết\s)(?<!phối\s)(?<!tổ\s)(?<![\p{L}])hợp(?![\p{L}])|(?<![\p{L}])giao(?![\p{L}])/u.test(probe)) return 'venn';
   if (/hộp|ngăn|mảng|ô nhớ|array|box/.test(probe)) return 'box';
   if (/tập|set/.test(probe)) return 'set_oval';
   return 'basket';
@@ -1183,7 +1219,7 @@ export function compileObjectItemOps(
   const icon = inferObjectIcon(act, totalIdx);
 
   const isOutside =
-    act.zone === 'outside' || /∉|không thuộc|bên ngoài|ngoài giỏ|ngoài tập/i.test(rawLabel);
+    act.zone === 'outside' || OUTSIDE_LABEL.test(rawLabel);
   const isDualMapping =
     scene.expectedContainers >= 2 && (scene.containerKind === 'set_oval' || scene.containerKind === 'box');
 
@@ -1205,7 +1241,7 @@ export function compileObjectItemOps(
   } else if (isDualMapping) {
     const toRight =
       act.zone === 'right' ||
-      /\b(?:đích|codomain|ảnh)\b|\by\s*∈/i.test(rawLabel) ||
+      /(?<![\p{L}])(?:đích|codomain|ảnh)(?![\p{L}])|(?<![\p{L}])y\s*∈/iu.test(rawLabel) ||
       (act.zone !== 'left' && scene.containerCount >= 2 && totalIdx % 2 === 1);
     if (toRight) {
       const rIdx = scene.rightCount++;
@@ -1440,6 +1476,34 @@ export function compileAxesOps(rawLabel: string, scene: VisualSceneState, h: OpH
     });
   }
 
+  // Numbers on the ticks, or the reader cannot tell what a curve or a point is worth.
+  const { unitX, unitY } = scene.scale;
+  const tickText = (value: number, x: number, y: number, anchor: 'middle' | 'end') => {
+    const text = tickLabel(value);
+    const w = h.measure(text, 15, 'hand');
+    ops.push({
+      id: h.nextId(),
+      kind: 'text',
+      lines: [text],
+      widths: [w],
+      x,
+      y,
+      size: 15,
+      lh: 18,
+      color: '#64748b',
+      font: 'hand',
+      anchor,
+      maxWidth: 64,
+      bbox: { x: anchor === 'end' ? x - w : x - w / 2, y: y - 13, w, h: 18 },
+      weight: 1,
+      stepStart: h.stepStart,
+    });
+  };
+  for (const tick of [-4, -2, 2, 4]) {
+    tickText(tick * unitX, PLOT.ox + tick * PLOT.scaleX, PLOT.oy + 19, 'middle');
+    tickText(tick * unitY, PLOT.ox - 9, PLOT.oy - tick * PLOT.scaleY + 5, 'end');
+  }
+
   // X-axis and Y-axis with arrowheads
   ops.push(
     {
@@ -1497,14 +1561,14 @@ export function compileAxesOps(rawLabel: string, scene: VisualSceneState, h: OpH
       lines: [xLabel],
       widths: [wx],
       x: PLOT.right - 8,
-      y: PLOT.oy + 26,
+      y: PLOT.oy - 12,
       size: 21,
       lh: 25,
       color: '#0f172a',
       font: 'hand',
       anchor: 'end',
       maxWidth: 92,
-      bbox: { x: PLOT.right - wx - 8, y: PLOT.oy + 6, w: wx, h: 25 },
+      bbox: { x: PLOT.right - wx - 8, y: PLOT.oy - 32, w: wx, h: 25 },
       weight: 2,
       stepStart: h.stepStart,
     },
@@ -1625,16 +1689,27 @@ export function compileCurveOps(
   }
   const cIdx = scene.curveCount++;
   const color = CURVE_COLORS[cIdx % CURVE_COLORS.length];
-  const fn = inferCurveEval(act, rawLabel, cIdx);
+  const { unitX, unitY } = scene.scale;
+  const written = compileExpression(act.text || '') ?? compileExpression(rawLabel);
+  // Without a formula, the label only names a family ("Parabol") and a typical shape stands for it.
+  const fn = written ? (x: number) => written(x * unitX) / unitY : inferCurveEval(act, rawLabel, cIdx);
 
   const segments: [number, number][][] = [];
   let currentSeg: [number, number][] = [];
-  const samples = 84;
+  const samples = 184;
+  let lastY = NaN;
   for (let i = 0; i <= samples; i++) {
     const x = -4.6 + (9.2 * i) / samples;
     const y = fn(x);
     const px = PLOT.ox + x * PLOT.scaleX;
     const py = PLOT.oy - y * PLOT.scaleY;
+    // A jump over a pole (1/x, tan x) is not part of the curve.
+    const jumps = Number.isFinite(lastY) && Math.sign(lastY) !== Math.sign(y) && Math.abs(y - lastY) > 4;
+    lastY = y;
+    if (jumps) {
+      if (currentSeg.length >= 2) segments.push(currentSeg);
+      currentSeg = [];
+    }
     if (
       !Number.isFinite(y) ||
       px < PLOT.left + 8 ||
@@ -1737,25 +1812,16 @@ export function compilePointOps(
     ops.push(...compileAxesOps('x | y', scene, h).ops);
   }
   const pIdx = scene.pointCount++;
-  let mx = act.coord?.[0];
-  let my = act.coord?.[1];
-  if (mx === undefined || my === undefined) {
-    const m = rawLabel.match(/\(\s*([+-]?\d+(?:\.\d+)?)\s*[,;]\s*([+-]?\d+(?:\.\d+)?)\s*\)/);
-    if (m) {
-      mx = Number(m[1]);
-      my = Number(m[2]);
-    } else {
-      const defaults: [number, number][] = [
-        [-1.1, 0],
-        [2.0, 2.3],
-        [0, 0.8],
-        [-2.0, -1.5],
-      ];
-      [mx, my] = defaults[pIdx % defaults.length];
-    }
-  }
-  mx = clamp(mx, -4.1, 4.1);
-  my = clamp(my, -4.1, 4.1);
+  const { unitX, unitY } = scene.scale;
+  const known = pointOf(act, rawLabel);
+  const defaults: [number, number][] = [
+    [-1.1, 0],
+    [2.0, 2.3],
+    [0, 0.8],
+    [-2.0, -1.5],
+  ];
+  const mx = clamp(known ? known[0] / unitX : defaults[pIdx % defaults.length][0], -4.6, 4.6);
+  const my = clamp(known ? known[1] / unitY : defaults[pIdx % defaults.length][1], -4.4, 4.4);
   const px = PLOT.ox + mx * PLOT.scaleX;
   const py = PLOT.oy - my * PLOT.scaleY;
   const isVec = Boolean(act.asVector || /vectơ|vector|\bv\b\s*=|→/.test(rawLabel.toLowerCase()));
@@ -1897,12 +1963,15 @@ export function compileBarOps(
     );
   }
   const bIdx = scene.barCount++;
-  const numMatch = rawLabel.match(/(\d+(?:\.\d+)?)/);
-  const rawVal = act.value ?? (numMatch ? Number(numMatch[1]) : 45 + (bIdx % 4) * 18);
-  const norm = clamp(rawVal > 10 ? rawVal / 100 : rawVal / 10, 0.18, 0.96);
-  const barH = Math.round(norm * 260);
-  const barW = 64;
-  const bx = 156 + (bIdx % 5) * 90;
+  const value = barValueOf(act, rawLabel);
+  const total = Math.max(5, scene.scale.bars, bIdx + 1);
+  const top = Math.max(scene.scale.barMax, scene.scale.bars === 0 ? (value ?? 0) : 0) || 1;
+  // Heights are in proportion to the largest bar, and a bar without a number says nothing about its size.
+  const norm = value === null ? 0.5 : clamp(value / top, 0.012, 1);
+  const barH = Math.round(norm * 250);
+  const slotW = 460 / total;
+  const barW = Math.min(64, slotW * 0.72);
+  const bx = 142 + bIdx * slotW + (slotW - barW) / 2;
   const by = baseY - barH;
   const color = CURVE_COLORS[bIdx % CURVE_COLORS.length];
 
@@ -1935,8 +2004,30 @@ export function compileBarOps(
       stepStart: h.stepStart,
     },
   );
-  const shortLbl = rawLabel.split(':')[0]?.trim() || `#${bIdx + 1}`;
-  const fitBar = fitVisualText(h, shortLbl, 80, 38, 18, 13, 'hand', 2);
+  if (value !== null) {
+    const valueText = tickLabel(value) + (/%/.test(rawLabel) ? '%' : '');
+    const valueW = h.measure(valueText, 18, 'hand');
+    ops.push({
+      id: h.nextId(),
+      kind: 'text',
+      lines: [valueText],
+      widths: [valueW],
+      x: bx + barW / 2,
+      y: by - 7,
+      size: 18,
+      lh: 21,
+      color,
+      font: 'hand',
+      anchor: 'middle',
+      maxWidth: slotW,
+      bbox: { x: bx + barW / 2 - valueW / 2, y: by - 24, w: valueW, h: 21 },
+      weight: 2,
+      stepStart: h.stepStart,
+    });
+  }
+  const labelW = Math.min(84, slotW - 6);
+  const shortLbl = rawLabel.split(/[:=]/)[0]?.trim() || `#${bIdx + 1}`;
+  const fitBar = fitVisualText(h, shortLbl, labelW, 38, 18, 13, 'hand', 2);
   ops.push({
     id: h.nextId(),
     kind: 'text',
@@ -1949,12 +2040,12 @@ export function compileBarOps(
     color: '#1e293b',
     font: 'hand',
     anchor: 'middle',
-    maxWidth: 80,
-    bbox: { x: bx - 8, y: by, w: 80, h: barH + 34 },
+    maxWidth: labelW,
+    bbox: { x: bx - 8, y: by, w: barW + 16, h: barH + 34 },
     weight: 3,
     stepStart: h.stepStart,
   });
-  return { ops, bbox: { x: bx - 8, y: by, w: 80, h: barH + 34 } };
+  return { ops, bbox: { x: bx - 8, y: by, w: barW + 16, h: barH + 34 } };
 }
 
 // ================================================================ NETWORK / TREE VERTEX-EDGE GRAPH ENGINE
@@ -1975,11 +2066,17 @@ export function compileGraphVertexOps(
 ): { ops: DrawOp[]; bbox: BBox } {
   const ops: DrawOp[] = [];
   const vIdx = scene.vertices.length;
-  const [rawVx, vy] = VERTEX_SLOTS[vIdx % VERTEX_SLOTS.length];
+  // The tree layout has seven places. A larger graph is drawn on a ring.
+  const ringSize = Math.max(scene.expectedVertices, vIdx + 1);
+  const onRing = scene.expectedVertices > VERTEX_SLOTS.length || vIdx >= VERTEX_SLOTS.length;
+  const ringAngle = -Math.PI / 2 + (2 * Math.PI * vIdx) / ringSize;
+  const [rawVx, vy] = onRing
+    ? [350 + 222 * Math.cos(ringAngle), 384 + 146 * Math.sin(ringAngle)]
+    : VERTEX_SLOTS[vIdx];
   const label = rawLabel.trim() || `v${vIdx + 1}`;
 
   // Adaptive circle vs rounded stadium/ellipse so text NEVER spills outside a vertex!
-  const slotMaxW = vIdx >= 3 ? 116 : 156;
+  const slotMaxW = onRing ? 104 : vIdx >= 3 ? 116 : 156;
   const fit = fitVisualText(h, label, slotMaxW - 24, 48, 20, 14, 'hand', 2);
   const textMaxW = Math.max(...fit.widths, 20);
   const isCompactCircle = label.length <= 3 && fit.lines.length === 1;

@@ -4,7 +4,7 @@ import { boundedForm, IngestError } from '@/lib/ingest';
 import { AppError } from '@/lib/store';
 import {
   deleteTeacherVoiceClip,
-  readLocalTeacherVoiceClip,
+  readTeacherVoiceClip,
   rehydrateTeacherVoiceFromR2IfMissing,
   saveTeacherVoiceClip,
   TEACHER_QUICK_VOICE_PROMPTS,
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
       await requireTeacher();
       const user = await currentUser();
       const ownerId = user?.id || 'teacher:default';
-      const buf = await readLocalTeacherVoiceClip(ownerId, clipId);
+      const buf = await readTeacherVoiceClip(ownerId, clipId);
       if (!buf) return new Response('Not found', { status: 404 });
       return new Response(new Uint8Array(buf), {
         headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, no-store' },
