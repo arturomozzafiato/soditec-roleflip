@@ -22,6 +22,7 @@ import {
 } from '@/components/liquid-glass/glass-popover';
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider';
 import { MathText } from '@/components/MathText';
+import { DEFAULT_VOLUME, lectureMix, savedVolume } from '@/lib/lecture-volume';
 import { formatMathForWhiteboard } from '@/lib/math-format';
 import { ensureSeekableMp3 } from '@/lib/mp3-xing';
 import { announcePlayback } from '@/lib/voice-player';
@@ -273,30 +274,17 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
     /** The step during which the reader moved the magnified board by hand. */
     const pannedStep = useRef(-1);
 
-    const readVolumePref = (key: string, fallback: number) => {
-      if (typeof window === 'undefined') return fallback;
+    const readVolumePref = (key: string) => {
       try {
-        const stored = window.localStorage.getItem(key);
-        if (stored === null || stored.trim() === '') return fallback;
-        const raw = Number(stored);
-        if (Number.isFinite(raw)) {
-          return Math.max(0, Math.min(100, Math.round(raw)));
-        }
+        return savedVolume(typeof window === 'undefined' ? null : window.localStorage.getItem(key));
       } catch {
-        // ignore storage errors
+        return DEFAULT_VOLUME; // storage is blocked
       }
-      return fallback;
     };
 
-    const [masterVolume, setMasterVolume] = useState<number>(() =>
-      readVolumePref('rf-pdf-vol-v3-master', 100),
-    );
-    const [videoVolume, setVideoVolume] = useState<number>(() =>
-      readVolumePref('rf-pdf-vol-v3-video', 100),
-    );
-    const [bgmVolume, setBgmVolume] = useState<number>(() =>
-      readVolumePref('rf-pdf-vol-v3-bgm', 100),
-    );
+    const [masterVolume, setMasterVolume] = useState<number>(() => readVolumePref('rf-pdf-vol-v3-master'));
+    const [videoVolume, setVideoVolume] = useState<number>(() => readVolumePref('rf-pdf-vol-v3-video'));
+    const [bgmVolume, setBgmVolume] = useState<number>(() => readVolumePref('rf-pdf-vol-v3-bgm'));
     const [coDrawMode, setCoDrawMode] = useState<'board' | 'subboard'>('board');
     const [annotProg, setAnnotProg] = useState(0);
     const fxCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -495,21 +483,19 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
       } catch {
         // ignore storage errors
       }
+      const mix = lectureMix(masterVolume, videoVolume, bgmVolume);
       const lectureEl = audioRef.current;
       if (lectureEl) {
-        const effectiveVideo = clamp((masterVolume / 100) * (videoVolume / 100), 0, 1);
-        lectureEl.volume = effectiveVideo;
-        lectureEl.muted = effectiveVideo <= 0;
+        lectureEl.volume = mix.lecture;
+        lectureEl.muted = mix.lecture <= 0;
       }
       const bgm = bgmAudioRef.current;
       if (!bgm) return;
-      // The slider at 100% plays the music at 5% of its own volume, so the lecturer stays clear.
-      const effectiveBgm = clamp((masterVolume / 100) * (bgmVolume / 100) * 0.05, 0, 0.05);
-      bgm.volume = effectiveBgm;
-      bgm.muted = effectiveBgm <= 0;
+      bgm.volume = mix.music;
+      bgm.muted = mix.music <= 0;
       // iPhones ignore `volume`, and music at full volume would drown out the lecturer.
-      const canBeQuiet = Math.abs(bgm.volume - effectiveBgm) < 0.005;
-      if (playing && !props.blocked && !props.controlsLocked && effectiveBgm > 0 && canBeQuiet) {
+      const canBeQuiet = Math.abs(bgm.volume - mix.music) < 0.005;
+      if (playing && !props.blocked && !props.controlsLocked && mix.music > 0 && canBeQuiet) {
         void bgm.play().catch(() => {});
       } else {
         bgm.pause();
@@ -834,9 +820,9 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
               const { time, shouldPlay } = pendingRestoreRef.current;
               pendingRestoreRef.current = null;
               el.playbackRate = SPEEDS[speedIdx];
-              const effectiveVideo = clamp((masterVolume / 100) * (videoVolume / 100), 0, 1);
-              el.volume = effectiveVideo;
-              el.muted = effectiveVideo <= 0;
+              const { lecture } = lectureMix(masterVolume, videoVolume, bgmVolume);
+              el.volume = lecture;
+              el.muted = lecture <= 0;
               if (time > 0 && (!Number.isFinite(d) || time <= d)) {
                 try {
                   el.currentTime = time;
@@ -1450,6 +1436,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                     value={masterVolume}
                     onChange={(v) => setMasterVolume(Math.max(0, Math.min(100, Math.round(v))))}
                     size="sm"
+                    restFrost={0}
                     startIcon="volume"
                   />
                   <RangeSlider
@@ -1460,6 +1447,7 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                     value={videoVolume}
                     onChange={(v) => setVideoVolume(Math.max(0, Math.min(100, Math.round(v))))}
                     size="sm"
+                    restFrost={0}
                     startIcon="volume"
                   />
                   <div>
@@ -1471,10 +1459,11 @@ export const WhiteboardStage = forwardRef<WhiteboardPlaybackHandle, WhiteboardSt
                       value={bgmVolume}
                       onChange={(v) => setBgmVolume(Math.max(0, Math.min(100, Math.round(v))))}
                       size="sm"
+                      restFrost={0}
                       startIcon="volume"
                     />
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Nhạc nền luôn rất nhẹ để không lấn lời giảng.
+                      Kể cả ở mức 100%, nhạc nền vẫn nhỏ hơn lời giảng.
                     </p>
                   </div>
                 </div>
